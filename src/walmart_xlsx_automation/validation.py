@@ -6,6 +6,7 @@ from typing import Any
 from walmart_xlsx_automation.errors import TemplateMismatchError
 from walmart_xlsx_automation.fingerprints import protected_part_hash
 from walmart_xlsx_automation.io.workbooks import iter_sheet_rows
+from walmart_xlsx_automation.ooxml import column_name
 from walmart_xlsx_automation.template_registry import TemplateSpec
 
 
@@ -22,6 +23,38 @@ def assert_protected_parts_unchanged(
     after = protected_part_hash(output_path, {writable_sheet})
     if before != after:
         raise TemplateMismatchError("A protected OOXML part changed outside the writable sheet")
+
+
+def assert_sheet_protected_columns_unchanged(
+    template_path: str | Path,
+    output_path: str | Path,
+    spec: TemplateSpec,
+    count: int,
+) -> None:
+    template_rows = list(iter_sheet_rows(template_path, spec.sheet, data_only=False))
+    output_rows = list(iter_sheet_rows(output_path, spec.sheet, data_only=False))
+    if len(template_rows) < spec.style_source_row:
+        raise TemplateMismatchError("Template style source row is missing")
+    template_row = template_rows[spec.style_source_row - 1]
+    allowed = set(spec.allowed_columns.values())
+    width = max(
+        [len(template_row), *[len(row) for row in output_rows]],
+        default=0,
+    )
+    for offset in range(count):
+        row_number = spec.first_data_row + offset
+        if row_number > len(output_rows):
+            raise TemplateMismatchError(f"Missing output row {row_number} in {spec.sheet}")
+        output_row = output_rows[row_number - 1]
+        for column in range(1, width + 1):
+            if column in allowed:
+                continue
+            expected = template_row[column - 1] if column <= len(template_row) else None
+            actual = output_row[column - 1] if column <= len(output_row) else None
+            if expected != actual:
+                raise TemplateMismatchError(
+                    f"Protected cell changed at {spec.sheet}!{column_name(column)}{row_number}"
+                )
 
 
 def read_back_rows(path: str | Path, spec: TemplateSpec, count: int) -> list[dict[str, Any]]:

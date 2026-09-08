@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import date
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -89,6 +90,13 @@ def _validate_audit_profile(audit: AuditLog, profile_id: str | None) -> None:
         )
 
 
+def _resolve_output_prefix(output_prefix: str | None, run_date: str | None) -> str:
+    if output_prefix:
+        return output_prefix
+    selected_date = date.fromisoformat(run_date) if run_date else date.today()
+    return selected_date.strftime("%m.%d")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Walmart XLSX automation workflow")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -128,7 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
                 "--price-format", choices=("product-result", "price-workbook"),
                 default="price-workbook",
             )
-            item.add_argument("--output-prefix", required=True)
+            item.add_argument("--output-prefix")
+            item.add_argument("--run-date", help="ISO date used for the default MM.DD prefix")
 
     scan = sub.add_parser("erp-scan", help="Upload an approved scan file to the ERP scanner")
     scan.add_argument("--file", required=True)
@@ -200,7 +209,11 @@ def main(argv: list[str] | None = None) -> int:
                 else PriceLookup.from_price_workbook(args.price_source)
             )
             outputs = _workflow(args).build(
-                args.input, args.scan_result, lookup, args.ean_pool, args.output_prefix
+                args.input,
+                args.scan_result,
+                lookup,
+                args.ean_pool,
+                _resolve_output_prefix(args.output_prefix, args.run_date),
             )
             print(json.dumps({key: str(value) for key, value in outputs.items()}, ensure_ascii=False, indent=2))
             return 0

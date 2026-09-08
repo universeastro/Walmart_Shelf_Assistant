@@ -13,5 +13,8 @@
   "risk_order": {"A": 1, "B": 2, "C": 3, "D": 4},
   "max_rewrite_rounds": 3,
   "erp_url": "http://erpx.ksold.ltd:9095/pss/productsmingang",
+  "minimum_images": 3,
+  "require_english_content": true,
+  "unique_variant_colors": true,
   "warranty_text": "We are responsible for the quality of all the goods we sell. If you are not satisfied with your purchase, you can return it within 60 days of purchase for a full refund or exchange. In order to receive a refund or exchange, please keep the item in its original condition, including all labels and packaging, and provide proof of purchase. We are committed to ensuring your shopping experience is pleasant, and if you have any questions or needs, please feel free to contact our customer service team."
 }

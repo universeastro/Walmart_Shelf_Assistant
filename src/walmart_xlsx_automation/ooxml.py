@@ -105,6 +105,8 @@ def write_template_copy(
     output_path = Path(output_path)
     if template_path.resolve() == output_path.resolve():
         raise TemplateMismatchError("Output path must not overwrite the template")
+    if output_path.exists():
+        raise TemplateMismatchError(f"Output already exists: {output_path}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     parts = sheet_parts(template_path)
     if sheet_name not in parts:

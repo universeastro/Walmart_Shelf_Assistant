@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from walmart_xlsx_automation.content import (
     ExistingContentProvider,
     GeneratedContent,
 )
-from walmart_xlsx_automation.ean import EanRegistry, load_ean_pool
+from walmart_xlsx_automation.ean import EanRegistry, load_ean_pool, mark_ean_pool_copy
 from walmart_xlsx_automation.errors import WorkflowBlockedError
 from walmart_xlsx_automation.models import ProductRecord, WorkflowState
 from walmart_xlsx_automation.ooxml import map_named_rows, write_template_copy
@@ -28,6 +29,7 @@ from walmart_xlsx_automation.sensitive import SensitiveScanGate, load_scan_resul
 from walmart_xlsx_automation.template_registry import TemplateRegistry
 from walmart_xlsx_automation.validation import (
     assert_protected_parts_unchanged,
+    assert_sheet_protected_columns_unchanged,
     assert_rows_equal,
     read_back_rows,
     scan_formula_errors,
@@ -86,7 +88,13 @@ class WalmartWorkflow:
 
     def load(self, input_path: str | Path) -> list[ProductRecord]:
         self.audit.add_input("selection", input_path)
-        records = normalize_records(read_records(input_path), self.settings.batch_prefix)
+        records = normalize_records(
+            read_records(input_path),
+            self.settings.batch_prefix,
+            minimum_images=self.settings.minimum_images,
+            require_english_content=self.settings.require_english_content,
+            unique_variant_colors=self.settings.unique_variant_colors,
+        )
         for record in records:
             if record.is_parent_placeholder:
                 continue
@@ -97,7 +105,12 @@ class WalmartWorkflow:
                 record.product_name = content.product_name
                 record.description = content.description
                 record.bullets = content.bullets
-        classify_records(records)
+        classify_records(
+            records,
+            minimum_images=self.settings.minimum_images,
+            require_english_content=self.settings.require_english_content,
+            unique_variant_colors=self.settings.unique_variant_colors,
+        )
         self.audit.counts = {
             "input": len(records),
             "parent_placeholders": sum(item.is_parent_placeholder for item in records),
@@ -218,6 +231,8 @@ class WalmartWorkflow:
         ean_pool_path: str | Path,
         output_prefix: str,
     ) -> dict[str, Path]:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", output_prefix):
+            raise WorkflowBlockedError("output_prefix must contain only letters, numbers, dots, underscores, or hyphens")
         records = self.load(input_path)
         self.audit.add_input("scan_result", scan_result_path)
         self.audit.add_input("ean_pool", ean_pool_path)
@@ -267,6 +282,11 @@ class WalmartWorkflow:
             ean_registry.close()
 
         output_dir = self.job_dir / "output"
+        ean_pool_output = mark_ean_pool_copy(
+            ean_pool_path,
+            output_dir / f"{output_prefix}WAL_EAN已分配.xlsx",
+            [(item.ean, item.custom_sku) for item in ready],
+        )
         product_rows = [product_template_values(item, self.settings) for item in ready]
         logistics_rows = [logistics_template_values(item, self.settings) for item in ready]
         custom_rows = [
@@ -305,6 +325,7 @@ class WalmartWorkflow:
                 "logistics": str(logistics_path),
                 "custom_sku": str(custom_path),
                 "ean_allocation": str(allocation_path),
+                "ean_pool": str(ean_pool_output),
             },
         }
         manifest_path = output_dir / "manifest.json"
@@ -317,6 +338,7 @@ class WalmartWorkflow:
             "logistics": logistics_path,
             "custom_sku": custom_path,
             "ean_allocation": allocation_path,
+            "ean_pool": ean_pool_output,
             "manifest": manifest_path,
         }.items():
             self.audit.add_output(name, path)
@@ -327,10 +349,24 @@ class WalmartWorkflow:
             "logistics": logistics_path,
             "custom_sku": custom_path,
             "ean_allocation": allocation_path,
+            "ean_pool": ean_pool_output,
             "manifest": manifest_path,
         }
 
     def _validate_scan_evidence(self, evidence: dict) -> None:
+        required = (
+            "profile_id",
+            "round_number",
+            "scan_file",
+            "scan_file_sha256",
+            "content_file",
+            "content_sha256",
+        )
+        missing = [name for name in required if not evidence.get(name)]
+        if missing:
+            raise WorkflowBlockedError(
+                f"Scan evidence is incomplete; missing: {', '.join(missing)}"
+            )
         evidence_profile = evidence.get("profile_id")
         if self.profile_id and evidence_profile != self.profile_id:
             raise WorkflowBlockedError(
@@ -341,25 +377,23 @@ class WalmartWorkflow:
             raise WorkflowBlockedError(
                 f"Scan evidence requires profile {evidence_profile}"
             )
-        scan_file = evidence.get("scan_file")
-        scan_hash = evidence.get("scan_file_sha256")
-        if scan_file or scan_hash:
-            if not scan_file or not scan_hash:
-                raise WorkflowBlockedError("Scan evidence must include both scan file and SHA-256")
-            scan_path = Path(scan_file)
-            if not scan_path.exists() or sha256_file(scan_path) != scan_hash:
-                raise WorkflowBlockedError("The scanned workbook no longer matches its scan evidence")
+        scan_path = Path(evidence["scan_file"])
+        if scan_path.name != "违规词排查.xlsx":
+            raise WorkflowBlockedError("Scan evidence must reference 违规词排查.xlsx")
+        if not scan_path.exists() or sha256_file(scan_path) != evidence["scan_file_sha256"]:
+            raise WorkflowBlockedError("The scanned workbook no longer matches its scan evidence")
 
-        content_hash = evidence.get("content_sha256")
-        if content_hash:
-            if self.content_source_path is None:
-                raise WorkflowBlockedError(
-                    "Build requires --content-source for hash-linked scan evidence"
-                )
-            if sha256_file(self.content_source_path) != content_hash:
-                raise WorkflowBlockedError(
-                    "The build content does not match the content submitted for sensitive scan"
-                )
+        content_path = Path(evidence["content_file"])
+        if not content_path.exists() or sha256_file(content_path) != evidence["content_sha256"]:
+            raise WorkflowBlockedError("The scanned content no longer matches its scan evidence")
+        if self.content_source_path is None:
+            raise WorkflowBlockedError(
+                "Build requires --content-source for hash-linked scan evidence"
+            )
+        if sha256_file(self.content_source_path) != evidence["content_sha256"]:
+            raise WorkflowBlockedError(
+                "The build content does not match the content submitted for sensitive scan"
+            )
 
     def _write_named_template(
         self, template_id: str, output_path: Path, named_rows: list[dict]
@@ -381,6 +415,7 @@ class WalmartWorkflow:
             fixed_cells=spec.fixed_cells,
         )
         assert_protected_parts_unchanged(template_path, output_path, spec.sheet)
+        assert_sheet_protected_columns_unchanged(template_path, output_path, spec, len(expected))
         actual = read_back_rows(output_path, spec, len(expected))
         assert_rows_equal(expected, actual)
         formula_errors = scan_formula_errors(output_path)

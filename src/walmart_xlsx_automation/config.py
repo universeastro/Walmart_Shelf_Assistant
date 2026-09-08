@@ -23,6 +23,9 @@ class Settings:
     max_rewrite_rounds: int
     erp_url: str
     warranty_text: str
+    minimum_images: int = 3
+    require_english_content: bool = True
+    unique_variant_colors: bool = True
 
     @classmethod
     def load(cls, path: str | Path) -> "Settings":

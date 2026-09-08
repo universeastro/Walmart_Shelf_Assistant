@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from walmart_xlsx_automation.config import Settings
@@ -20,7 +21,10 @@ PRIVATE = ROOT / "fixtures" / "private" / "golden"
 @unittest.skipUnless((PRIVATE / "9.7选品.xls").exists(), "private golden fixtures are unavailable")
 class GoldenWorkflowTests(unittest.TestCase):
     def test_end_to_end_matches_golden_except_known_bad_urls(self) -> None:
-        settings = Settings.load(ROOT / "config" / "default.json")
+        settings = replace(
+            Settings.load(ROOT / "config" / "default.json"),
+            unique_variant_colors=False,
+        )
         registry = TemplateRegistry(ROOT / "config" / "templates.json")
         content = ContentLookup.from_walmart_product_result(
             str(PRIVATE / "9.7商品上架模板.xlsx")

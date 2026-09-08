@@ -4,6 +4,7 @@ import math
 import re
 from collections import Counter
 from typing import Any, Iterable
+from urllib.parse import urlparse
 
 from walmart_xlsx_automation.models import ProductRecord, ValidationIssue
 
@@ -28,6 +29,12 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "swatch_image": ("代理链接100*100缩率图",),
     "package_contents": ("包含",),
 }
+
+MINIMUM_IMAGES = 3
+_CJK_OR_NON_LATIN_RE = re.compile(
+    r"[\u1100-\u11ff\u2e80-\u2fff\u3040-\u30ff\u3130-\u318f"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]"
+)
 
 
 def _text(value: Any) -> str:
@@ -62,11 +69,27 @@ def _images(record: dict[str, Any]) -> list[str]:
     return result
 
 
+def _is_valid_image_url(value: str) -> bool:
+    parsed = urlparse(value)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _has_non_english_text(value: str) -> bool:
+    return bool(_CJK_OR_NON_LATIN_RE.search(value))
+
+
 def _bullets(record: dict[str, Any]) -> list[str]:
     return [_text(record.get(f"五点{index}")) for index in range(1, 6)]
 
 
-def normalize_records(raw_records: Iterable[dict[str, Any]], batch_prefix: str) -> list[ProductRecord]:
+def normalize_records(
+    raw_records: Iterable[dict[str, Any]],
+    batch_prefix: str,
+    *,
+    minimum_images: int = MINIMUM_IMAGES,
+    require_english_content: bool = True,
+    unique_variant_colors: bool = True,
+) -> list[ProductRecord]:
     prefix = batch_prefix.strip()
     # Prefixes are identifiers. Whitespace and path separators are never valid.
     if not re.fullmatch(r"[A-Za-z0-9_-]+", prefix):
@@ -105,17 +128,42 @@ def normalize_records(raw_records: Iterable[dict[str, Any]], batch_prefix: str) 
                 package_contents=_text(_get(raw, "package_contents")),
             )
         )
-    classify_records(result)
+    classify_records(
+        result,
+        minimum_images=minimum_images,
+        require_english_content=require_english_content,
+        unique_variant_colors=unique_variant_colors,
+    )
     return result
 
 
-def classify_records(records: list[ProductRecord]) -> list[ValidationIssue]:
+def classify_records(
+    records: list[ProductRecord],
+    *,
+    minimum_images: int = MINIMUM_IMAGES,
+    require_english_content: bool = True,
+    unique_variant_colors: bool = True,
+) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
     counts = Counter(record.source_sku for record in records if record.source_sku)
     referenced_parents = {
         record.parent_sku
         for record in records
         if record.parent_sku and record.parent_sku != record.source_sku
+    }
+    colors_by_parent: dict[str, dict[str, list[str]]] = {}
+    if unique_variant_colors:
+        for record in records:
+            if record.parent_sku and record.color:
+                colors_by_parent.setdefault(record.parent_sku, {}).setdefault(
+                    record.color.casefold(), []
+                ).append(record.source_sku)
+    duplicate_color_skus = {
+        sku
+        for color_groups in colors_by_parent.values()
+        for skus in color_groups.values()
+        if len(skus) > 1
+        for sku in skus
     }
     for record in records:
         record.is_parent_placeholder = record.source_sku in referenced_parents
@@ -132,6 +180,16 @@ def classify_records(records: list[ProductRecord]) -> list[ValidationIssue]:
             reasons.append("INVALID_COST")
         if record.weight_g is None or record.weight_g <= 0:
             reasons.append("INVALID_WEIGHT")
+        if len(record.images) < minimum_images:
+            reasons.append("INSUFFICIENT_IMAGES")
+        elif any(not _is_valid_image_url(value) for value in record.images[:minimum_images]):
+            reasons.append("INVALID_IMAGE_URL")
+        if require_english_content:
+            content_fields = [record.product_name, record.description, *record.bullets]
+            if any(_has_non_english_text(value) for value in content_fields if value):
+                reasons.append("NON_ENGLISH_CONTENT")
+        if unique_variant_colors and record.source_sku in duplicate_color_skus:
+            reasons.append("DUPLICATE_VARIANT_COLOR")
         if not record.images:
             reasons.append("MISSING_IMAGES")
         record.exclusion_reasons = reasons
