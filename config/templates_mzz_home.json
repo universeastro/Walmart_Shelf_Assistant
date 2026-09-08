@@ -1,0 +1,48 @@
+{
+  "product": {
+    "filename": "商品上架模板.xlsx",
+    "sha256": "0e4e9f9ca9c1d6001dc91bb56652504fde8fe27e93aee1c660cff4947fb608ef",
+    "sheet": "Product Content And Site Exp",
+    "header_row": 4,
+    "xml_name_row": 5,
+    "first_data_row": 7,
+    "style_source_row": 7,
+    "expected_cells": {"D4": "SKU", "E4": "Spec Product Type", "F4": "Product ID Type", "G4": "Product ID", "H4": "Product Name", "J4": "Selling Price", "P4": "Site Description", "V4": "Main Image URL", "BS4": "Warranty Text", "BU4": "Variant Group ID", "CR4": "MSRP"},
+    "allowed_columns": {
+      "sku": 4, "spec_product_type": 5, "product_id_type": 6, "product_id": 7, "product_name": 8, "brand": 9, "selling_price": 10, "shipping_weight_lb": 11, "country_of_origin": 12, "fulfillment_center_id": 13, "inventory_quantity": 14, "description": 16, "bullet_1": 17, "bullet_2": 18, "bullet_3": 19, "bullet_4": 20, "bullet_5": 21, "main_image": 22, "count_per_pack": 23, "multipack_quantity": 24, "prop65_required": 25, "color": 26, "condition": 27, "has_written_warranty": 28, "net_content_unit": 29, "net_content_measure": 30, "additional_features": 31, "image_2": 32, "image_3": 33, "image_4": 34, "image_5": 35, "image_6": 36, "image_7": 37, "image_8": 38, "image_9": 39, "depth_in": 40, "depth_unit": 41, "height_in": 42, "height_unit": 43, "weight_lb": 44, "weight_unit": 45, "width_in": 46, "width_unit": 47, "prop65_text": 48, "warranty_text": 71, "variant_group_id": 73, "variant_attribute_1": 74, "variant_attribute_2": 75, "swatch_attribute": 77, "swatch_image": 78, "fulfillment_lag_time": 85, "ships_in_original_packaging": 86, "must_ship_alone": 87, "msrp": 96
+    }
+  },
+  "logistics": {
+    "filename": "物流模板.xlsx",
+    "sha256": "9127e9cc7d31dc9b55d64649546ef6a71ee171605ca878ba939f70f8987b35e0",
+    "sheet": "Precise Delivery",
+    "header_row": 4,
+    "xml_name_row": 5,
+    "first_data_row": 7,
+    "style_source_row": 7,
+    "expected_cells": {"D2": "SKU", "E4": "Shipping Template ID", "F4": "Fulfillment Center ID", "G4": "Action Type"},
+    "allowed_columns": {"sku": 4, "shipping_template_id": 5, "fulfillment_center_id": 6, "action_type": 7}
+  },
+  "sensitive_scan": {
+    "filename": "违规词排查.xlsx",
+    "sha256": "53dd1ca0d488542df20f3423e431cd7b57ae847a3becc8f0eb46c5c022aaffea",
+    "sheet": "Sheet1",
+    "header_row": 0,
+    "first_data_row": 1,
+    "style_source_row": 1,
+    "expected_cells": {},
+    "allowed_columns": {"product_name": 1, "description": 2, "bullet_1": 3, "bullet_2": 4, "bullet_3": 5, "bullet_4": 6, "bullet_5": 7}
+  },
+  "custom_sku": {
+    "filename": "自定义.xls",
+    "sha256": "364e956d12a17ee24e4c76846fe645ecbfface9e713ac9ffb5cf86ece52526ff",
+    "sheet": "Sheet1",
+    "header_row": 1,
+    "xml_name_row": 0,
+    "first_data_row": 2,
+    "style_source_row": 2,
+    "expected_cells": {"A1": "SKU", "B1": "平台SKU"},
+    "fixed_cells": {"B1": "自定义"},
+    "allowed_columns": {"source_sku": 1, "custom_sku": 2}
+  }
+}

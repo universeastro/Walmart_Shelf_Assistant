@@ -1,0 +1,22 @@
+{
+  "profiles": {
+    "xpy": {
+      "display_name": "XPY",
+      "settings": "default.json",
+      "registry": "templates.json",
+      "template_dir": "../templates"
+    },
+    "bhf0907": {
+      "display_name": "BHF0907",
+      "settings": "bhf0907.json",
+      "registry": "templates_bhf0907.json",
+      "template_dir": "../templates/bhf0907"
+    },
+    "mzz_home": {
+      "display_name": "MZZ Home",
+      "settings": "mzz_home.json",
+      "registry": "templates_mzz_home.json",
+      "template_dir": "../templates/mzz"
+    }
+  }
+}

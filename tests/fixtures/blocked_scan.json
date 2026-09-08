@@ -1,0 +1,14 @@
+{
+  "findings": [
+    {
+      "sku": "XPY0907EXAMPLE",
+      "field": "product_name",
+      "term": "example term",
+      "risk_level": "D",
+      "original_text": "Example text",
+      "rewritten_text": "",
+      "round_number": 1
+    }
+  ]
+}
+

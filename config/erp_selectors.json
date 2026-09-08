@@ -1,0 +1,7 @@
+{
+  "scan_button_text": "扫描敏感词",
+  "file_input": "input[type=file]",
+  "confirm_button_text": "确定",
+  "result_rows": "table tbody tr"
+}
+

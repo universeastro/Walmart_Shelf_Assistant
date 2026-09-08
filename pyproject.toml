@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "walmart-xlsx-automation"
+version = "0.1.0"
+description = "Auditable Walmart XLSX template automation workflow"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "openpyxl>=3.1,<4",
+  "xlrd>=2.0,<3",
+]
+
+[project.optional-dependencies]
+erp = ["playwright>=1.48,<2"]
+dev = ["pytest>=8,<9", "ruff>=0.8,<1"]
+
+[project.scripts]
+walmart-xlsx = "walmart_xlsx_automation.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+
