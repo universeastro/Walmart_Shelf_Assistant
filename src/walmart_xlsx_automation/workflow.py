@@ -13,7 +13,12 @@ from walmart_xlsx_automation.content import (
     ExistingContentProvider,
     GeneratedContent,
 )
-from walmart_xlsx_automation.ean import EanRegistry, load_ean_pool, mark_ean_pool_copy
+from walmart_xlsx_automation.ean import (
+    EanRegistry,
+    load_ean_pool,
+    mark_ean_pool_copy,
+    mark_ean_pool_source,
+)
 from walmart_xlsx_automation.errors import WorkflowBlockedError
 from walmart_xlsx_automation.models import ProductRecord, WorkflowState
 from walmart_xlsx_automation.ooxml import map_named_rows, write_template_copy
@@ -35,6 +40,28 @@ from walmart_xlsx_automation.validation import (
     scan_formula_errors,
 )
 from walmart_xlsx_automation.io.workbooks import read_records
+
+SCAN_RESULT_HEADER = [
+    "序号", "SKU", "自定义SKU", "标题", "长描述",
+    "五点1", "五点2", "五点3", "五点4", "五点5",
+    "命中词", "命中位置", "结果", "处理说明", "备注",
+]
+
+
+def write_scan_result_placeholder(path: str | Path) -> Path:
+    """Header-only 违规词排查结果 workbook, used when the scan is skipped."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Sheet1"
+    sheet.append(SCAN_RESULT_HEADER)
+    workbook.create_sheet("Sheet2")
+    workbook.create_sheet("Sheet3")
+    workbook.save(path)
+    return path
 
 
 class WalmartWorkflow:
@@ -130,7 +157,7 @@ class WalmartWorkflow:
         self.audit.save(self.job_dir / "audit.json")
         return preview_path
 
-    def prepare(self, input_path: str | Path, scan_round: int = 1) -> dict[str, Path]:
+    def prepare(self, input_path: str | Path, scan_round: int = 1, *, scan_required: bool = True) -> dict[str, Path]:
         if scan_round < 1 or scan_round > self.settings.max_rewrite_rounds:
             raise ValueError(
                 f"scan_round must be between 1 and {self.settings.max_rewrite_rounds}"
@@ -148,9 +175,9 @@ class WalmartWorkflow:
             self.job_dir / "working" / "自定义.xls",
             [{"source_sku": item.source_sku, "custom_sku": item.custom_sku} for item in records],
         )
-        scan_path = self._write_named_template(
-            "sensitive_scan",
-            round_dir / "违规词排查.xlsx",
+        # When the sensitive scan is not required, the upload workbook keeps
+        # its template structure but carries no content rows.
+        scan_rows = (
             [
                 {
                     "product_name": item.product_name,
@@ -162,7 +189,14 @@ class WalmartWorkflow:
                     "bullet_5": item.bullets[4],
                 }
                 for item in ready
-            ],
+            ]
+            if scan_required
+            else []
+        )
+        scan_path = self._write_named_template(
+            "sensitive_scan",
+            round_dir / "违规词排查.xlsx",
+            scan_rows,
         )
         content = ContentLookup({
             item.custom_sku: GeneratedContent(
@@ -226,35 +260,42 @@ class WalmartWorkflow:
     def build(
         self,
         input_path: str | Path,
-        scan_result_path: str | Path,
+        scan_result_path: str | Path | None,
         price_lookup: PriceLookup,
         ean_pool_path: str | Path,
         output_prefix: str,
+        *,
+        skip_scan: bool = False,
     ) -> dict[str, Path]:
         if not re.fullmatch(r"[A-Za-z0-9._-]+", output_prefix):
             raise WorkflowBlockedError("output_prefix must contain only letters, numbers, dots, underscores, or hyphens")
         records = self.load(input_path)
-        self.audit.add_input("scan_result", scan_result_path)
         self.audit.add_input("ean_pool", ean_pool_path)
 
-        gate = SensitiveScanGate(
-            self.settings.risk_order,
-            self.settings.risk_threshold,
-            self.settings.max_rewrite_rounds,
-        )
-        findings, round_number, scan_evidence = load_scan_result(scan_result_path)
-        self._validate_scan_evidence(scan_evidence)
-        gate.scan_file_created()
-        gate.scan_started(round_number)
-        state = gate.apply_result(findings)
-        gate.save(self.job_dir / "scan_gate.json")
-        if state != WorkflowState.APPROVED:
-            self.audit.state = state
-            self.audit.event(
-                "sensitive_scan_blocked", state=state.value, round_number=round_number
+        if skip_scan:
+            self.audit.event("sensitive_scan_skipped")
+        else:
+            if scan_result_path is None:
+                raise WorkflowBlockedError("scan_result_path is required unless skip_scan is set")
+            self.audit.add_input("scan_result", scan_result_path)
+            gate = SensitiveScanGate(
+                self.settings.risk_order,
+                self.settings.risk_threshold,
+                self.settings.max_rewrite_rounds,
             )
-            self.audit.save(self.job_dir / "audit.json")
-            raise WorkflowBlockedError(f"Sensitive scan gate is {state.value}")
+            findings, round_number, scan_evidence = load_scan_result(scan_result_path)
+            self._validate_scan_evidence(scan_evidence)
+            gate.scan_file_created()
+            gate.scan_started(round_number)
+            state = gate.apply_result(findings)
+            gate.save(self.job_dir / "scan_gate.json")
+            if state != WorkflowState.APPROVED:
+                self.audit.state = state
+                self.audit.event(
+                    "sensitive_scan_blocked", state=state.value, round_number=round_number
+                )
+                self.audit.save(self.job_dir / "audit.json")
+                raise WorkflowBlockedError(f"Sensitive scan gate is {state.value}")
 
         ready: list[ProductRecord] = []
         missing_price: list[str] = []
@@ -284,7 +325,7 @@ class WalmartWorkflow:
         output_dir = self.job_dir / "output"
         ean_pool_output = mark_ean_pool_copy(
             ean_pool_path,
-            output_dir / f"{output_prefix}WAL_EAN已分配.xlsx",
+            output_dir / f"{output_prefix}WAL_EAN分配.xlsx",
             [(item.ean, item.custom_sku) for item in ready],
         )
         product_rows = [product_template_values(item, self.settings) for item in ready]
@@ -294,13 +335,18 @@ class WalmartWorkflow:
         ]
 
         product_path = self._write_named_template(
-            "product", output_dir / f"{output_prefix}商品上架模板.xlsx", product_rows
+            "product", output_dir / f"{output_prefix}商品上架.xlsx", product_rows
         )
         logistics_path = self._write_named_template(
-            "logistics", output_dir / f"{output_prefix}物流模板.xlsx", logistics_rows
+            "logistics", output_dir / f"{output_prefix}物流.xlsx", logistics_rows
         )
         custom_path = self._write_named_template(
-            "custom_sku", output_dir / f"{output_prefix}自定义.xls", custom_rows
+            "custom_sku", output_dir / f"{output_prefix}自定义SKU.xlsx", custom_rows
+        )
+
+        mark_ean_pool_source(
+            ean_pool_path,
+            [(item.ean, item.custom_sku) for item in ready],
         )
 
         allocation_path = output_dir / "ean_allocation.csv"
@@ -309,10 +355,19 @@ class WalmartWorkflow:
             writer.writerow(["SKU", "EAN"])
             writer.writerows((item.custom_sku, item.ean) for item in ready)
 
+        scan_result_output: Path | None = None
+        if skip_scan:
+            # Scan skipped: ship a header-only 排查结果 so the batch folder
+            # still carries the role's file (内容为空，只有标头).
+            scan_result_output = write_scan_result_placeholder(
+                output_dir / f"{output_prefix}违规词排查.xlsx"
+            )
+
         manifest = {
             "task_id": self.task_id,
             "profile_id": self.profile_id or None,
             "state": WorkflowState.VALIDATED.value,
+            "scan_skipped": skip_scan,
             "counts": {
                 "input": len(records),
                 "parent_placeholders": sum(item.is_parent_placeholder for item in records),
@@ -326,6 +381,7 @@ class WalmartWorkflow:
                 "custom_sku": str(custom_path),
                 "ean_allocation": str(allocation_path),
                 "ean_pool": str(ean_pool_output),
+                **({"scan_result": str(scan_result_output)} if scan_result_output else {}),
             },
         }
         manifest_path = output_dir / "manifest.json"
@@ -340,6 +396,7 @@ class WalmartWorkflow:
             "ean_allocation": allocation_path,
             "ean_pool": ean_pool_output,
             "manifest": manifest_path,
+            **({"scan_result": scan_result_output} if scan_result_output else {}),
         }.items():
             self.audit.add_output(name, path)
         self.audit.event("output_validated", count=len(ready))
@@ -351,6 +408,7 @@ class WalmartWorkflow:
             "ean_allocation": allocation_path,
             "ean_pool": ean_pool_output,
             "manifest": manifest_path,
+            **({"scan_result": scan_result_output} if scan_result_output else {}),
         }
 
     def _validate_scan_evidence(self, evidence: dict) -> None:
@@ -378,9 +436,17 @@ class WalmartWorkflow:
                 f"Scan evidence requires profile {evidence_profile}"
             )
         scan_path = Path(evidence["scan_file"])
-        if scan_path.name != "违规词排查.xlsx":
-            raise WorkflowBlockedError("Scan evidence must reference 违规词排查.xlsx")
-        if not scan_path.exists() or sha256_file(scan_path) != evidence["scan_file_sha256"]:
+        if not scan_path.exists():
+            raise WorkflowBlockedError("The scanned workbook no longer exists")
+        from walmart_xlsx_automation.identification import identify
+
+        scan_role = identify(scan_path, self.registry.roles).role
+        if scan_role != "scan_upload":
+            raise WorkflowBlockedError(
+                f"Scan evidence must reference a 违规词排查 upload workbook "
+                f"(identified as {scan_role!r})"
+            )
+        if sha256_file(scan_path) != evidence["scan_file_sha256"]:
             raise WorkflowBlockedError("The scanned workbook no longer matches its scan evidence")
 
         content_path = Path(evidence["content_file"])
@@ -399,7 +465,7 @@ class WalmartWorkflow:
         self, template_id: str, output_path: Path, named_rows: list[dict]
     ) -> Path:
         spec = self.registry.get(template_id)
-        template_path = self.template_dir / spec.filename
+        template_path = self.registry.find_template_file(self.template_dir, template_id)
         self.registry.validate(template_id, template_path, strict_hash=True)
         expected = [
             {field: row.get(field) for field in spec.allowed_columns}

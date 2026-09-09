@@ -45,3 +45,16 @@ third_party/*.zip
 /xls_formula.log
 /xls_formula_price.log
 /xls_formulas.json
+
+# PyInstaller packaging artifacts.
+/build/
+/dist/
+
+# Local business-data mirrors and manual result folders (never commit).
+/xlsx/
+/执行2_结果/
+/自动化办公/
+/node_test.txt
+
+# Python build artifacts.
+*.egg-info/

@@ -6,7 +6,12 @@ import json
 from pathlib import Path
 
 from walmart_xlsx_automation.content import ContentLookup, GeneratedContent, rewrite_findings
-from walmart_xlsx_automation.ean import EanRegistry, mark_ean_pool_copy
+from walmart_xlsx_automation.ean import (
+    EanRegistry,
+    load_ean_pool,
+    mark_ean_pool_copy,
+    mark_ean_pool_source,
+)
 from walmart_xlsx_automation.errors import WorkflowBlockedError
 from walmart_xlsx_automation.io.workbooks import iter_sheet_rows
 from walmart_xlsx_automation.cli import _resolve_output_prefix
@@ -85,7 +90,8 @@ class RulesTests(unittest.TestCase):
         self.assertIn("DUPLICATE_VARIANT_COLOR", records[3].exclusion_reasons)
 
     def test_output_prefix_defaults_to_run_date_and_allows_override(self) -> None:
-        self.assertEqual(_resolve_output_prefix(None, "2026-09-08"), "09.08")
+        self.assertEqual(_resolve_output_prefix(None, "2026-09-08"), "0908")
+        self.assertEqual(_resolve_output_prefix(None, "0908"), "0908")
         self.assertEqual(_resolve_output_prefix("custom", "2026-09-08"), "custom")
 
 
@@ -131,6 +137,28 @@ class EanTests(unittest.TestCase):
             matching = [row for row in rows if row and str(row[0]) == first_ean]
             self.assertEqual(matching[0][1], "XPY0907TEST")
             self.assertNotEqual(source.read_bytes(), output.read_bytes())
+
+    def test_source_pool_records_allocations_for_next_job(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        source_template = next(root.glob("templates/WAL_EAN*.xlsx"))
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "ean-pool.xlsx"
+            source.write_bytes(source_template.read_bytes())
+            first_ean = next(
+                str(row[0])
+                for index, row in enumerate(iter_sheet_rows(source, "WAL_EAN"))
+                if index > 0 and row and row[0] not in (None, "")
+                and (len(row) < 2 or row[1] in (None, ""))
+            )
+            mark_ean_pool_source(source, [(first_ean, "XPY0907TEST")])
+            pool = load_ean_pool(source)
+            self.assertEqual(dict(pool)[first_ean], "XPY0907TEST")
+            registry = EanRegistry(Path(directory) / "next.db")
+            try:
+                registry.seed(pool)
+                self.assertNotEqual(registry.allocate("XPY0907NEXT", "next-task"), first_ean)
+            finally:
+                registry.close()
 
 
 class SensitiveGateTests(unittest.TestCase):

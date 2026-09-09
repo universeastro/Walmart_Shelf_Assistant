@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import date
 from dataclasses import asdict, replace
@@ -93,8 +94,13 @@ def _validate_audit_profile(audit: AuditLog, profile_id: str | None) -> None:
 def _resolve_output_prefix(output_prefix: str | None, run_date: str | None) -> str:
     if output_prefix:
         return output_prefix
-    selected_date = date.fromisoformat(run_date) if run_date else date.today()
-    return selected_date.strftime("%m.%d")
+    if run_date:
+        # Accept either the MMDD naming-rule form ("0909") or a full ISO date.
+        if re.fullmatch(r"\d{4}", run_date):
+            return run_date
+        selected_date = date.fromisoformat(run_date)
+        return selected_date.strftime("%m%d")
+    return date.today().strftime("%m%d")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -137,7 +143,39 @@ def build_parser() -> argparse.ArgumentParser:
                 default="price-workbook",
             )
             item.add_argument("--output-prefix")
-            item.add_argument("--run-date", help="ISO date used for the default MM.DD prefix")
+            item.add_argument("--run-date", help="Output prefix date: MMDD (0909) or ISO (2026-09-09)")
+
+    identify = sub.add_parser("identify", help="Identify workbooks by worksheet format")
+    identify.add_argument("target", help="Excel file or directory to identify")
+    identify.add_argument("--roles", default="config/workbook_roles.json")
+
+    verify = sub.add_parser("verify", help="Verify a completed batch folder by identified roles")
+    verify.add_argument("directory")
+    verify.add_argument("--settings")
+    verify.add_argument("--roles", default="config/workbook_roles.json")
+
+    run = sub.add_parser("run", help="Auto-dispatch: identify inputs by format and run the pipeline")
+    run.add_argument("--input-dir", required=True)
+    run.add_argument("--job-dir", required=True)
+    run.add_argument("--profile")
+    run.add_argument("--profiles-file", default="config/profiles.json")
+    run.add_argument("--settings")
+    run.add_argument("--registry")
+    run.add_argument("--template-dir")
+    run.add_argument("--task-id")
+    run.add_argument("--batch-prefix")
+    run.add_argument("--content-source", help="JSON content lookup for the batch")
+    run.add_argument("--content-format", choices=("product-result", "json"), default="json")
+    run.add_argument("--run-date", help="Output prefix date: MMDD (0909) or ISO (2026-09-09)")
+    run.add_argument("--yes", action="store_true", help="Confirm external steps (price recalc)")
+    run.add_argument(
+        "--scan", action=argparse.BooleanOptionalAction, default=None,
+        help="Whether to run the sensitive scan (default: auto - scan when scan_result.json exists)",
+    )
+    run.add_argument(
+        "--selection-file",
+        help="Override the selection workbook when several files match (GUI picker)",
+    )
 
     scan = sub.add_parser("erp-scan", help="Upload an approved scan file to the ERP scanner")
     scan.add_argument("--file", required=True)
@@ -164,6 +202,31 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import warnings
+
+    # openpyxl emits noisy "Data Validation extension" / "no default style"
+    # UserWarnings on these templates; keep end-user console output clean.
+    warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
+    if getattr(sys, "frozen", False):
+        # Packaged app: config/, templates/, scripts/ live next to the exe.
+        import os
+
+        base = Path(sys.executable).resolve().parent
+        os.chdir(base)
+        if sys.stdout is None:
+            # Windowed build has no console; keep prints in a log file.
+            log_path = base / "logs" / "app_console.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            sys.stdout = log_path.open("a", encoding="utf-8")
+            sys.stderr = sys.stdout
+        else:
+            # Gooey relaunches us with a UTF-8 pipe (PYTHONIOENCODING); keep
+            # the streams aligned so Chinese errors reach the console pane.
+            for stream in (sys.stdout, sys.stderr):
+                try:
+                    stream.reconfigure(encoding="utf-8", errors="replace")
+                except (AttributeError, ValueError):
+                    pass
     args = build_parser().parse_args(argv)
     try:
         if args.command == "fingerprint":
@@ -187,6 +250,82 @@ def main(argv: list[str] | None = None) -> int:
                     "status": "VALID" if args.validate else "NOT_VALIDATED",
                 })
             print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "identify":
+            from walmart_xlsx_automation.identification import (
+                identify,
+                identify_directory,
+                load_roles,
+            )
+
+            roles = load_roles(args.roles)
+            target = Path(args.target)
+            if target.is_dir():
+                for path, role in sorted(identify_directory(target, roles).items()):
+                    print(f"{role:20s} <- {path.name}")
+            else:
+                print(f"{identify(target, roles).role:20s} <- {target.name}")
+            return 0
+        if args.command == "verify":
+            from walmart_xlsx_automation.dispatcher import DirectoryInventory
+            from walmart_xlsx_automation.identification import load_roles
+            from walmart_xlsx_automation.verification import verify_batch
+
+            roles = load_roles(args.roles)
+            inventory = DirectoryInventory.scan(Path(args.directory), roles)
+            settings = Settings.load(getattr(args, "settings", None) or "config/default.json")
+            manifest_path = Path(args.directory) / "manifest.json"
+            scan_skipped = False
+            if manifest_path.exists():
+                manifest = load_json(manifest_path)
+                scan_skipped = bool(manifest.get("scan_skipped"))
+            result = verify_batch(inventory, inventory, settings=settings, scan_skipped=scan_skipped)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["all_passed"] else 1
+        if args.command == "run":
+            profile_id = _resolve_profile(args, include_templates=True)
+            settings = Settings.load(args.settings)
+            if getattr(args, "batch_prefix", None):
+                settings = replace(settings, batch_prefix=args.batch_prefix)
+            registry = TemplateRegistry(args.registry)
+            # When the user provides the write templates in the input directory
+            # (under any names), use that directory so format identification
+            # locates them; otherwise fall back to the registered template dir.
+            from walmart_xlsx_automation.identification import identify_directory
+
+            input_roles = set(identify_directory(Path(args.input_dir), registry.roles).values())
+            write_roles = {"product_workbook", "logistics_workbook", "custom_workbook", "scan_template"}
+            template_dir = args.input_dir if write_roles <= input_roles else args.template_dir
+            content_source = getattr(args, "content_source", None)
+            if content_source:
+                from walmart_xlsx_automation.content import ContentLookup
+
+                content_lookup = (
+                    ContentLookup.from_json(content_source)
+                    if args.content_format == "json"
+                    else ContentLookup.from_walmart_product_result(content_source)
+                )
+            else:
+                content_lookup = None
+            workflow = WalmartWorkflow(
+                settings, registry, template_dir, args.job_dir,
+                getattr(args, "task_id", None), content_lookup=content_lookup,
+                content_source_path=content_source,
+                profile_id=profile_id,
+            )
+            from walmart_xlsx_automation.dispatcher import WorkflowDispatcher
+
+            output_dir = Path(args.job_dir) / "output"
+            report = WorkflowDispatcher(
+                workflow, args.input_dir, output_dir,
+                prefix=_resolve_output_prefix(None, args.run_date),
+                scan=args.scan,
+                selection_file=Path(args.selection_file) if args.selection_file else None,
+            ).dispatch(confirm_external=args.yes)
+            print(json.dumps(
+                {"steps": report["steps"], "stage": report["stage"]},
+                ensure_ascii=False, indent=2,
+            ))
             return 0
         if args.command == "preview":
             print(_workflow(args).preview(args.input))
@@ -221,8 +360,14 @@ def main(argv: list[str] | None = None) -> int:
             profile_id = _resolve_profile(args, include_templates=False)
             settings = Settings.load(args.settings)
             scan_file = Path(args.file)
-            if scan_file.name != "违规词排查.xlsx":
-                raise ValueError("ERP upload is restricted to a file named 违规词排查.xlsx")
+            from walmart_xlsx_automation.identification import identify, load_roles
+
+            scan_role = identify(scan_file, load_roles("config/workbook_roles.json")).role
+            if scan_role != "scan_upload":
+                raise ValueError(
+                    f"ERP upload is restricted to a 违规词排查 upload workbook "
+                    f"(identified as {scan_role!r})"
+                )
             manifest_path = Path(args.manifest) if args.manifest else scan_file.parent / "scan_manifest.json"
             if not manifest_path.exists():
                 raise ValueError("scan_manifest.json is required to prove the upload file and round")
@@ -330,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"content": str(output), "report": str(report)}, ensure_ascii=False, indent=2))
             return 0
         return 1
-    except (WorkflowError, ValueError, RuntimeError) as exc:
+    except (WorkflowError, ValueError, RuntimeError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

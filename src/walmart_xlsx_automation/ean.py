@@ -157,6 +157,33 @@ def mark_ean_pool_copy(
     return output_path
 
 
+def mark_ean_pool_source(
+    source_path: str | Path,
+    allocations: list[tuple[str, str]],
+    *,
+    sheet_name: str = "WAL_EAN",
+    used_style_id: int = 5,
+) -> Path:
+    """Persist allocations in the source pool so later jobs skip used EANs."""
+    source_path = Path(source_path)
+    temporary_path = source_path.with_name(f".{source_path.stem}.allocation.tmp.xlsx")
+    if temporary_path.exists():
+        temporary_path.unlink()
+    try:
+        mark_ean_pool_copy(
+            source_path,
+            temporary_path,
+            allocations,
+            sheet_name=sheet_name,
+            used_style_id=used_style_id,
+        )
+        temporary_path.replace(source_path)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+    return source_path
+
+
 class EanRegistry:
     def __init__(self, database_path: str | Path):
         self.path = Path(database_path)

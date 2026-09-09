@@ -1,0 +1,279 @@
+{
+  "selection": {
+    "label": "选品表",
+    "kind": "input",
+    "file_hints": ["选品", "导入数据表"],
+    "headers": [
+      {
+        "row": 1,
+        "any_of": [
+          {
+            "1": "SKU",
+            "2": "父SKU",
+            "3": "产品缩略图",
+            "4": "产品类型",
+            "5": "产品标题",
+            "6": "产品名称",
+            "7": "亚马逊描述",
+            "8": "特性标签",
+            "9": "颜色",
+            "10": "尺寸",
+            "13": "尺寸(inch)",
+            "14": "面料成分",
+            "15": "面料名称",
+            "16": "英文材质"
+          },
+          {
+            "1": "SKU",
+            "2": "父SKU",
+            "6": "产品缩略图",
+            "7": "产品类型",
+            "8": "产品标题",
+            "9": "产品名称",
+            "10": "亚马逊描述",
+            "11": "特性标签",
+            "12": "颜色",
+            "13": "尺寸",
+            "16": "五点1"
+          }
+        ]
+      }
+    ],
+    "probes": [{ "type": "data_rows", "any_sheet": true, "start_row": 2, "min": 1 }]
+  },
+  "ean_pool": {
+    "label": "EAN 池",
+    "kind": "input",
+    "file_hints": ["WAL_EAN"],
+    "sheets": ["WAL_EAN"],
+    "headers": [{ "sheet": "WAL_EAN", "row": 1, "labels": { "1": "EAN编码" } }],
+    "probes": [
+      { "type": "ean13", "sheet": "WAL_EAN", "column": 1, "start_row": 2, "min_rows": 5, "min_pass_rate": 0.9 },
+      { "type": "data_rows", "sheet": "WAL_EAN", "start_row": 2, "min": 1000 }
+    ]
+  },
+  "ean_allocation": {
+    "label": "WAL_EAN 分配表（子集快照）",
+    "kind": "output",
+    "file_hints": ["WAL_EAN"],
+    "sheets": ["WAL_EAN"],
+    "headers": [{ "sheet": "WAL_EAN", "row": 1, "labels": { "1": "EAN编码" } }],
+    "probes": [
+      { "type": "ean13", "sheet": "WAL_EAN", "column": 1, "start_row": 2, "min_rows": 5, "min_pass_rate": 0.9 },
+      { "type": "data_rows", "sheet": "WAL_EAN", "start_row": 2, "min": 1, "max": 999 }
+    ]
+  },
+  "price_workbook": {
+    "label": "沃尔玛价格计算",
+    "kind": "template_or_result",
+    "file_hints": ["沃尔玛价格计算", "价格计算"],
+    "sheets": ["导入 单位转换", "价格", "运费表（公式数据，不动）"],
+    "headers": [
+      {
+        "sheet": "价格",
+        "row": 1,
+        "any_of": [
+          {
+            "2": "SKU价(￥)",
+            "3": "重量取整",
+            "4": "运费1",
+            "5": "运费2",
+            "6": "运费3",
+            "7": "实际价格 包括运费",
+            "8": "优惠原价 提价45%",
+            "9": "上架表价格",
+            "10": "运费模板",
+            "12": "运费模板ID"
+          },
+          {
+            "1": "SKU",
+            "2": "成本(￥)",
+            "3": "重量取整",
+            "4": "最低运费",
+            "5": "基础价格",
+            "6": "上架价格",
+            "7": "MSRP",
+            "8": "运费模板ID"
+          }
+        ]
+      },
+      {
+        "sheet": "导入 单位转换",
+        "row": 1,
+        "labels": { "2": "SKU价(￥)", "3": "重量(g)", "4": "重量(lb)" }
+      }
+    ],
+    "probes": [{ "type": "data_rows", "sheet": "价格", "start_row": 2, "min": 1 }]
+  },
+  "product_workbook": {
+    "label": "商品上架（模板与结果同格式）",
+    "kind": "template_or_result",
+    "file_hints": ["商品上架"],
+    "sheets": ["Product Content And Site Exp"],
+    "headers": [
+      {
+        "sheet": "Product Content And Site Exp",
+        "row": 4,
+        "any_of": [
+          {
+            "4": "SKU",
+            "5": "Spec Product Type",
+            "6": "Product ID Type",
+            "7": "Product ID",
+            "8": "Product Name",
+            "10": "Selling Price"
+          },
+          {
+            "4": "SKU",
+            "5": "Spec Product Type",
+            "6": "Product ID Type",
+            "7": "Product ID",
+            "8": "Product Name",
+            "10": "Selling Price",
+            "16": "Site Description",
+            "22": "Main Image URL"
+          },
+          {
+            "4": "SKU",
+            "5": "Spec Product Type",
+            "6": "Product ID Type",
+            "7": "Product ID",
+            "8": "Product Name",
+            "10": "Selling Price",
+            "17": "Site Description",
+            "23": "Main Image URL",
+            "71": "Warranty Text",
+            "73": "Variant Group ID",
+            "96": "MSRP"
+          }
+        ]
+      }
+    ],
+    "row_prefix": [
+      {
+        "sheet": "Product Content And Site Exp",
+        "row": 1,
+        "col": 1,
+        "prefix": "Version=",
+        "contains": ["product_content_and_site_exp"]
+      }
+    ]
+  },
+  "logistics_workbook": {
+    "label": "物流（模板与结果同格式）",
+    "kind": "template_or_result",
+    "file_hints": ["物流"],
+    "sheets": ["Precise Delivery"],
+    "headers": [
+      {
+        "sheet": "Precise Delivery",
+        "row": 4,
+        "labels": { "5": "Shipping Template ID", "6": "Fulfillment Center ID", "7": "Action Type" }
+      }
+    ],
+    "anchors": [{ "sheet": "Precise Delivery", "cell": "D2", "value": "SKU" }],
+    "row_prefix": [
+      {
+        "sheet": "Precise Delivery",
+        "row": 1,
+        "col": 1,
+        "prefix": "Version=",
+        "contains": ["precise_delivery"]
+      }
+    ]
+  },
+  "custom_workbook": {
+    "label": "自定义 SKU（模板与结果同格式）",
+    "kind": "template_or_result",
+    "file_hints": ["自定义"],
+    "sheets": ["Sheet1"],
+    "headers": [
+      {
+        "sheet": "Sheet1",
+        "row": 1,
+        "any_of": [
+          { "1": "SKU", "2": "平台SKU" },
+          { "1": "SKU", "2": "自定义" }
+        ]
+      }
+    ]
+  },
+  "scan_template": {
+    "label": "违规词排查模板（空表）",
+    "kind": "template",
+    "file_hints": ["违规词排查"],
+    "sheets": ["Sheet1", "Sheet2", "Sheet3"],
+    "probes": [
+      { "type": "data_rows", "sheet": "Sheet1", "max": 0 },
+      { "type": "cell_not_in", "sheet": "Sheet1", "row": 1, "col": 1, "values": ["SKU", "序号", "EAN编码"] }
+    ]
+  },
+  "scan_upload": {
+    "label": "违规词排查（待扫描上传件）",
+    "kind": "output",
+    "file_hints": ["违规词排查"],
+    "sheets": ["Sheet1", "Sheet2", "Sheet3"],
+    "probes": [
+      { "type": "data_rows", "sheet": "Sheet1", "min": 1 },
+      {
+        "type": "nonempty_col_range",
+        "sheet": "Sheet1",
+        "start_row": 1,
+        "sample_rows": 20,
+        "min_cols": 2,
+        "max_cols": 12,
+        "min_pass_rate": 0.8
+      },
+      { "type": "cell_not_in", "sheet": "Sheet1", "row": 1, "col": 1, "values": ["序号", "SKU", "EAN编码"] },
+      { "type": "cell_not_in", "sheet": "Sheet1", "row": 1, "col": 2, "values": ["平台SKU", "父SKU", "自定义"] }
+    ]
+  },
+  "scan_result": {
+    "label": "违规词排查结果",
+    "kind": "output",
+    "file_hints": ["违规词排查"],
+    "sheets": ["Sheet1"],
+    "headers": [
+      {
+        "sheet": "Sheet1",
+        "row": 1,
+        "any_of": [
+          {
+            "1": "序号",
+            "2": "原始SKU",
+            "3": "平台SKU",
+            "4": "商品标题",
+            "5": "商品描述",
+            "6": "卖点1",
+            "7": "卖点2",
+            "8": "卖点3",
+            "9": "卖点4",
+            "10": "卖点5",
+            "11": "原文命中词",
+            "12": "成品命中词",
+            "13": "排查结果",
+            "14": "处理说明",
+            "15": "备注"
+          },
+          {
+            "1": "序号",
+            "2": "SKU",
+            "3": "自定义SKU",
+            "4": "标题",
+            "5": "长描述",
+            "6": "五点1",
+            "7": "五点2",
+            "8": "五点3",
+            "9": "五点4",
+            "10": "五点5",
+            "11": "命中词",
+            "12": "命中位置",
+            "13": "结果",
+            "14": "处理说明",
+            "15": "备注"
+          }
+        ]
+      }
+    ]
+  }
+}
