@@ -2743,3 +2743,11 @@ T50 收口时把上一节判定结尾改写为「已纠正『用户明确追认 
 ### 判定
 
 T53 可复现、无回退；C05-06 / C05-07 / C05-08 均已关闭，裁决原文见本文件 `## 2026-09-15 Claude 对 T51（C05-07 格式规范化）的独立复审与用户裁决` 一节。我此前两条技术判定（D:G 格式不一致、18 位 ID 数值化）作废并已在此更正；C05-08 的口径（D:G 文本 `@`）与实现、模板继承格式、18 位 ID 完整性三者一致，不依赖我已作废的证据。
+
+## 2026-09-15 Req05 合并、Git 存档与远端发布
+
+- 支线 `feature/req05-parallel` 最终审查提交为 `0a7fc4b`；本地 `main` 通过非快进合并提交 `76b1ab7` 纳入完整 Req05 历史，合并后项目树与支线一致。
+- 用户指定远端为 `https://github.com/universeastro/Walmart_Operations_Automated_Tabulation.git`，已添加为 `operations`；原 `origin` 仍保留指向 `Walmart_Shelf_Assistant.git`，未覆盖旧配置。
+- 指定远端原 `main@52c9da8` 与本地项目无共同祖先。为避免强推和历史丢失，先建立归档标签 `archive/operations-main-before-req05-20260915` 指向 `52c9da8`，再以双父提交 `b7d0e67` 连接两条历史并保留当前已验证项目树；远端更新为正常快进。
+- 已推送 `main`、`feature/req05-parallel` 与上述归档标签。用户未跟踪的 `文件/04/输出结果*.xlsx` 和 `文件/05/物流模板填充结果*.xlsx` 未纳入任何提交或推送。
+- 发布依据：Claude T54 独立回归 12/12 退出码 0；Codex 已复核 Req05、主线、Req02/03/04 和 GUI 66 项回归，详见前述 T53/T54 记录。
