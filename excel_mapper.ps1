@@ -740,23 +740,16 @@ function Assert-WriteRegion($Worksheet, $Mappings, [int]$Start, [int]$Count) {
     }
 }
 
-function Extend-Req05WriteFormat($Worksheet, $TemplateWorksheet, $Mappings, [int]$DataStart, [int]$Start, [int]$Count) {
+function Apply-Req05WriteFormat($Worksheet, $TemplateWorksheet, $Mappings, [int]$DataStart, [int]$Start, [int]$Count) {
     if ($Count -eq 0) { return }
-    $used = $TemplateWorksheet.UsedRange
-    try { $formattedThrough = $used.Row + $used.Rows.Count - 1 }
-    finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used) }
-
     $end = $Start + $Count - 1
-    if ($end -le $formattedThrough) { return }
-
-    # The Walmart template preformats a finite data area. Extend only the part
-    # of this write that falls below it, using its final complete data row.
-    $formatStart = [math]::Max($Start, $formattedThrough + 1)
-    $referenceRow = [math]::Max($DataStart, $formattedThrough)
+    # The template has isolated malformed rows and a finite formatted area.
+    # Use its first complete data row as the canonical per-column format.
+    $referenceRow = $DataStart
     foreach ($mapping in $Mappings) {
         $column = [int]$mapping.Target.Column
         $source = $TemplateWorksheet.Cells.Item($referenceRow, $column)
-        $startCell = $Worksheet.Cells.Item($formatStart, $column)
+        $startCell = $Worksheet.Cells.Item($Start, $column)
         $endCell = $Worksheet.Cells.Item($end, $column)
         $destination = $Worksheet.Range($startCell, $endCell)
         try {
@@ -771,10 +764,10 @@ function Extend-Req05WriteFormat($Worksheet, $TemplateWorksheet, $Mappings, [int
     }
 
     $reference = $TemplateWorksheet.Rows.Item($referenceRow)
-    $overflowRows = $Worksheet.Range("${formatStart}:${end}")
-    try { $overflowRows.RowHeight = $reference.RowHeight }
+    $writeRows = $Worksheet.Range("${Start}:${end}")
+    try { $writeRows.RowHeight = $reference.RowHeight }
     finally {
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($overflowRows)
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($writeRows)
         [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($reference)
         [void]($Worksheet.Application.CutCopyMode = $false)
     }
@@ -934,7 +927,7 @@ try {
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
         $stage = '写入支线 05 数据'
         if ($dataRows.Count -gt 0) {
-            Extend-Req05WriteFormat $targetWs $req05TemplateWs $resolvedMappings $targetInfo.DataStart $writeStart $dataRows.Count
+            Apply-Req05WriteFormat $targetWs $req05TemplateWs $resolvedMappings $targetInfo.DataStart $writeStart $dataRows.Count
             foreach ($mapping in $resolvedMappings) {
                 $block = New-Object 'object[,]' $dataRows.Count, 1
                 for ($index = 0; $index -lt $dataRows.Count; $index++) {
@@ -944,8 +937,8 @@ try {
                         'FulfillmentCenterId' { $FulfillmentCenterId }
                         'ActionType' { $ActionType }
                     }
-                    # Values remain text. Formatting is only extended above when
-                    # this batch crosses the template's finite formatted area.
+                    # Values remain text. The current batch's format is normalized
+                    # above from the template's first complete data row.
                     $block[($index), 0] = [string]$value
                 }
                 $letter = $mapping.Target.Letter

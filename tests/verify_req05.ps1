@@ -8,7 +8,7 @@
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $mapper = Join-Path $root 'excel_mapper.ps1'
-$temp = Join-Path $PSScriptRoot ('.req05-' + [guid]::NewGuid().ToString('N'))
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('WalmartShelfAssistant-req05-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
 $excel = $null; $source = $null; $target = $null; $oracle = $null; $output = Join-Path $temp 'visible.xlsx'; $append = Join-Path $temp 'append.xlsx'
 function Assert-True([bool]$condition, [string]$message) { if (-not $condition) { throw $message } }
@@ -102,6 +102,17 @@ try {
     $actual = $excel.Workbooks.Open((Resolve-Path $output).Path, 0, $true)
     $actualWs = $actual.Worksheets.Item('Precise Delivery')
     $oracleWs = $oracle.Worksheets.Item('Precise Delivery')
+    $templateE7 = $targetWs.Cells.Item(7, 5)
+    $templateE240 = $targetWs.Cells.Item(240, 5)
+    $oracleE240 = $oracleWs.Cells.Item(240, 5)
+    try {
+        Assert-True ((Get-CellFormatSignature $templateE240) -ne (Get-CellFormatSignature $templateE7)) '测试模板未保留第 240 行格式缺陷，夹具无法覆盖本次回归。'
+        Assert-CellFormatEqual $oracleE240 $templateE7 '人工结果 E240 应使用标准数据行格式'
+    } finally {
+        foreach ($cell in @($oracleE240, $templateE240, $templateE7)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+    }
+    Assert-True ((Get-RowHeight $targetWs 240) -ne (Get-RowHeight $targetWs 7)) '测试模板未保留第 240 行行高缺陷。'
+    Assert-True ((Get-RowHeight $oracleWs 240) -eq (Get-RowHeight $targetWs 7)) '人工结果第 240 行未使用标准数据行高度。'
     $checked = 0
     for ($row = 7; $row -le 312; $row++) {
         Assert-True ([string]$actualWs.Cells.Item($row, 4).Value2 -eq [string]$oracleWs.Cells.Item($row, 4).Value2) "SKU 不匹配: D$row"
@@ -110,15 +121,15 @@ try {
         Assert-True ([string]$actualWs.Cells.Item($row, 7).Value2 -eq 'Add') "Action Type 不匹配: G$row"
         foreach ($column in 4..7) {
             $actualCell = $actualWs.Cells.Item($row, $column)
-            $templateCell = $targetWs.Cells.Item($row, $column)
+            $templateCell = $targetWs.Cells.Item(7, $column)
             try {
-                Assert-True ([string]$actualCell.NumberFormat -eq [string]$templateCell.NumberFormat) "数字格式被修改: R$row C$column"
-                Assert-True ([string]$actualCell.HorizontalAlignment -eq [string]$templateCell.HorizontalAlignment) "对齐被修改: R$row C$column"
+                Assert-CellFormatEqual $actualCell $templateCell "首次写入 R$row C$column"
             } finally {
                 [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actualCell)
                 [void][Runtime.InteropServices.Marshal]::ReleaseComObject($templateCell)
             }
         }
+        Assert-True ((Get-RowHeight $actualWs $row) -eq (Get-RowHeight $targetWs 7)) "首次写入行高未规范化: R$row"
         $checked += 4
     }
     Assert-True ($actualWs.Cells.Item(7, 4).Formula -notmatch '^=') 'SKU 公式被复制到目标。'
@@ -152,32 +163,38 @@ try {
     foreach ($row in 313..315) {
         foreach ($column in 4..7) { Assert-True ($null -eq $actualWs.Cells.Item($row, $column).Value2) "N+4 间隔被写入: R$row C$column" }
     }
-    Assert-True ([string]$actualWs.Cells.Item(316, 4).Value2 -eq [string]$actualWs.Cells.Item(7, 4).Value2) '追加批次首个 SKU 不一致。'
-    $overflowChecked = 0
-    for ($row = 7; $row -le 584; $row++) {
+    foreach ($row in @(316, 585, 621)) {
+        $sourceRow = 7 + ($row - 316)
+        Assert-True ([string]$actualWs.Cells.Item($row, 4).Value2 -eq [string]$actualWs.Cells.Item($sourceRow, 4).Value2) "追加批次 SKU 不一致: D$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 5).Value2 -eq '202609999003334741') "追加批次 Shipping Template ID 不一致: E$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 6).Value2 -eq '10003242131') "追加批次 Fulfillment Center ID 不一致: F$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 7).Value2 -eq 'Add') "追加批次 Action Type 不一致: G$row"
+    }
+    $formatChecked = 0
+    foreach ($row in @((7..312) + (316..621))) {
+        foreach ($column in 4..7) {
+            $actualCell = $actualWs.Cells.Item($row, $column)
+            $templateCell = $targetWs.Cells.Item(7, $column)
+            try { Assert-CellFormatEqual $actualCell $templateCell "标准化写入区 R$row C$column" }
+            finally {
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($templateCell)
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actualCell)
+            }
+            $formatChecked++
+        }
+        Assert-True ((Get-RowHeight $actualWs $row) -eq (Get-RowHeight $targetWs 7)) "标准化写入区行高不一致: R$row"
+    }
+    for ($row = 313; $row -le 315; $row++) {
         foreach ($column in 4..7) {
             $actualCell = $actualWs.Cells.Item($row, $column)
             $templateCell = $targetWs.Cells.Item($row, $column)
-            try { Assert-CellFormatEqual $actualCell $templateCell "保留区 R$row C$column" }
+            try { Assert-CellFormatEqual $actualCell $templateCell "N+4 间隔格式 R$row C$column" }
             finally {
                 [void][Runtime.InteropServices.Marshal]::ReleaseComObject($templateCell)
                 [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actualCell)
             }
         }
-        Assert-True ((Get-RowHeight $actualWs $row) -eq (Get-RowHeight $targetWs $row)) "保留区行高被修改: R$row"
-    }
-    for ($row = 585; $row -le 621; $row++) {
-        foreach ($column in 4..7) {
-            $actualCell = $actualWs.Cells.Item($row, $column)
-            $templateCell = $targetWs.Cells.Item(584, $column)
-            try { Assert-CellFormatEqual $actualCell $templateCell "扩展区 R$row C$column" }
-            finally {
-                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($templateCell)
-                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actualCell)
-            }
-            $overflowChecked++
-        }
-        Assert-True ((Get-RowHeight $actualWs $row) -eq (Get-RowHeight $targetWs 584)) "扩展区行高未延续: R$row"
+        Assert-True ((Get-RowHeight $actualWs $row) -eq (Get-RowHeight $targetWs $row)) "N+4 间隔行高被修改: R$row"
     }
     $actual.Close($false); $target.Close($false)
     foreach ($object in @($actualWs, $targetWs, $actual, $target)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) }
@@ -188,6 +205,34 @@ try {
 
     $all = Run-Req05 $append 'All'
     Assert-True ($all.rowsRead -eq 372 -and $all.rowsHiddenSkipped -eq 0) 'All 摘要不符合 372 行。'
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false; $excel.DisplayAlerts = $false
+    $target = $excel.Workbooks.Open((Resolve-Path $TargetPath).Path, 0, $true)
+    $targetWs = $target.Worksheets.Item('Precise Delivery')
+    $actual = $excel.Workbooks.Open((Resolve-Path $append).Path, 0, $true)
+    $actualWs = $actual.Worksheets.Item('Precise Delivery')
+    foreach ($row in @(7, 240, 241, 242, 378)) {
+        Assert-True (-not [string]::IsNullOrWhiteSpace([string]$actualWs.Cells.Item($row, 4).Value2)) "All 模式 SKU 为空: D$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 5).Value2 -eq '202609999003334741') "All 模式 Shipping Template ID 不一致: E$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 6).Value2 -eq '10003242131') "All 模式 Fulfillment Center ID 不一致: F$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 7).Value2 -eq 'Add') "All 模式 Action Type 不一致: G$row"
+        foreach ($column in 4..7) {
+            $actualCell = $actualWs.Cells.Item($row, $column)
+            $templateCell = $targetWs.Cells.Item(7, $column)
+            try {
+                Assert-CellFormatEqual $actualCell $templateCell "All 模式 R$row C$column"
+                Assert-True ([string]$actualCell.NumberFormat -eq '@') "All 模式未保持文本格式: R$row C$column"
+            } finally {
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($templateCell)
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actualCell)
+            }
+        }
+        Assert-True ((Get-RowHeight $actualWs $row) -eq (Get-RowHeight $targetWs 7)) "All 模式行高不一致: R$row"
+    }
+    $actual.Close($false); $target.Close($false)
+    foreach ($object in @($actualWs, $targetWs, $actual, $target)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) }
+    $actualWs = $null; $targetWs = $null; $actual = $null; $target = $null
+    $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
     $badOutput = Join-Path $temp 'bad.xls'
     $bad = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $SourcePath -TargetPath $TargetPath -OutputPath $badOutput -Profile Req05 -ShippingTemplateId x -FulfillmentCenterId y -ActionType z | Select-Object -Last 1
     Assert-True ($LASTEXITCODE -ne 0 -and -not (Test-Path $badOutput)) 'Req05 未拒绝 .xls 输出。'
@@ -231,7 +276,7 @@ try {
     Assert-True (@(Get-ChildItem -LiteralPath $temp -Filter '.walmart_shelf_assistant_*').Count -eq 0) '失败路径留下了映射器临时文件。'
     Assert-True ((Get-Md5Shared $SourcePath) -eq $sourceHash) '文件 A 原始哈希变化。'
     Assert-True ((Get-Md5Shared $TargetPath) -eq $targetHash) '文件 B 原始哈希变化。'
-    Write-Output "PASS: Req05 visible=306 all=372 cells=$checked overflow-cells=$overflowChecked format-all=true overflow-format=true ooxml=true conflicts=true profile-isolation=true original-hash=true"
+    Write-Output "PASS: Req05 visible=306 all=372 cells=$checked normalized-cells=$formatChecked isolated-defect=true format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true"
 }
 finally {
     foreach ($book in @($actual, $oracle, $target)) { if ($book) { try { $book.Close($false) } catch {} } }

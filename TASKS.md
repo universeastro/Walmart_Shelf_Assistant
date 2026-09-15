@@ -1,6 +1,6 @@
 # 任务清单
 
-> 当前阶段：**05 边界修复与复验**（分支 `feature/req05-parallel`）。T40–T50 用于 Req05；T01–T39 为既有阶段记录，编号不复用。
+> 当前阶段：**05 写入行格式规范化与复验**（分支 `feature/req05-parallel`）。T40–T53 用于 Req05；T01–T39 为既有阶段记录，编号不复用。
 
 ## Req05 任务
 
@@ -17,6 +17,9 @@
 | T48 | Codex | 已完成 | 显式列出的交付文件与提交 | 完整回归、哈希复核、整理提交；不自动推送/合并 |
 | T49 | Claude | 已完成 | 只读共享文档、Req05 实现/测试、模板与人工参考结果 | 复审确认 T46 修复有效；发现第 584/585 行预格式化边界及追加测试覆盖盲区 |
 | T50 | Codex | 已完成 | `excel_mapper.ps1`、`tests/verify_req05.ps1`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md`、`README.md` | 实现 Req05 有限格式延伸；补边界断言，运行专项和全部既有回归，整理追加提交 |
+| T51 | Codex | 已完成 | `excel_mapper.ps1`、`tests/verify_req05.ps1`、共享文档 | 修复模板第 240–242 行孤立样式缺陷；全批写入格式验证 |
+| T52 | Claude | 已完成 | 独立复审实现、测试、模板/临时产物与共享文档；结论追加 `HANDOFF.md` | 确认 C05-07 生效；提出值断言、All 格式、临时目录缺口及 C05-08 |
+| T53 | Codex | 已完成 | `tests/verify_req05.ps1`、共享文档、回归与提交 | 核对并修正 C05-08 证据；补测试缺口，完整回归通过并整合提交 |
 
 ## Req05 冻结接口
 
@@ -25,7 +28,8 @@
 - JSON 成功摘要字段：`success`、`output`、`profile`、`targetSheet`、`rowMode`、`writeMode`、`outputMode`、`rowsRead`、`rowsWritten`、`writeStartRow`、`existingLastRow`、`rowsHiddenSkipped`、`mappings[]`、`skipped[]`、`warnings[]`；失败摘要另含 `stage`、`errorLine`、`errorType`，既有字段保持兼容。
 - GUI 必须将 Req05 的三项输入、路径和导出范围与其他 profile 隔离；测试使用 `ShelfAssistant(settings_path=...)` 注入临时设置。
 - 目标工作表固定为 `Precise Delivery` 精确名称，不兼容“导入 单位转换”且不得静默猜表。
-- Req05 读取 A.D 的 `Value2`（源格可能为公式），D/E/F/G 走专用批量值写入路径；不得复用会设置 `HorizontalAlignment` 的通用 `Set-CellValue`。唯一格式例外是本批写入超出原始 B 预格式化区时，从原始 B 最后一个完整数据样式行向本批溢出 D:G 延伸格式和行高。
+- Req05 读取 A.D 的 `Value2`（源格可能为公式），D/E/F/G 走专用批量值写入路径；不得复用会设置 `HorizontalAlignment` 的通用 `Set-CellValue`。格式处理仅限本批新写入行：从原始 B 第一个完整数据行向本批 D:G 逐列复制格式并统一行高，以修复孤立坏行和超出预格式区的行。
+- Req05 写入行 D:G 的数字格式统一为文本 `@`。原始 B 的 D:G 列继承样式本身即为 `@`；验收必须使用 Excel COM 或解析 OOXML 列样式，不能仅用 openpyxl 对空白单元格的直接格式读值判定。
 
 ---
 
