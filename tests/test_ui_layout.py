@@ -475,6 +475,45 @@ class UILayoutTests(unittest.TestCase):
             self.window.completion_dialog = None
         self.assertIn("警告：SKU X: bad number", self.window.log.get("1.0", "end"))
 
+    def test_req05_requires_parameters_and_passes_trimmed_worker_contract(self):
+        self.window.profile_var.set("支线 05")
+        for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
+            path = Path(self.temp.name) / name
+            path.touch()
+            variable.set(str(path))
+        self.window.output_var.set(str(Path(self.temp.name) / "out.xlsx"))
+
+        with patch("app.messagebox.showwarning") as warning, patch("app.threading.Thread") as worker:
+            self.window.run_mapping()
+        warning.assert_called_once()
+        worker.assert_not_called()
+
+        self.window.shipping_template_var.set("  ship-1  ")
+        self.window.fulfillment_center_var.set(" center-2 ")
+        self.window.action_type_var.set(" Add ")
+        with patch("app.threading.Thread") as worker, patch.object(self.window.progress, "start"):
+            self.window.run_mapping()
+        kwargs = worker.call_args.kwargs["kwargs"]
+        self.assertEqual(kwargs["shipping_template_id"], "ship-1")
+        self.assertEqual(kwargs["fulfillment_center_id"], "center-2")
+        self.assertEqual(kwargs["action_type"], "Add")
+        self.assertTrue(all("disabled" in control.state() for control in self.window.req05_controls))
+        with patch("app.messagebox.showerror"):
+            self.window._finish({"success": False, "message": "test cleanup"}, 1)
+
+    def test_req05_worker_adds_explicit_parameters(self):
+        completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
+        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+            self.window._run_worker(
+                Path("a.xls"), Path("b.xlsx"), Path("out.xlsx"), "All", "Req05", "Replace",
+                shipping_template_id="ship", fulfillment_center_id="center", action_type="Add"
+            )
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("-Profile") + 1], "Req05")
+        self.assertEqual(command[command.index("-ShippingTemplateId") + 1], "ship")
+        self.assertEqual(command[command.index("-FulfillmentCenterId") + 1], "center")
+        self.assertEqual(command[command.index("-ActionType") + 1], "Add")
+
 
 if __name__ == "__main__":
     unittest.main()

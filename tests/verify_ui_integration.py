@@ -47,6 +47,8 @@ REQ02_FIXTURE_SOURCE = REPO / "tests" / "fixtures" / "A_req02_sample.xlsx"
 REQ02_FIXTURE_TARGET = REPO / "tests" / "fixtures" / "B_req02_sample.xlsx"
 REQ03_SOURCE = REPO / "文件" / "03" / "A模板02.xls"
 REQ03_TARGET = REPO / "文件" / "03" / "XPY沃尔玛价格计算.xls"
+REQ05_SOURCE = REPO / "文件" / "05" / "模板A.xls"
+REQ05_TARGET = REPO / "文件" / "05" / "模板B.xlsx"
 
 
 class UIIntegrationTests(unittest.TestCase):
@@ -217,6 +219,30 @@ class UIIntegrationTests(unittest.TestCase):
         self.assertIn("映射方案：支线 03", log_text)
         self.assertIn("本批次从第 2 行开始写入", log_text)
         self.assertIn("跳过隐藏行：66", log_text)
+
+    def test_req05_end_to_end_passes_gui_parameters(self):
+        if not REQ05_SOURCE.is_file() or not REQ05_TARGET.is_file():
+            self.skipTest(f"缺少 Req05 真实文件: {REQ05_SOURCE} / {REQ05_TARGET}")
+        output = Path(self.temporary.name) / "req05-out.xlsx"
+        self.window.profile_var.set("支线 05")
+        self.window.source_var.set(str(REQ05_SOURCE))
+        self.window.target_var.set(str(REQ05_TARGET))
+        self.window.output_var.set(str(output))
+        self.window.shipping_template_var.set("  202609999003334741 ")
+        self.window.fulfillment_center_var.set(" 10003242131 ")
+        self.window.action_type_var.set(" Add ")
+
+        with patch("app.CompletionDialog"):
+            self.window.run_mapping()
+            self.assertTrue(self.window.running)
+            self.assertTrue(all("disabled" in control.state() for control in self.window.req05_controls))
+            outcome = self._mainloop_until(lambda: not self.window.running, 180)
+            self.assertFalse(outcome.get("timeout", False), "Req05 映射未在 180 秒内结束")
+
+        self.assertTrue(output.is_file(), f"未生成 Req05 输出文件: {output}")
+        self.assertIn("306", self.window.summary_var.get())
+        self.assertEqual(self.window.shipping_template_var.get(), "202609999003334741")
+        self.assertTrue(all("disabled" not in control.state() for control in self.window.req05_controls))
 
     # 2 -------------------------------------------------------------------
     def test_validation_failure_leaves_no_spinner(self):

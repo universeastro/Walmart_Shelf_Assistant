@@ -83,6 +83,18 @@ def element_sqrefs(x, element):
     return refs
 
 
+def validation_sqrefs(x):
+    """Read both legacy dataValidation sqref attributes and x14 child nodes."""
+    refs = element_sqrefs(x, 'dataValidation')
+    for value in re.findall(r'<(?:\w+:)?sqref>([^<]+)</(?:\w+:)?sqref>', x):
+        refs.extend(value.split())
+    return refs
+
+
+def validation_count(x):
+    return len(re.findall(r'<(?:\w+:)?dataValidation\b', x))
+
+
 def formulas(P, sheets):
     """address -> formula text, for every sheet part."""
     out = {}
@@ -130,9 +142,9 @@ def main():
         op = om.get(n)
         template_xml = tpl[tp].decode('utf-8', 'replace')
         output_xml = out[op].decode('utf-8', 'replace') if op else ''
-        template_refs = element_sqrefs(template_xml, 'dataValidation')
-        output_refs = element_sqrefs(output_xml, 'dataValidation')
-        ok = (template_xml.count('<dataValidation ') == output_xml.count('<dataValidation ') and
+        template_refs = validation_sqrefs(template_xml)
+        output_refs = validation_sqrefs(output_xml)
+        ok = (validation_count(template_xml) == validation_count(output_xml) and
               sqref_coverage(template_refs) == sqref_coverage(output_refs))
         failed = failed or not ok
         print("  %-36s tpl=%3d out=%3d  %s" %

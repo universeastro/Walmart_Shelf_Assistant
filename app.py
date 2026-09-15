@@ -20,7 +20,7 @@ except ImportError:
 APP_DIR = Path(__file__).resolve().parent
 MAPPER = APP_DIR / "excel_mapper.ps1"
 SETTINGS_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".config") / "WalmartShelfAssistant" / "settings.json"
-PROFILE_LABELS = {"主线 01": "Mainline", "支线 02": "Req02", "支线 03": "Req03", "支线 04": "Req04"}
+PROFILE_LABELS = {"主线 01": "Mainline", "支线 02": "Req02", "支线 03": "Req03", "支线 04": "Req04", "支线 05": "Req05"}
 PROFILE_KEYS = {value: label for label, value in PROFILE_LABELS.items()}
 PATH_KEYS = ("source", "target", "output")
 ROW_MODES = ("Visible", "All")
@@ -148,6 +148,10 @@ class ShelfAssistant(tk.Tk):
             label: tk.StringVar(value="Visible")
             for label in PROFILE_LABELS
         }
+        self._profile_req05_vars = {
+            label: {key: tk.StringVar() for key in ("shipping_template_id", "fulfillment_center_id", "action_type")}
+            for label in PROFILE_LABELS
+        }
         self._profile_output_labels = {
             label: tk.StringVar(value="输出文件")
             for label in PROFILE_LABELS
@@ -172,6 +176,8 @@ class ShelfAssistant(tk.Tk):
             self._profile_row_mode_vars[label].trace_add(
                 "write", lambda *_args, profile_label=label: self._mark_paths_dirty(profile_label)
             )
+            for variable in self._profile_req05_vars[label].values():
+                variable.trace_add("write", lambda *_args, profile_label=label: self._mark_paths_dirty(profile_label))
         self._build_ui()
         self.profile_var.trace_add("write", self._on_profile_var_changed)
         self._refresh_ready_status()
@@ -188,6 +194,10 @@ class ShelfAssistant(tk.Tk):
         self.output_var = self._path_vars["output"]
         self.row_mode_var = self._profile_row_mode_vars[label]
         self.output_label_var = self._profile_output_labels[label]
+        req05 = self._profile_req05_vars[label]
+        self.shipping_template_var = req05["shipping_template_id"]
+        self.fulfillment_center_var = req05["fulfillment_center_id"]
+        self.action_type_var = req05["action_type"]
 
     def _validated_path_value(self, key, value):
         if key in ("source", "target") and value:
@@ -221,6 +231,12 @@ class ShelfAssistant(tk.Tk):
                 row_mode = values.get("row_mode")
                 if isinstance(row_mode, str) and row_mode in ROW_MODES:
                     self._profile_row_mode_vars[label].set(row_mode)
+                req05_values = values.get("req05")
+                if isinstance(req05_values, dict):
+                    for key, variable in self._profile_req05_vars[label].items():
+                        value = req05_values.get(key)
+                        if isinstance(value, str):
+                            variable.set(value)
             last_profile = settings.get("last_profile")
             if isinstance(last_profile, str) and last_profile in PROFILE_KEYS:
                 self.profile_var.set(PROFILE_KEYS[last_profile])
@@ -247,6 +263,8 @@ class ShelfAssistant(tk.Tk):
 
     def _refresh_ready_status(self):
         ready = all(variable.get().strip() for variable in self._path_vars.values())
+        if self._active_profile_label == "支线 05":
+            ready = ready and all(variable.get().strip() for variable in self._profile_req05_vars["支线 05"].values())
         self.status_var.set("就绪" if ready else "请选择文件 A、文件 B 和输出位置")
         self.status_label.configure(style="Hint.TLabel")
 
@@ -266,6 +284,10 @@ class ShelfAssistant(tk.Tk):
                             for key, variable in self._profile_path_vars[label].items()
                         },
                         "row_mode": self._profile_row_mode_vars[label].get(),
+                        **({"req05": {
+                            key: variable.get()
+                            for key, variable in self._profile_req05_vars[label].items()
+                        }} if profile_key == "Req05" else {}),
                     }
                     for label, profile_key in PROFILE_LABELS.items()
                 },
@@ -363,9 +385,25 @@ class ShelfAssistant(tk.Tk):
             for control in controls
         ]
         self.file_controls = []
-        self._show_profile_page(self._active_profile_label)
 
-        ttk.Label(outer, text="导出范围", style="Section.TLabel").pack(anchor="w", pady=(18, 4))
+        self.req05_panel = ttk.Frame(outer)
+        req05 = self._profile_req05_vars["支线 05"]
+        self.req05_controls = []
+        for column, (label_text, key) in enumerate((
+            ("Shipping Template ID", "shipping_template_id"),
+            ("Fulfillment Center ID", "fulfillment_center_id"),
+            ("Action Type", "action_type"),
+        )):
+            group = ttk.Frame(self.req05_panel)
+            group.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 8, 8 if column < 2 else 0))
+            self.req05_panel.columnconfigure(column, weight=1)
+            ttk.Label(group, text=label_text, style="Hint.TLabel").pack(anchor="w")
+            entry = ttk.Entry(group, textvariable=req05[key], width=8, foreground="#252b32")
+            entry.pack(fill="x", pady=(3, 0))
+            self.req05_controls.append(entry)
+
+        self.row_mode_heading = ttk.Label(outer, text="导出范围", style="Section.TLabel")
+        self.row_mode_heading.pack(anchor="w", pady=(18, 4))
         options = ttk.Frame(outer)
         options.pack(fill="x")
         self.row_mode_buttons = []
@@ -402,6 +440,7 @@ class ShelfAssistant(tk.Tk):
         self.log.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.log.pack(side="left", fill="both", expand=True)
+        self._show_profile_page(self._active_profile_label)
 
     def _file_row(self, parent, row, label, variable, command, kind, profile_label, controls):
         label_options = {"textvariable": label} if isinstance(label, tk.Variable) else {"text": label}
@@ -439,6 +478,11 @@ class ShelfAssistant(tk.Tk):
         if hasattr(self, "_profile_pages"):
             self._profile_pages[label].tkraise()
             self.file_controls = self._profile_file_controls[label]
+        if hasattr(self, "req05_panel"):
+            if label == "支线 05":
+                self.req05_panel.pack(fill="x", pady=(12, 0), before=self.row_mode_heading)
+            else:
+                self.req05_panel.pack_forget()
         if hasattr(self, "open_output_button"):
             self.last_output = self._profile_last_outputs[label]
             state = "normal" if self.last_output is not None else "disabled"
@@ -484,6 +528,8 @@ class ShelfAssistant(tk.Tk):
             return "支线 04"
         if "\\01\\" in target_norm and target_norm.rsplit("\\", 1)[-1].startswith("b模板"):
             return "主线 01"
+        if "\\05\\" in target_norm and target_norm.rsplit("\\", 1)[-1].startswith("模板b"):
+            return "支线 05"
         return None
 
     def _parse_drop_paths(self, data):
@@ -515,10 +561,10 @@ class ShelfAssistant(tk.Tk):
         if kind == "output" and profile_label == "支线 03" and path.suffix.lower() != ".xls":
             messagebox.showwarning("输出格式不支持", "支线 03 的输出文件必须使用 .xls 格式。", parent=self)
             return "break"
-        if kind == "output" and profile_label == "支线 04":
+        if kind == "output" and profile_label in {"支线 04", "支线 05"}:
             target = self._profile_path_vars[profile_label]["target"].get().strip()
             if target and path.suffix.lower() != Path(target).suffix.lower():
-                messagebox.showwarning("输出格式不支持", "支线 04 的输出扩展名必须跟随文件 B。", parent=self)
+                messagebox.showwarning("输出格式不支持", f"{profile_label} 的输出扩展名必须跟随文件 B。", parent=self)
                 return "break"
         if kind == "target":
             profile_label = self._resolve_target_profile(path, profile_label)
@@ -584,7 +630,8 @@ class ShelfAssistant(tk.Tk):
         target = self.target_var.get().strip()
         is_req03 = self._active_profile_label == "支线 03"
         is_req04 = self._active_profile_label == "支线 04"
-        default_extension = Path(target).suffix if is_req04 and target else (".xls" if is_req03 else ".xlsx")
+        is_req05 = self._active_profile_label == "支线 05"
+        default_extension = Path(target).suffix if (is_req04 or is_req05) and target else (".xls" if is_req03 else ".xlsx")
         filetypes = (("Excel 97-2003 工作簿", "*.xls"), ("所有文件", "*.*")) if is_req03 else (
             ("Excel 文件", "*.xls;*.xlsx;*.xlsm"), ("所有文件", "*.*")
         )
@@ -626,7 +673,7 @@ class ShelfAssistant(tk.Tk):
         target = path_vars["target"].get().strip()
         if target and not path_vars["output"].get().strip():
             target_path = Path(target)
-            suffix = Path(target).suffix if profile_label == "支线 04" and Path(target).suffix else (".xls" if profile_label == "支线 03" else ".xlsx")
+            suffix = Path(target).suffix if profile_label in {"支线 04", "支线 05"} and Path(target).suffix else (".xls" if profile_label == "支线 03" else ".xlsx")
             path_vars["output"].set(str(target_path.with_name(target_path.stem + "_已填充" + suffix)))
 
     def _resolve_target_profile(self, path, current_label):
@@ -657,6 +704,9 @@ class ShelfAssistant(tk.Tk):
     def run_mapping(self):
         if self.running:
             return
+        if self._active_profile_label == "支线 05":
+            for variable in self._profile_req05_vars["支线 05"].values():
+                variable.set(variable.get().strip())
         self._save_paths()
         source = Path(self.source_var.get().strip())
         target = Path(self.target_var.get().strip())
@@ -674,6 +724,18 @@ class ShelfAssistant(tk.Tk):
         if self._active_profile_label == "支线 04" and effective_output.suffix.lower() != target.suffix.lower():
             messagebox.showwarning("输出格式不支持", "支线 04 的输出扩展名必须跟随文件 B。")
             return
+        if self._active_profile_label == "支线 05":
+            if target.suffix.lower() != ".xlsx" or effective_output.suffix.lower() != ".xlsx":
+                messagebox.showwarning("输出格式不支持", "支线 05 的文件 B 和输出必须使用 .xlsx 格式。")
+                return
+            req05_values = [
+                self.shipping_template_var.get().strip(),
+                self.fulfillment_center_var.get().strip(),
+                self.action_type_var.get().strip(),
+            ]
+            if not all(req05_values):
+                messagebox.showwarning("缺少支线 05 参数", "请填写 Shipping Template ID、Fulfillment Center ID 和 Action Type。")
+                return
         if effective_output.resolve() in (target.resolve(), source.resolve()):
             messagebox.showwarning("输出路径无效", "输出文件不能覆盖文件 A 或文件 B。")
             return
@@ -698,6 +760,8 @@ class ShelfAssistant(tk.Tk):
         self.run_button.configure(state="disabled", text="正在填充...")
         for control in self.all_file_controls:
             control.configure(state="disabled")
+        for control in self.req05_controls:
+            control.configure(state="disabled")
         self.profile_combo.configure(state="disabled")
         row_mode = self.row_mode_var.get()
         for button in self.row_mode_buttons:
@@ -712,15 +776,23 @@ class ShelfAssistant(tk.Tk):
             else ("替换现有输出" if output_exists else "生成新输出")
         )
         self._write_log("输出处理：" + output_action)
+        worker_kwargs = {"output_exists": output_exists}
+        if profile == "Req05":
+            worker_kwargs.update({
+                "shipping_template_id": self.shipping_template_var.get().strip(),
+                "fulfillment_center_id": self.fulfillment_center_var.get().strip(),
+                "action_type": self.action_type_var.get().strip(),
+            })
         threading.Thread(
             target=self._run_worker,
             args=(source, target, output, row_mode, profile, output_mode),
-            kwargs={"output_exists": output_exists},
+            kwargs=worker_kwargs,
             daemon=True,
         ).start()
 
     def _run_worker(self, source, target, output, row_mode="Visible", profile="Mainline",
-                    output_mode="Replace", output_exists=True):
+                    output_mode="Replace", output_exists=True, shipping_template_id="",
+                    fulfillment_center_id="", action_type=""):
         command = [
             "powershell.exe",
             "-NoProfile",
@@ -741,6 +813,12 @@ class ShelfAssistant(tk.Tk):
             "-OutputMode",
             output_mode,
         ]
+        if profile == "Req05":
+            command.extend([
+                "-ShippingTemplateId", shipping_template_id,
+                "-FulfillmentCenterId", fulfillment_center_id,
+                "-ActionType", action_type,
+            ])
         try:
             completed = subprocess.run(
                 command,
@@ -772,6 +850,8 @@ class ShelfAssistant(tk.Tk):
         self.progress.configure(value=0)
         self.run_button.configure(state="normal", text="开始填充")
         for control in self.all_file_controls:
+            control.configure(state="normal")
+        for control in self.req05_controls:
             control.configure(state="normal")
         self.profile_combo.configure(state="readonly")
         self._update_row_mode_controls()

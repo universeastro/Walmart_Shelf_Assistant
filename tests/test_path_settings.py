@@ -244,6 +244,31 @@ class PathSettingsTests(unittest.TestCase):
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req04)
         self.assertEqual(restored.row_mode_var.get(), "All")
 
+    def test_req05_parameters_are_independent_and_persisted(self):
+        source = Path(self.temporary.name) / "req05-source.xls"
+        target = Path(self.temporary.name) / "05" / "模板B.xlsx"
+        source.touch()
+        target.parent.mkdir()
+        target.touch()
+
+        window = self.open_app()
+        self.switch(window, "支线 05")
+        window.source_var.set(str(source))
+        window.target_var.set(str(target))
+        window.output_var.set(str(Path(self.temporary.name) / "req05-output.xlsx"))
+        window.shipping_template_var.set("shipping-1")
+        window.fulfillment_center_var.set("center-2")
+        window.action_type_var.set("Add")
+        window.destroy()
+
+        restored = self.open_app()
+        self.assertEqual(restored.profile_var.get(), "支线 05")
+        self.assertEqual(restored.shipping_template_var.get(), "shipping-1")
+        self.assertEqual(restored.fulfillment_center_var.get(), "center-2")
+        self.assertEqual(restored.action_type_var.get(), "Add")
+        self.switch(restored, "主线 01")
+        self.assertEqual(restored.shipping_template_var.get(), "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,38 @@
 # 任务清单
 
+> 当前阶段：**05 写入行格式规范化与复验**（分支 `feature/req05-parallel`）。T40–T53 用于 Req05；T01–T39 为既有阶段记录，编号不复用。
+
+## Req05 任务
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 依赖 |
+|---|---|---|---|---|
+| T40 | Codex | 已完成 | `PROJECT.md`、`TASKS.md`、`HANDOFF.md` | 分支创建；建立 Req05 共享需求、约束、验收草案与分工 |
+| T41 | Claude | 已完成 | 只读 `文件/05/`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md`、现有 `app.py`/`excel_mapper.ps1`；结论追加 `HANDOFF.md` | T40；已核对更新需求、A/B、参考结果、视频和接口冲突 |
+| T42 | Codex | 已完成 | `PROJECT.md`、`TASKS.md`、`HANDOFF.md`、素材登记/测试夹具 | 用户已裁决 C05-02–C05-05；登记 Req05 素材并复制 oracle 夹具 |
+| T43 | Codex | 已完成 | `excel_mapper.ps1`、Req05 映射配置 | 实现 COM 读取、表头/多级表头定位、N+4 追加、D/E/F/G 写入与摘要 |
+| T44 | Codex | 已完成 | `app.py`、`README.md`、构建/依赖配置 | 新增独立支线 05 页面、三项用户输入、Req05 settings 持久化、参数传递 |
+| T45 | Codex | 已完成 | `tests/`、`tests/fixtures/` | 真实 Req05 Visible/All、oracle、公式/格式/间隔/哈希/失败路径验证 |
+| T46 | Claude | 已完成 | 独立需求/边界/回归/文档审查；结论追加 `HANDOFF.md` | 发现 1 个源表头歧义阻断项及测试/文档缺口 |
+| T47 | Codex | 已完成 | 实现文件、测试、文档 | 已修复歧义选择，补齐冲突/profile/首批写入格式/OOXML 验证与 README 例外说明 |
+| T48 | Codex | 已完成 | 显式列出的交付文件与提交 | 完整回归、哈希复核、整理提交；不自动推送/合并 |
+| T49 | Claude | 已完成 | 只读共享文档、Req05 实现/测试、模板与人工参考结果 | 复审确认 T46 修复有效；发现第 584/585 行预格式化边界及追加测试覆盖盲区 |
+| T50 | Codex | 已完成 | `excel_mapper.ps1`、`tests/verify_req05.ps1`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md`、`README.md` | 实现 Req05 有限格式延伸；补边界断言，运行专项和全部既有回归，整理追加提交 |
+| T51 | Codex | 已完成 | `excel_mapper.ps1`、`tests/verify_req05.ps1`、共享文档 | 修复模板第 240–242 行孤立样式缺陷；全批写入格式验证 |
+| T52 | Claude | 已完成 | 独立复审实现、测试、模板/临时产物与共享文档；结论追加 `HANDOFF.md` | 确认 C05-07 生效；提出值断言、All 格式、临时目录缺口及 C05-08 |
+| T53 | Codex | 已完成 | `tests/verify_req05.ps1`、共享文档、回归与提交 | 核对并修正 C05-08 证据；补测试缺口，完整回归通过并整合提交 |
+
+## Req05 冻结接口
+
+- profile：`Req05`；默认 profile 仍为 `Mainline`。
+- 映射器参数：`-ShippingTemplateId`、`-FulfillmentCenterId`、`-ActionType`；三个参数只对 `Req05` 生效，缺失/空白直接失败。
+- JSON 成功摘要字段：`success`、`output`、`profile`、`targetSheet`、`rowMode`、`writeMode`、`outputMode`、`rowsRead`、`rowsWritten`、`writeStartRow`、`existingLastRow`、`rowsHiddenSkipped`、`mappings[]`、`skipped[]`、`warnings[]`；失败摘要另含 `stage`、`errorLine`、`errorType`，既有字段保持兼容。
+- GUI 必须将 Req05 的三项输入、路径和导出范围与其他 profile 隔离；测试使用 `ShelfAssistant(settings_path=...)` 注入临时设置。
+- 目标工作表固定为 `Precise Delivery` 精确名称，不兼容“导入 单位转换”且不得静默猜表。
+- Req05 读取 A.D 的 `Value2`（源格可能为公式），D/E/F/G 走专用批量值写入路径；不得复用会设置 `HorizontalAlignment` 的通用 `Set-CellValue`。格式处理仅限本批新写入行：从原始 B 第一个完整数据行向本批 D:G 逐列复制格式并统一行高，以修复孤立坏行和超出预格式区的行。
+- Req05 写入行 D:G 的数字格式统一为文本 `@`。原始 B 的 D:G 列继承样式本身即为 `@`；验收必须使用 Excel COM 或解析 OOXML 列样式，不能仅用 openpyxl 对空白单元格的直接格式读值判定。
+
+---
+
 > 当前阶段：**04 并行功能**（分支 `feature/req04-parallel`）。
 > T01–T30 为 01/02/03 阶段记录，保留作回归依据，编号不复用。
 
@@ -15,6 +48,7 @@
 | T36 | Codex | 已完成 | `tests/`（Req04 专项与 01/02/03 回归） | T34/T35；真实 A/B、边界与回归全部通过 |
 | T37 | Claude | 已完成 | 独立需求、边界、回归、文档审查；结论写入 `HANDOFF.md` | T36；审查阻断项已修复并复验 |
 | T38 | Codex | 已完成 | 整合、修复、完整回归、文档与提交 | T37 通过；分支可交付 |
+| T39 | Codex | 已完成 | `excel_mapper.ps1`、`tests/verify_req04.ps1`、`HANDOFF.md` | Req04 格式契约与最终回归补齐 |
 
 ## Req04 接口约定
 
