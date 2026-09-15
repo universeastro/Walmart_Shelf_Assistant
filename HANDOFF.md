@@ -2683,3 +2683,63 @@ T50 收口时把上一节判定结尾改写为「已纠正『用户明确追认 
 - 静态检查：`excel_mapper.ps1` 与 `tests/verify_req05.ps1` PowerShell 语法错误均为 0、UTF-8 BOM 均存在、`git diff --check` 通过。被中断遗留的仓库内 `.req05-*` 目录已清理，测试现使用系统临时目录。
 - 用户已由旧版本生成的异常输出不会被“继续写入”回溯修复；须在新版中选择“替换文件”，从原始 B 重新生成，才能修复原批次第 240–242 行和第 585 行后的样式。
 
+
+## 2026-09-15 Claude 对 T53 的独立复审：回归复现与两处自我更正（T54）
+
+- 触发条件已满足（Codex 已提交 `53fe8cb`、工作树除既有未跟踪产物外干净、无在跑的 Codex PowerShell），我按用户「等 Codex 跑完再独占跑」的指示，用 `C:\Users\xmzj\AppData\Local\Temp\t53reg\run.sh` 顺序独占执行全部 12 个套件，退出码取 `"$@" > log 2>&1; echo $?` 的真值（不经管道，避免 `tail` 吃掉退出码）。
+
+### 独立回归结果（12/12 退出码 0）
+
+| 套件 | 退出码 | 耗时 | 关键结果行 |
+| --- | --- | --- | --- |
+| `tests/verify_req05.ps1` | 0 | 232s | `PASS: Req05 visible=306 all=372 cells=1224 normalized-cells=2448 isolated-defect=true format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true` |
+| `tests/verify_req04.ps1` | 0 | 816s | `{"success":true,"realRows":306,..."negativeCases":6,"errorValueRejected":true}` |
+| `tests/verify_append.ps1` | 0 | 132s | 追加位置、两种 rowMode、旧数据、间隔、模板哈希、公式保护均通过 |
+| `tests/verify_autofilter.ps1` | 0 | 23s | `AutoFilter` 隐藏行跳过，唯一可见行落位正确 |
+| `tests/verify_multirow.ps1 -Rows 372` | 0 | 118s | `rowsRead=372 rowsWritten=372`，12 映射 × 372 行 = 4464 格 |
+| `tests/verify_req03_real.ps1` | 0 | 30s | `rows=306 cells=1836 numeric-types=true protected-content=true original-hash=true` |
+| `tests/verify_req02.ps1` | 0 | 58s | 7 行 PASS（Visible/All × Append/Replace、公式保留、原始哈希） |
+| `tests/verify_req03.ps1` | 0 | 79s | 11 行 PASS（回退、数值转换、合并/歧义拒绝等） |
+| `tests/verify_alignment.ps1` | 0 | 26s | 对齐断言 12 + 564 + 1022 格 |
+| 主线 `verify_mapping.ps1` | 0 | 21s | `match=12 mismatch=0 both-empty=0` |
+| `tests/verify_visible_rows.ps1` | 0 | 1s | `data rows=1; skipped hidden=0; compared cells=12; 起始行 7` |
+| `py -m unittest ... -v`（4 个模块） | 0 | 80s | `Ran 66 tests ... OK` |
+
+- **Codex 在 T53 的自报数字全部可复现**：Req05 的 `visible=306 all=372 cells=1224 normalized-cells=2448`、主线 12/12、Req02/03/04 退出码 0、Python 66/66，均与我独立取得的一致。
+
+### 自我更正一：我此前「D:G 数字格式不一致」的判定作废
+
+- 我上一轮基于 openpyxl 读到模板空白格为 `General`、产物为 `@`，据此判定「映射器把 B 的 `General` 改成了文本」。**该判定作废。**
+- 复算原始 `模板B.xlsx` 的 OOXML：`<col min=4 max=4 style=2/>`、`<col min=5 max=6 style=2/>`、`<col min=7 max=7 style=2/>`，`cellXfs[2].numFmtId=49`（即 `@` 文本）。D7/G7/D240/E240/F240/G240 均**没有 `<c>` 节点**，格式完全由列样式继承。Excel 打开这些格时就是 `@`，从未是 `General`。
+- openpyxl 对「无 `<c>` 节点、仅靠 `<cols><col style>` 继承样式」的空白单元格返回默认 `General`，这是**测量假象**，不代表文件真实格式。**Codex 的反驳正确，我的证据有误。**
+
+### 自我更正二：「18 位 ID 会被数值化丢位」的论证作废
+
+- 该论证建立在错误前提（把模板格当成 `General`）之上，随之作废。
+- 落盘级反证：真实产物中 D/E/F/G 全部以共享字符串存储（`t="s"`）——E7=`202609999003334741`（18 位完整）、F7=`10003242131`（11 位）、D240=`XPY0907TCF260826038T`、D312 同为 `t="s"`。**没有任何数值化或截断发生。**
+- 我上一轮预判的「T51 的 D/G 612 行格式断言会失败」同样是错的：Excel COM 会解析列继承，实测退出码 0、`normalized-cells=2448` 全通过。
+
+### C05-07 成立范围（更正后仍然成立）
+
+- 第 240–242 行的根因**不是数字格式，而是字体/颜色/行高**：列样式 `cellXfs[2]` 解析为 fontId 0 = 宋体 11/theme1，而第 7 行 E/F 的显式 `cellXfs[14]` = Consolas 14/FF003366；行高方面 `customHeight=18.75` 覆盖第 7–584 行，第 240/241/242 行缺失该属性、回落到 13.5 的默认行高。三份人工结果这三行都是 Consolas 14 / 18.75。
+- 因此 C05-07 相对 C05-06 的行为增量就是第 240–242 行（第 584 行与第 7 行属性完全一致，溢出区两者等价）。这与实现里「基准行由 584 改为 7、作用域由『仅溢出区』改为『整批写入区』」的改法一致，而写入区始终是本批新写的空行，不会重排 B 中已有数据的行。
+
+### 方法学教训（对测试与后续取证有效）
+
+- **不要用 openpyxl 的 `cell.number_format` 判定这类模板的有效格式**：当单元格可能没有 `<c>` 节点时，openpyxl 不解析 `<cols><col style>` 继承。有效格式必须用 Excel COM 读取，或直接解析 OOXML 的 `<cols>` + `cellXfs` 链。
+- 推论：任何以 openpyxl 格式读值作断言的测试都有同类假象风险。本次 `verify_req05.ps1` 全程用 COM，不受影响；`compare_ooxml.py` 做的是结构比对而非格式继承解析，也不受影响。
+
+### 对 T53 测试改动的复核（无阻断项）
+
+- `tests/verify_req05.ps1` 已覆盖我上轮提出的三项：追加批补值断言、All 模式补格式断言、临时目录移出 `tests/`（改到 `[IO.Path]::GetTempPath()`）。
+- 夹具自检到位：先断言模板 E240 ≠ E7、人工结果 E240 == 模板 E7、第 240 行行高 ≠ 第 7 行行高。若夹具被「修好」，测试会失败而不是静默通过——这正是我上轮担心的假阴性来源，现已封堵。
+- 两批覆盖：可见批值断言逐行 306 行；追加批抽样 316/585/621（首/中/末）；格式与行高 `(7..312)+(316..621)` 共 612 行 × 4 列 = 2448 格，与自报一致；N+4 间隔行 313–315 有独立断言；All 模式覆盖第 240–242 行坏行与末行 378。
+- 残留（非阻断）：追加批的**值**断言是 3 行抽样而非全量（可见批为全量）。首/中/末抽样已能暴露错位，若将来追加批出现中段偏移，靠格式与行高断言兜底。
+
+### 其他观察（不构成失败）
+
+- 5 个陈旧 `EXCEL.EXE`（13:53:56 / 14:02:17 / 14:16:22 / 16:29:28 / 16:59:49）仍在。它们不是本轮回归产生的（本轮实例均正常退出），但会加剧 COM 争用：本轮 Req04 耗时 816s，明显偏长。**我未清理这些进程**——Excel 内可能有未保存的用户工作，须用户确认后再处理。
+
+### 判定
+
+T53 可复现、无回退；C05-06 / C05-07 / C05-08 均已关闭，裁决原文见本文件 `## 2026-09-15 Claude 对 T51（C05-07 格式规范化）的独立复审与用户裁决` 一节。我此前两条技术判定（D:G 格式不一致、18 位 ID 数值化）作废并已在此更正；C05-08 的口径（D:G 文本 `@`）与实现、模板继承格式、18 位 ID 完整性三者一致，不依赖我已作废的证据。
