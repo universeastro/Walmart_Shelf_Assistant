@@ -1,5 +1,32 @@
 # 任务清单
 
+> 当前阶段：**05 并行功能启动**（分支 `feature/req05-parallel`）。T40–T48 预留给 Req05；T01–T39 为既有阶段记录，编号不复用。
+
+## Req05 任务
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 依赖 |
+|---|---|---|---|---|
+| T40 | Codex | 已完成 | `PROJECT.md`、`TASKS.md`、`HANDOFF.md` | 分支创建；建立 Req05 共享需求、约束、验收草案与分工 |
+| T41 | Claude | 已完成 | 只读 `文件/05/`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md`、现有 `app.py`/`excel_mapper.ps1`；结论追加 `HANDOFF.md` | T40；已核对更新需求、A/B、参考结果、视频和接口冲突 |
+| T42 | Codex | 已完成 | `PROJECT.md`、`TASKS.md`、`HANDOFF.md`、素材登记/测试夹具 | 用户已裁决 C05-02–C05-05；登记 Req05 素材并复制 oracle 夹具 |
+| T43 | Codex | 已完成 | `excel_mapper.ps1`、Req05 映射配置 | 实现 COM 读取、表头/多级表头定位、N+4 追加、D/E/F/G 写入与摘要 |
+| T44 | Codex | 已完成 | `app.py`、`README.md`、构建/依赖配置 | 新增独立支线 05 页面、三项用户输入、Req05 settings 持久化、参数传递 |
+| T45 | Codex | 已完成 | `tests/`、`tests/fixtures/` | 真实 Req05 Visible/All、oracle、公式/格式/间隔/哈希/失败路径验证 |
+| T46 | Claude | 已完成 | 独立需求/边界/回归/文档审查；结论追加 `HANDOFF.md` | 发现 1 个源表头歧义阻断项及测试/文档缺口 |
+| T47 | Codex | 已完成 | 实现文件、测试、文档 | 已修复歧义选择，补齐冲突/profile/全量格式/OOXML 验证与 README 例外说明 |
+| T48 | Codex | 已完成 | 显式列出的交付文件与提交 | 完整回归、哈希复核、整理提交；不自动推送/合并 |
+
+## Req05 冻结接口
+
+- profile：`Req05`；默认 profile 仍为 `Mainline`。
+- 映射器参数：`-ShippingTemplateId`、`-FulfillmentCenterId`、`-ActionType`；三个参数只对 `Req05` 生效，缺失/空白直接失败。
+- JSON 新增字段建议：`profile`、`targetSheet`、`rowsRead`、`rowsWritten`、`writeStartRow`、`existingLastRow`、`rowsHiddenSkipped`、`mappings[]`、`skipped[]`、`warnings[]`；既有字段保持兼容。
+- GUI 必须将 Req05 的三项输入、路径和导出范围（若启用）与其他 profile 隔离；测试使用 `ShelfAssistant(settings_path=...)` 注入临时设置。
+- 目标工作表固定为 `Precise Delivery` 精确名称，不兼容“导入 单位转换”且不得静默猜表。
+- Req05 读取 A.D 的 `Value2`（源格可能为公式），D/E/F/G 走只赋值、不设格式的专用写入路径；不得复用会设置 `HorizontalAlignment` 的通用 `Set-CellValue`。
+
+---
+
 > 当前阶段：**04 并行功能**（分支 `feature/req04-parallel`）。
 > T01–T30 为 01/02/03 阶段记录，保留作回归依据，编号不复用。
 

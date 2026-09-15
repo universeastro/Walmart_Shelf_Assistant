@@ -1,0 +1,162 @@
+﻿param(
+    [string]$SourcePath = (Join-Path $PSScriptRoot '..\文件\05\模板A.xls'),
+    [string]$TargetPath = (Join-Path $PSScriptRoot '..\文件\05\模板B.xlsx'),
+    [string]$OraclePath = (Join-Path $PSScriptRoot 'fixtures\物流模板填充结果.xlsx')
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$mapper = Join-Path $root 'excel_mapper.ps1'
+$temp = Join-Path $PSScriptRoot ('.req05-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $temp | Out-Null
+$excel = $null; $source = $null; $target = $null; $oracle = $null; $output = Join-Path $temp 'visible.xlsx'; $append = Join-Path $temp 'append.xlsx'
+function Assert-True([bool]$condition, [string]$message) { if (-not $condition) { throw $message } }
+function Get-Md5Shared([string]$path) {
+    $stream = [IO.File]::Open((Resolve-Path $path).Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    $md5 = [Security.Cryptography.MD5]::Create()
+    try { return ([BitConverter]::ToString($md5.ComputeHash($stream))).Replace('-', '') }
+    finally { $md5.Dispose(); $stream.Dispose() }
+}
+function Run-Req05([string]$out, [string]$mode = 'Visible', [string]$outputMode = 'Replace', [string]$shipping = '202609999003334741', [string]$fulfillment = '10003242131', [string]$action = 'Add') {
+    $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $SourcePath -TargetPath $TargetPath -OutputPath $out -Profile Req05 -RowMode $mode -OutputMode $outputMode -ShippingTemplateId $shipping -FulfillmentCenterId $fulfillment -ActionType $action | Select-Object -Last 1
+    Assert-True ($LASTEXITCODE -eq 0) "Req05 mapper failed: $raw"
+    return ($raw | ConvertFrom-Json)
+}
+function Assert-Req05Failure([string]$sourcePath, [string]$targetPath, [string]$out, [string]$label) {
+    $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $sourcePath -TargetPath $targetPath -OutputPath $out -Profile Req05 -ShippingTemplateId x -FulfillmentCenterId y -ActionType z | Select-Object -Last 1
+    Assert-True ($LASTEXITCODE -ne 0) "$label 未失败: $raw"
+    Assert-True (-not (Test-Path -LiteralPath $out)) "$label 失败后留下了输出。"
+}
+try {
+    $sourceHash = Get-Md5Shared $SourcePath
+    $targetHash = Get-Md5Shared $TargetPath
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false; $excel.DisplayAlerts = $false
+    $target = $excel.Workbooks.Open((Resolve-Path $TargetPath).Path, 0, $true)
+    $targetWs = $target.Worksheets.Item('Precise Delivery')
+    $beforeFormat = @{}
+    foreach ($address in @('D2','E4','D6','D7','E7','F7','G7','D584')) {
+        $cell = $targetWs.Range($address)
+        $beforeFormat[$address] = @($cell.NumberFormat, $cell.HorizontalAlignment, $cell.Formula, $cell.Value2)
+    }
+    $target.Close($false)
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($targetWs)
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($target)
+    $targetWs = $null; $target = $null
+    $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
+
+    $visible = Run-Req05 $output
+    Assert-True ($visible.rowsRead -eq 306 -and $visible.rowsWritten -eq 306 -and $visible.rowsHiddenSkipped -eq 66 -and $visible.writeStartRow -eq 7) 'Visible 摘要不符合 306/66/7。'
+    Assert-True (Test-Path -LiteralPath $output) 'Visible 输出未生成。'
+
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false; $excel.DisplayAlerts = $false
+    $target = $excel.Workbooks.Open((Resolve-Path $TargetPath).Path, 0, $true)
+    $targetWs = $target.Worksheets.Item('Precise Delivery')
+    $oracle = $excel.Workbooks.Open((Resolve-Path $OraclePath).Path, 0, $true)
+    $actual = $excel.Workbooks.Open((Resolve-Path $output).Path, 0, $true)
+    $actualWs = $actual.Worksheets.Item('Precise Delivery')
+    $oracleWs = $oracle.Worksheets.Item('Precise Delivery')
+    $checked = 0
+    for ($row = 7; $row -le 312; $row++) {
+        Assert-True ([string]$actualWs.Cells.Item($row, 4).Value2 -eq [string]$oracleWs.Cells.Item($row, 4).Value2) "SKU 不匹配: D$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 5).Value2 -eq '202609999003334741') "Shipping Template ID 不匹配: E$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 6).Value2 -eq '10003242131') "Fulfillment Center ID 不匹配: F$row"
+        Assert-True ([string]$actualWs.Cells.Item($row, 7).Value2 -eq 'Add') "Action Type 不匹配: G$row"
+        foreach ($column in 4..7) {
+            $actualCell = $actualWs.Cells.Item($row, $column)
+            $templateCell = $targetWs.Cells.Item($row, $column)
+            try {
+                Assert-True ([string]$actualCell.NumberFormat -eq [string]$templateCell.NumberFormat) "数字格式被修改: R$row C$column"
+                Assert-True ([string]$actualCell.HorizontalAlignment -eq [string]$templateCell.HorizontalAlignment) "对齐被修改: R$row C$column"
+            } finally {
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actualCell)
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($templateCell)
+            }
+        }
+        $checked += 4
+    }
+    Assert-True ($actualWs.Cells.Item(7, 4).Formula -notmatch '^=') 'SKU 公式被复制到目标。'
+    foreach ($address in @('D2','E4','D6','D7','E7','F7','G7','D584')) {
+        $cell = $actualWs.Range($address)
+        Assert-True ([string]$cell.NumberFormat -eq [string]$beforeFormat[$address][0]) "格式被修改: $address"
+        Assert-True ([string]$cell.HorizontalAlignment -eq [string]$beforeFormat[$address][1]) "对齐被修改: $address"
+        if ($address -notin @('D7','E7','F7','G7')) {
+            Assert-True ([string]$cell.Formula -eq [string]$beforeFormat[$address][2]) "公式被修改: $address"
+            Assert-True ([string]$cell.Value2 -eq [string]$beforeFormat[$address][3]) "非写入区域被修改: $address"
+        } else {
+            Assert-True ($cell.HasFormula -eq $false) "写入值意外成为公式: $address"
+        }
+    }
+    foreach ($row in 313..315) { Assert-True ($null -eq $actualWs.Cells.Item($row, 4).Value2) "写入区后第 $row 行不为空。" }
+    $actual.Close($false); $oracle.Close($false); $target.Close($false)
+    foreach ($object in @($actualWs, $oracleWs, $targetWs, $actual, $oracle, $target)) { if ($object) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) } }
+    $actualWs = $null; $oracleWs = $null; $actual = $null; $oracle = $null; $target = $null
+    $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
+    $comparison = & py (Join-Path $PSScriptRoot 'compare_ooxml.py') $TargetPath $output
+    Assert-True ($LASTEXITCODE -eq 0) "OOXML 结构保留失败: $($comparison -join [Environment]::NewLine)"
+
+    $appended = Run-Req05 $output 'Visible' 'AppendExisting'
+    Assert-True ($appended.existingLastRow -eq 312 -and $appended.writeStartRow -eq 316) 'AppendExisting 未按 N+4 从第 316 行写入。'
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false; $excel.DisplayAlerts = $false
+    $actual = $excel.Workbooks.Open((Resolve-Path $output).Path, 0, $true)
+    $actualWs = $actual.Worksheets.Item('Precise Delivery')
+    foreach ($row in 313..315) {
+        foreach ($column in 4..7) { Assert-True ($null -eq $actualWs.Cells.Item($row, $column).Value2) "N+4 间隔被写入: R$row C$column" }
+    }
+    Assert-True ([string]$actualWs.Cells.Item(316, 4).Value2 -eq [string]$actualWs.Cells.Item(7, 4).Value2) '追加批次首个 SKU 不一致。'
+    $actual.Close($false)
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actualWs)
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actual)
+    $actualWs = $null; $actual = $null
+    $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
+
+    $all = Run-Req05 $append 'All'
+    Assert-True ($all.rowsRead -eq 372 -and $all.rowsHiddenSkipped -eq 0) 'All 摘要不符合 372 行。'
+    $badOutput = Join-Path $temp 'bad.xls'
+    $bad = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $SourcePath -TargetPath $TargetPath -OutputPath $badOutput -Profile Req05 -ShippingTemplateId x -FulfillmentCenterId y -ActionType z | Select-Object -Last 1
+    Assert-True ($LASTEXITCODE -ne 0 -and -not (Test-Path $badOutput)) 'Req05 未拒绝 .xls 输出。'
+    $missing = Join-Path $temp 'missing.xlsx'
+    $nullRun = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $SourcePath -TargetPath $TargetPath -OutputPath $missing -Profile Req05 | Select-Object -Last 1
+    Assert-True ($LASTEXITCODE -ne 0 -and -not (Test-Path $missing)) 'Req05 未拒绝缺少 GUI 参数。'
+
+    $duplicateSource = Join-Path $temp 'duplicate-source.xls'
+    $formulaTarget = Join-Path $temp 'formula-target.xlsx'
+    $mergedTarget = Join-Path $temp 'merged-target.xlsx'
+    $protectedTarget = Join-Path $temp 'protected-target.xlsx'
+    $wrongTarget = Join-Path $temp 'wrong-target.xlsx'
+    Copy-Item -LiteralPath $SourcePath -Destination $duplicateSource
+    foreach ($copy in @($formulaTarget, $mergedTarget, $protectedTarget, $wrongTarget)) {
+        Copy-Item -LiteralPath $TargetPath -Destination $copy
+    }
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false; $excel.DisplayAlerts = $false
+    $book = $excel.Workbooks.Open($duplicateSource, 0, $false)
+    $sheet = $book.Worksheets.Item('Sheet0'); $cell = $sheet.Cells.Item(1, 5); $cell.Value2 = '自定义SKU'; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell); $book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
+    $book = $excel.Workbooks.Open($formulaTarget, 0, $false)
+    $sheet = $book.Worksheets.Item('Precise Delivery'); $cell = $sheet.Range('D7'); $cell.ClearFormats(); $cell.Formula = '=1'; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell); $book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
+    $book = $excel.Workbooks.Open($mergedTarget, 0, $false)
+    $sheet = $book.Worksheets.Item('Precise Delivery'); $cell = $sheet.Range('D7:D8'); [void]$cell.Merge(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell); $book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
+    $book = $excel.Workbooks.Open($protectedTarget, 0, $false)
+    $sheet = $book.Worksheets.Item('Precise Delivery'); $sheet.Protect(); $book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
+    $book = $excel.Workbooks.Open($wrongTarget, 0, $false)
+    $sheet = $book.Worksheets.Item('Precise Delivery'); $sheet.Name = 'Wrong Sheet'; $book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
+    $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
+
+    Assert-Req05Failure $duplicateSource $TargetPath (Join-Path $temp 'duplicate-out.xlsx') '重复源表头'
+    Assert-Req05Failure $SourcePath $formulaTarget (Join-Path $temp 'formula-out.xlsx') '公式冲突'
+    Assert-Req05Failure $SourcePath $mergedTarget (Join-Path $temp 'merged-out.xlsx') '合并冲突'
+    Assert-Req05Failure $SourcePath $protectedTarget (Join-Path $temp 'protected-out.xlsx') '保护冲突'
+    Assert-Req05Failure $SourcePath $wrongTarget (Join-Path $temp 'wrong-out.xlsx') '错误 profile 模板'
+    Assert-True (@(Get-ChildItem -LiteralPath $temp -Filter '.walmart_shelf_assistant_*').Count -eq 0) '失败路径留下了映射器临时文件。'
+    Assert-True ((Get-Md5Shared $SourcePath) -eq $sourceHash) '文件 A 原始哈希变化。'
+    Assert-True ((Get-Md5Shared $TargetPath) -eq $targetHash) '文件 B 原始哈希变化。'
+    Write-Output "PASS: Req05 visible=306 all=372 cells=$checked format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true"
+}
+finally {
+    foreach ($book in @($actual, $oracle, $target)) { if ($book) { try { $book.Close($false) } catch {} } }
+    if ($excel) { try { $excel.Quit() } catch {} }
+    foreach ($object in @($actualWs, $oracleWs, $targetWs, $actual, $oracle, $target, $excel)) { if ($object) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) } catch {} } }
+    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}

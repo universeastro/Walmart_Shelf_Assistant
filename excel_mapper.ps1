@@ -5,14 +5,17 @@
     [string]$TargetPath,
     [Parameter(Mandatory = $true)]
     [string]$OutputPath,
-    [ValidateSet('Mainline', 'Req02', 'Req03', 'Req04')]
+    [ValidateSet('Mainline', 'Req02', 'Req03', 'Req04', 'Req05')]
     [string]$Profile = 'Mainline',
     [ValidateSet('Append', 'Replace')]
     [string]$WriteMode = 'Append',
     [ValidateSet('Visible', 'All')]
     [string]$RowMode = 'Visible',
     [ValidateSet('Replace', 'AppendExisting')]
-    [string]$OutputMode = 'Replace'
+    [string]$OutputMode = 'Replace',
+    [string]$ShippingTemplateId = '',
+    [string]$FulfillmentCenterId = '',
+    [string]$ActionType = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +28,18 @@ function Normalize-Text([object]$Value) {
     $text = $text.Replace([char]0xA0, ' ')
     $text = $text -replace '\s+', ' '
     return $text.Trim().ToLowerInvariant()
+}
+
+function New-ExcelApplication {
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try { return New-Object -ComObject Excel.Application }
+        catch {
+            $lastError = $_
+            if ($attempt -lt 3) { Start-Sleep -Milliseconds 500 }
+        }
+    }
+    throw $lastError
 }
 
 function Get-ColumnLetter([int]$Number) {
@@ -99,7 +114,51 @@ function Find-SourceColumn($Worksheet, [string[]]$HeaderNames, [string]$Fallback
     return $null
 }
 
+function Find-Req05SourceColumn($Worksheet) {
+    $used = $Worksheet.UsedRange
+    try {
+        $headerRow = $used.Row
+        $maxColumn = $used.Column + $used.Columns.Count - 1
+        $wanted = @('自定义sku', '自定义')
+        $matches = New-Object System.Collections.Generic.List[int]
+        for ($column = $used.Column; $column -le $maxColumn; $column++) {
+            if ($wanted -contains (Normalize-Text (Get-CellText $Worksheet $headerRow $column))) {
+                $matches.Add($column)
+            }
+        }
+        if ($matches.Count -gt 1) {
+            $locations = ($matches | ForEach-Object { Get-ColumnLetter $_ }) -join ', '
+            throw "文件 A 的自定义SKU/自定义表头存在多个候选列，无法安全选择：$locations"
+        }
+        if ($matches.Count -eq 1) {
+            $column = $matches[0]
+            return [pscustomobject]@{ Column = $column; Header = Get-ColumnLetter $column; Method = 'header' }
+        }
+        $fallbackColumn = Get-ColumnNumber 'D'
+        $fallbackHeader = Normalize-Text (Get-CellText $Worksheet $headerRow $fallbackColumn)
+        if ($wanted -contains $fallbackHeader) {
+            return [pscustomobject]@{ Column = $fallbackColumn; Header = 'D'; Method = 'fallback-column' }
+        }
+        return $null
+    } finally {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
+    }
+}
+
 function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
+    if ($MappingProfile -eq 'Req05') {
+        try {
+            $named = $Workbook.Worksheets.Item('Precise Delivery')
+            if ($named.Visible -ne -1) {
+                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($named)
+                throw '目标工作表“Precise Delivery”不是可见工作表，为保护模板已停止写入。'
+            }
+            return $named
+        } catch {
+            if ($_.Exception.Message -like '*不是可见工作表*') { throw }
+            throw '未找到目标工作表“Precise Delivery”。'
+        }
+    }
     if ($MappingProfile -eq 'Req04') {
         try {
             $named = $Workbook.Worksheets.Item('Product Content And Site Exp')
@@ -225,6 +284,52 @@ function Find-TargetColumns($Worksheet, [string]$MappingProfile = 'Mainline') {
     $used = $Worksheet.UsedRange
     $maxRow = $used.Row + $used.Rows.Count - 1
     $maxColumn = $used.Column + $used.Columns.Count - 1
+
+    if ($MappingProfile -eq 'Req05') {
+        # Req05 has a deliberately irregular two-level header: SKU is on row 2,
+        # the remaining fields are on row 4, and XML names are on row 5. Build
+        # paths from the first six rows instead of assuming one leaf-header row.
+        $columns = @{}
+        $aliases = @{
+            'sku' = 'sku'
+            'shipping template id' = 'shipping template id'; 'shippingtemplateid' = 'shipping template id'
+            'fulfillment center id' = 'fulfillment center id'; 'fulfillmentcenterid' = 'fulfillment center id'
+            'action type' = 'action type'; 'actiontype' = 'action type'
+        }
+        $foundByField = @{}
+        for ($column = $used.Column; $column -le $maxColumn; $column++) {
+            $parts = New-Object System.Collections.Generic.List[string]
+            $matched = $null
+            for ($row = $used.Row; $row -le [math]::Min($maxRow, $used.Row + 5); $row++) {
+                $text = Normalize-Text (Get-CellText $Worksheet $row $column)
+                if ($text -and ($parts.Count -eq 0 -or $parts[$parts.Count - 1] -ne $text)) {
+                    $parts.Add($text)
+                }
+                if ($aliases.ContainsKey($text)) { $matched = $aliases[$text] }
+            }
+            if ($matched) {
+                $displayLeaf = switch ($matched) {
+                    'sku' { 'SKU' }
+                    'shipping template id' { 'Shipping Template ID' }
+                    'fulfillment center id' { 'Fulfillment Center ID' }
+                    'action type' { 'Action Type' }
+                }
+                $columns[$column] = [pscustomobject]@{
+                    Column = $column; Letter = Get-ColumnLetter $column
+                    Path = ($parts -join ' > '); Leaf = (Normalize-Text $displayLeaf); Method = 'header'
+                }
+                if (-not $foundByField.ContainsKey($matched)) { $foundByField[$matched] = 0 }
+                $foundByField[$matched]++
+            }
+        }
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
+        foreach ($field in @('sku', 'shipping template id', 'fulfillment center id', 'action type')) {
+            if (-not $foundByField.ContainsKey($field)) {
+                throw '目标工作表“Precise Delivery”缺少 SKU、Shipping Template ID、Fulfillment Center ID 或 Action Type 表头。'
+            }
+        }
+        return [pscustomobject]@{ Columns = $columns; HeaderRows = @(2, 4, 5); DataStart = 7 }
+    }
 
     if ($MappingProfile -eq 'Req04') {
         $usedStartRow = $used.Row
@@ -414,7 +519,7 @@ function Get-LastRecordRow($Worksheet, [int]$DataStart) {
     }
 }
 
-function Get-LastRecordRowForMappings($Worksheet, $Mappings, [int]$DataStart) {
+function Get-LastRecordRowForMappings($Worksheet, $Mappings, [int]$DataStart, [bool]$IncludeFormulas = $true) {
     $used = $Worksheet.UsedRange
     try {
         $usedLastRow = $used.Row + $used.Rows.Count - 1
@@ -428,7 +533,8 @@ function Get-LastRecordRowForMappings($Worksheet, $Mappings, [int]$DataStart) {
             $letter = Get-ColumnLetter $column
             $range = $Worksheet.Range("${letter}${DataStart}:${letter}${usedLastRow}")
             try {
-                foreach ($cellType in @(2, -4123)) { # constants, then formulas
+                $cellTypes = if ($IncludeFormulas) { @(2, -4123) } else { @(2) }
+                foreach ($cellType in $cellTypes) { # constants, then formulas when requested
                     $cells = $null
                     try {
                         try { $cells = $range.SpecialCells($cellType) }
@@ -450,6 +556,24 @@ function Get-LastRecordRowForMappings($Worksheet, $Mappings, [int]$DataStart) {
             } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
         }
         return $last
+    } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used) }
+}
+
+function Get-LastReq05RecordRow($Worksheet, $Mappings, [int]$DataStart) {
+    $used = $Worksheet.UsedRange
+    try {
+        $usedLastRow = $used.Row + $used.Rows.Count - 1
+        for ($row = $usedLastRow; $row -ge $DataStart; $row--) {
+            foreach ($mapping in $Mappings) {
+                $cell = $Worksheet.Cells.Item($row, [int]$mapping.Target.Column)
+                try {
+                    if ($cell.HasFormula -eq $false -and $null -ne $cell.Value2 -and [string]$cell.Value2 -ne '') {
+                        return $row
+                    }
+                } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+            }
+        }
+        return 0
     } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used) }
 }
 
@@ -660,6 +784,16 @@ try {
     $resolvedOutput = [System.IO.Path]::GetFullPath($OutputPath)
     if (Test-Path -LiteralPath $resolvedOutput -PathType Container) { throw '输出路径是文件夹，请指定完整的 Excel 文件名。' }
     if (-not [System.IO.Path]::GetExtension($resolvedOutput)) { $resolvedOutput += [System.IO.Path]::GetExtension($TargetPath) }
+    if ($Profile -eq 'Req05') {
+        if ([System.IO.Path]::GetExtension($TargetPath) -ine '.xlsx') { throw '支线 Req05 的文件 B 必须是 .xlsx 格式。' }
+        if ([System.IO.Path]::GetExtension($resolvedOutput) -ine '.xlsx') { throw '支线 Req05 的输出文件必须使用 .xlsx 格式。' }
+        $ShippingTemplateId = $ShippingTemplateId.Trim()
+        $FulfillmentCenterId = $FulfillmentCenterId.Trim()
+        $ActionType = $ActionType.Trim()
+        if (-not $ShippingTemplateId -or -not $FulfillmentCenterId -or -not $ActionType) {
+            throw '支线 Req05 的 Shipping Template ID、Fulfillment Center ID、Action Type 均为必填项。'
+        }
+    }
     if ($Profile -eq 'Req04' -and [System.IO.Path]::GetExtension($resolvedOutput) -ine [System.IO.Path]::GetExtension($TargetPath)) {
         throw "支线 Req04 的输出扩展名必须跟随文件 B：$([System.IO.Path]::GetExtension($TargetPath))。"
     }
@@ -682,7 +816,7 @@ try {
     }
 
     $stage = '启动 Excel'
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-ExcelApplication
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $excel.ScreenUpdating = $false
@@ -702,13 +836,77 @@ try {
     $result.targetSheet = $targetWs.Name
     $targetInfo = Find-TargetColumns $targetWs $Profile
     if ($Profile -ne 'Req04') {
-        $sourceWs = $sourceWb.Worksheets.Item(1)
+        $sourceWs = if ($Profile -eq 'Req05') { $sourceWb.Worksheets.Item('Sheet0') } else { $sourceWb.Worksheets.Item(1) }
         $sourceUsed = $sourceWs.UsedRange
         $sourceHeaderRow = $sourceUsed.Row
         $sourceLastRow = $sourceUsed.Row + $sourceUsed.Rows.Count - 1
     }
 
-    if ($Profile -eq 'Req04') {
+    if ($Profile -eq 'Req05') {
+        $sourceColumn = Find-Req05SourceColumn $sourceWs
+        if ($null -eq $sourceColumn) { throw '文件 A 缺少“自定义SKU”或“自定义”字段。' }
+        $definitions = @(
+            @{ Key = 'SKU'; Targets = @('SKU'); Fallback = 'D' },
+            @{ Key = 'ShippingTemplateId'; Targets = @('Shipping Template ID'); Fallback = 'E' },
+            @{ Key = 'FulfillmentCenterId'; Targets = @('Fulfillment Center ID'); Fallback = 'F' },
+            @{ Key = 'ActionType'; Targets = @('Action Type'); Fallback = 'G' }
+        )
+        $resolvedMappings = New-Object System.Collections.Generic.List[object]
+        foreach ($definition in $definitions) {
+            $targetColumn = Find-TargetColumn $targetInfo.Columns $definition.Targets @() $definition.Fallback
+            if ($null -eq $targetColumn) { throw "目标字段未找到：$($definition.Key)。" }
+            $resolvedMappings.Add([pscustomobject]@{ Definition = $definition; Target = $targetColumn })
+            $result.mappings += [ordered]@{
+                source = if ($definition.Key -eq 'SKU') { '自定义SKU/自定义' } else { 'GUI' }
+                sourceColumn = if ($definition.Key -eq 'SKU') { $sourceColumn.Header } else { '' }
+                sourceMethod = if ($definition.Key -eq 'SKU') { $sourceColumn.Method } else { 'parameter' }
+                targetColumn = $targetColumn.Letter; targetField = $targetColumn.Leaf
+                targetPath = $targetColumn.Path; targetMethod = $targetColumn.Method
+            }
+        }
+        $rows = New-Object System.Collections.Generic.List[object]
+        for ($row = $sourceHeaderRow + 1; $row -le $sourceLastRow; $row++) {
+            $rowRange = $sourceWs.Rows.Item($row)
+            try { $isHidden = [bool]$rowRange.Hidden }
+            finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
+            $value = Get-CellValue $sourceWs $row $sourceColumn.Column
+            if ($null -eq $value -or [string]::IsNullOrWhiteSpace([string]$value)) { continue }
+            if ($isHidden -and $RowMode -eq 'Visible') { $result.rowsHiddenSkipped++; continue }
+            if (Test-ExcelErrorValue $value) { throw "文件 A 第 $row 行 SKU 包含 Excel 错误值，已停止写入。" }
+            $rows.Add([pscustomobject]@{ Row = $row; SKU = [string]$value })
+        }
+        $dataRows = $rows
+        $result.rowsRead = $dataRows.Count
+        # Formula scaffolding is protected structure, not an existing Req05
+        # business record. Assert-WriteRegion will reject a formula collision.
+        $result.existingLastRow = Get-LastReq05RecordRow $targetWs $resolvedMappings $targetInfo.DataStart
+        $writeStart = if ($result.existingLastRow -gt 0) { $result.existingLastRow + 4 } else { $targetInfo.DataStart }
+        $result.writeStartRow = $writeStart
+        Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
+        $stage = '写入支线 05 数据'
+        if ($dataRows.Count -gt 0) {
+            foreach ($mapping in $resolvedMappings) {
+                $block = New-Object 'object[,]' $dataRows.Count, 1
+                for ($index = 0; $index -lt $dataRows.Count; $index++) {
+                    $value = switch ($mapping.Definition.Key) {
+                        'SKU' { $dataRows[$index].SKU }
+                        'ShippingTemplateId' { $ShippingTemplateId }
+                        'FulfillmentCenterId' { $FulfillmentCenterId }
+                        'ActionType' { $ActionType }
+                    }
+                    # Req05 deliberately writes values only. Do not set alignment,
+                    # NumberFormat, or any other formatting on the target range.
+                    $block[($index), 0] = [string]$value
+                }
+                $letter = $mapping.Target.Letter
+                $endRow = $writeStart + $dataRows.Count - 1
+                $range = $targetWs.Range("${letter}${writeStart}:${letter}${endRow}")
+                try { $range.Value2 = $block }
+                finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
+            }
+            $result.rowsWritten = $dataRows.Count
+        }
+    } elseif ($Profile -eq 'Req04') {
         $sourceUnitsWs = $sourceWb.Worksheets.Item('导入 单位转换')
         $sourcePriceWs = $sourceWb.Worksheets.Item('价格')
         $unitDefinitions = @(
