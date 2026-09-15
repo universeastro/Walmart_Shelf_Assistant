@@ -740,6 +740,46 @@ function Assert-WriteRegion($Worksheet, $Mappings, [int]$Start, [int]$Count) {
     }
 }
 
+function Extend-Req05WriteFormat($Worksheet, $TemplateWorksheet, $Mappings, [int]$DataStart, [int]$Start, [int]$Count) {
+    if ($Count -eq 0) { return }
+    $used = $TemplateWorksheet.UsedRange
+    try { $formattedThrough = $used.Row + $used.Rows.Count - 1 }
+    finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used) }
+
+    $end = $Start + $Count - 1
+    if ($end -le $formattedThrough) { return }
+
+    # The Walmart template preformats a finite data area. Extend only the part
+    # of this write that falls below it, using its final complete data row.
+    $formatStart = [math]::Max($Start, $formattedThrough + 1)
+    $referenceRow = [math]::Max($DataStart, $formattedThrough)
+    foreach ($mapping in $Mappings) {
+        $column = [int]$mapping.Target.Column
+        $source = $TemplateWorksheet.Cells.Item($referenceRow, $column)
+        $startCell = $Worksheet.Cells.Item($formatStart, $column)
+        $endCell = $Worksheet.Cells.Item($end, $column)
+        $destination = $Worksheet.Range($startCell, $endCell)
+        try {
+            [void]$source.Copy()
+            [void]$destination.PasteSpecial(-4122) # xlPasteFormats
+        } finally {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($destination)
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($endCell)
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($startCell)
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($source)
+        }
+    }
+
+    $reference = $TemplateWorksheet.Rows.Item($referenceRow)
+    $overflowRows = $Worksheet.Range("${formatStart}:${end}")
+    try { $overflowRows.RowHeight = $reference.RowHeight }
+    finally {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($overflowRows)
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($reference)
+        [void]($Worksheet.Application.CutCopyMode = $false)
+    }
+}
+
 $excel = $null
 $sourceWb = $null
 $targetWb = $null
@@ -747,6 +787,8 @@ $sourceWs = $null
 $sourceUnitsWs = $null
 $sourcePriceWs = $null
 $targetWs = $null
+$req05TemplateWb = $null
+$req05TemplateWs = $null
 $sourceUsed = $null
 $sourceUnitsUsed = $null
 $sourcePriceUsed = $null
@@ -836,13 +878,20 @@ try {
     $result.targetSheet = $targetWs.Name
     $targetInfo = Find-TargetColumns $targetWs $Profile
     if ($Profile -ne 'Req04') {
-        $sourceWs = if ($Profile -eq 'Req05') { $sourceWb.Worksheets.Item('Sheet0') } else { $sourceWb.Worksheets.Item(1) }
+        if ($Profile -eq 'Req05') {
+            try { $sourceWs = $sourceWb.Worksheets.Item('Sheet0') }
+            catch { throw '支线 Req05 文件 A 缺少名为“Sheet0”的源工作表。' }
+        } else {
+            $sourceWs = $sourceWb.Worksheets.Item(1)
+        }
         $sourceUsed = $sourceWs.UsedRange
         $sourceHeaderRow = $sourceUsed.Row
         $sourceLastRow = $sourceUsed.Row + $sourceUsed.Rows.Count - 1
     }
 
     if ($Profile -eq 'Req05') {
+        $req05TemplateWb = $excel.Workbooks.Open((Resolve-Path $TargetPath).Path, 0, $true)
+        $req05TemplateWs = Find-TargetSheet $req05TemplateWb $Profile
         $sourceColumn = Find-Req05SourceColumn $sourceWs
         if ($null -eq $sourceColumn) { throw '文件 A 缺少“自定义SKU”或“自定义”字段。' }
         $definitions = @(
@@ -885,6 +934,7 @@ try {
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
         $stage = '写入支线 05 数据'
         if ($dataRows.Count -gt 0) {
+            Extend-Req05WriteFormat $targetWs $req05TemplateWs $resolvedMappings $targetInfo.DataStart $writeStart $dataRows.Count
             foreach ($mapping in $resolvedMappings) {
                 $block = New-Object 'object[,]' $dataRows.Count, 1
                 for ($index = 0; $index -lt $dataRows.Count; $index++) {
@@ -894,8 +944,8 @@ try {
                         'FulfillmentCenterId' { $FulfillmentCenterId }
                         'ActionType' { $ActionType }
                     }
-                    # Req05 deliberately writes values only. Do not set alignment,
-                    # NumberFormat, or any other formatting on the target range.
+                    # Values remain text. Formatting is only extended above when
+                    # this batch crosses the template's finite formatted area.
                     $block[($index), 0] = [string]$value
                 }
                 $letter = $mapping.Target.Letter
@@ -1221,9 +1271,10 @@ finally {
         try { $excel.ScreenUpdating = $true } catch {}
     }
     if ($sourceWb) { try { $sourceWb.Close($false) } catch {} }
+    if ($req05TemplateWb) { try { $req05TemplateWb.Close($false) } catch {} }
     if ($targetWb) { try { $targetWb.Close($false) } catch {} }
     if ($excel) { try { $excel.Quit() } catch {} }
-    foreach ($object in @($sourceUsed, $sourceWs, $sourceUnitsWs, $sourcePriceWs, $targetWs, $sourceWb, $targetWb, $excel)) {
+    foreach ($object in @($sourceUsed, $sourceWs, $sourceUnitsWs, $sourcePriceWs, $targetWs, $req05TemplateWs, $sourceWb, $req05TemplateWb, $targetWb, $excel)) {
         if ($object) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($object) } catch {} }
     }
     if ($workingTargetPath -and (Test-Path -LiteralPath $workingTargetPath)) {

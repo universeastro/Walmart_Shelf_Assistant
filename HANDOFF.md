@@ -17,7 +17,7 @@
 - 已读取 `AGENTS.md`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md`、`docs/VERIFICATION_REPORT.md`、`docs/CODE_REVIEW.md`、`docs/WORKFLOW.md`、现有 `README.md`、`app.py`、`excel_mapper.ps1`。既有 Req04 T31–T38 已完成，作为回归基线。
 - 已读取/提取需求文档 05 的当前可见正文。用户随后更新了 DOCX；截至本记录时文件被其他进程占用，无法重新读取或计算哈希，待释放后补记。
 - 只读 Excel COM 核对：A=`文件/05/模板A.xls`/`Sheet0`，D1=`自定义`，D2:D373 为 372 条源行，66 行隐藏；B=`文件/05/模板B.xlsx`/`Precise Delivery`，目标数据起始行 7，目标字段 D/E/F/G；隐藏说明表为 `Hidden_precise_delivery`。
-- 参考结果核对：`物流模板填充结果.xlsx` 为 306 条数据（第 7–312 行），E/F/G 分别固定为 `202609999003334741`、`10003242131`、`Add`；`物流模板填充结果01.xlsx` 与 `物流模板填充结果02.xlsx` 为其他批次参考。参考结果只作语义证据，不作为自动验收 oracle。
+- 参考结果核对：`物流模板填充结果.xlsx` 为 306 条数据（第 7–312 行），E/F/G 分别固定为 `202609999003334741`、`10003242131`、`Add`；`物流模板填充结果01.xlsx` 与 `物流模板填充结果02.xlsx` 为其他批次参考。此处“只作语义证据”的初始口径已由 T45 取代：首份结果已复制为入库 oracle 夹具并用于逐格自动验收，另两份长批结果仍只作语义和格式边界证据。
 - 视频尚未完成独立抽帧/播放核验；不把视频中未复核的信息写成已确认契约。
 
 ### 需要 Claude 首轮复审的事项
@@ -2527,7 +2527,7 @@ Codex 更正的依据是「在当前可见对话中没有对应的用户明确�
 
 - 已修复阻断项：新增 Req05 专用源表头定位，`自定义SKU`/`自定义` 只允许唯一命中；多个候选明确失败。D 列兜底仅在名称扫描零命中且 D1 仍为允许别名时成立，不再静默选首列。
 - 已补齐失败场景：公式写入冲突、合并单元格、受保护工作表、错误 profile 模板和重复源表头均在私有临时副本中构造，断言失败后输出与 `.walmart_shelf_assistant_*` 临时文件不存在。
-- 已补齐全范围格式：Visible 的 306 x 4 = 1224 个写入格逐格对比模板 `NumberFormat` 与 `HorizontalAlignment`；`compare_ooxml.py` 现同时识别传统与 Excel 保存后升级的 x14 dataValidation 表达，数据验证覆盖、条件格式覆盖和公式均保持。
+- 已补齐首批写入范围格式：Visible 的 306 x 4 = 1224 个写入格逐格对比模板 `NumberFormat` 与 `HorizontalAlignment`；`compare_ooxml.py` 现同时识别传统与 Excel 保存后升级的 x14 dataValidation 表达，数据验证覆盖、条件格式覆盖和公式均保持。该阶段尚未覆盖追加批次越过第 584 行后的字体与行高，后续修正见 T49/T50。
 - 已澄清 README：Req05 的文件 B 和输出仅接受 `.xlsx`；通用扩展名说明只适用于文件 A 与其他方案。
 - 无并行 COM 时复跑 `tests/verify_req05.ps1` 退出码 0：`Visible=306`、`All=372`、`format-all=true`、`ooxml=true`、`conflicts=true`、`profile-isolation=true`、`original-hash=true`。
 - Claude 的 `probe_t46_*` 一次性诊断文件及本轮调试输出已清理，不纳入提交。
@@ -2542,4 +2542,73 @@ Codex 更正的依据是「在当前可见对话中没有对应的用户明确�
 - Req04 专项：真实 306 行、Visible/All、N+4、SKU join、6 个负例、Excel 错误值、扩展名和格式保护均通过，退出码 0；最终 JSON `success=true`。
 - 冻结哈希复核：DOCX `08DA5C104B0C6F09CE46DE4F126460F7`；A `73FB1678423AF6540BDF8AFB567C62CB`；B `97749767769A176204D024CB59E8432A`；oracle 原件与夹具均 `D199840D5CC02492B4B7CA524D9F68AD`。
 - 最终提交只包含共享文档、实现、正式测试、Req05 A/B/DOCX 与 oracle 夹具；不包含 `文件/04/输出结果*.xlsx`、Req05 三份原始结果、MP4 或一次性探针。不推送、不合并。
+
+## 2026-09-15 方案五第 584/585 行格式边界复审与协调（T49/T50）
+
+- 用户实际运行方案五后报告第 584/585 行附近显示格式突变。Codex 与 Claude 分别只读复核共享文档、实现、测试、原始 B 和两份人工长批参考结果，结论一致。
+- Excel COM 取证：原始 `模板B.xlsx` 的 `Precise Delivery!D7:G584` 是有限预格式化区；第 584 行 E/F 为 Consolas 14、字体颜色 6697728、行高 18.75，第 585 行起 E/F 为宋体 11、黑色，行高 13.5。G 列的数据验证仍延伸到远端，因此问题不是验证丢失。
+- 当前 Req05 第二次 Visible“继续写入”的摘要为 `existingLastRow=312`、`writeStartRow=316`，共写 306 行至第 621 行。原实现只赋 `Value2`，所以 585–621 会保留模板该区域的默认样式；这与用户截图完全吻合。
+- `物流模板填充结果01.xlsx` 与 `物流模板填充结果02.xlsx` 的第 585 行以后仍保持 E/F Consolas 14 和行高 18.75，支持“长批数据应延续模板数据行格式”的业务语义。
+- 文档审查判定：T46 的源表头歧义结论和 T47 修复正确；但 T47/T48 的“全范围格式”实际只断言首批 `7:312` 的 1224 格，未覆盖追加越过第 584 行，也未比较字体或行高。历史记录保留，后续以本节修正其覆盖范围。
+- 协调项 `C05-06`：数据仍只写 `Value2`；新增唯一格式例外，仅当 Req05 本批写入超过原始 B 的预格式化末行时，从**原始 B** 最后一个完整数据样式行复制 D:G 单元格格式，并同步本批溢出行的整行高度。不从现有输出取样式基准，不修改边界前既有行、间隔行、其他列的单元格值/样式或其他 profile。
+- Codex 已实现上述限定逻辑，并扩展 `tests/verify_req05.ps1`：完整检查第 7–584 行未被重设；逐格检查第 585–621 行的字体、数字格式、对齐、填充、边框和 37 行行高；追加后再次核验 OOXML 公式、数据验证和条件格式。
+- 当前专项复验命令 `powershell -NoProfile -ExecutionPolicy Bypass -File tests/verify_req05.ps1` 退出码 0：`visible=306`、`all=372`、`cells=1224`、`overflow-cells=148`、`overflow-format=true`、`ooxml=true`、冲突/profile 隔离/原始哈希均通过。完整既有回归已由 T50 串行完成。
+- 旧版已经生成异常样式的输出不会被程序擅自回写旧记录；用户应在修复版中选择“替换文件”从原始 B 重新生成，以修正旧批次。继续写入旧输出时，仅保证本次新增溢出行从原始 B 取正确样式。
+- T50 最终验证：主线 `verify_mapping.ps1` 12/12、Req02/03/04 专项均退出码 0；`py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration -v` 为 66/66；`git diff --check` 通过。工作区仅保留用户未跟踪的历史输出工作簿。
+
+## 2026-09-15 Claude 对 T47–T50 的独立复审、契约依据与文档残留（T46/T49 补录）
+
+### C05-06 契约依据（Codex 更正 Claude 的“用户裁决”表述）
+
+- 当前可见对话能证明用户报告了方案五的格式异常并要求检查，不能证明用户另行“明确追认”了实现细节。`C05-06` 的依据应记为：原始需求明确要求模板格式不能被破坏，用户实际产物暴露第 585 行起样式失效，原始 B 与两份人工长批结果共同证明数据行样式应延续。
+- 据此冻结最小修复：数据仍只写 `Value2`；仅当本批写入超过原始 B 的预格式化末行时，从**原始 B** 最后一个完整数据样式行向本批溢出 D:G 延伸格式与行高；不从现有输出取样式基准，不修改边界前既有行、间隔行、其他列或其他 profile。该行为是落实既有格式保护要求，不扩大到模板重排或全面重设样式。
+
+### 我的独立复现（与 T47/T48 记录一致，未复用 Codex 脚本）
+
+- 真实 AppendExisting 端到端：`existingLastRow=312`、`writeStartRow=316`；313/314/315 三行均为 NULL；316–621 共写 306 行；文件 A、原始 B 与目标原文件 MD5 前后不变；四条映射 `targetMethod` 全为 `header`；`rowsHiddenSkipped=66`。
+- 实测第 7 行与第 621 行的 D/E/F/G 均为 `String` 且 `NumberFormat=@`（`@` 至少延伸到第 622 行，超出 `$A$1:$I$584` 的 UsedRange）。
+- **更正我自己上一轮的结论过宽**：该探测只覆盖数字格式与值类型，未覆盖字体与行高，不足以支撑我当时「585 行以后安全」的判断。真实差异正是 T49/T50 取证的 Consolas 14 / 颜色 6697728 / 行高 18.75 → 宋体 11 / 黑色 / 13.5。
+- 负例（缺表、受保护、隐藏、源缺 `Sheet0`）均安全失败且不留输出；其中源缺 `Sheet0` 一项的错误文本见下条。
+
+### 复审时发现的未修复项（现状见下方 Codex 收口记录）
+
+1. **阻断（证据可复现性）**：`tests/verify_req05.ps1` 仍缺 `[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)`（`verify_alignment.ps1:9` 有）。实测 `powershell -NoProfile -ExecutionPolicy Bypass -File tests/verify_req05.ps1 > out.txt` 在 `line 23` 的 `ConvertFrom-Json` 处 `exit 1`，**一条断言都不执行**；原因是被重定向时 JSON 末尾的中文摘要被改写为 `映射完成�?`。在脚本内预置该编码行后同样重定向 → `exit 0` 且 PASS。这使 `:2532`、`:2537`、`:2555` 三条记录的复验命令在被日志、CI 或代理捕获 stdout 时不可复现。请补该行并用可重定向形式复验一次。
+2. **产品缺陷（违反 `PROJECT.md:59` 的「可读失败」）**：`excel_mapper.ps1:881` 为 `$sourceWb.Worksheets.Item('Sheet0')`，无任何守卫。文件 A 不含名为 `Sheet0` 的工作表时，向外抛的是原始 COM 英文异常 `Invalid index. (Exception from HRESULT: 0x8002000B (DISP_E_BADINDEX))`。该分支按 `PROJECT.md:59` 应给出可读中文失败，且此处未命中任何既有负例断言（T47 补的负例是「错误 profile 模板」，不是「A 缺源工作表」）。建议加前置校验并补一条负例。
+3. **潜在陷阱（不阻断）**：`excel_mapper.ps1:106` 的 `Find-SourceColumn`，在 `$matches.Count -gt 1` 且默认 `FallbackOnAmbiguous=$false` 时**返回首个命中**，与参数名暗示的语义相反；主线/Req02/Req03 共用（调用点 `:1059`）。当前各 profile 的表头集合未触发，Req05 已改用会抛错的 `Find-Req05SourceColumn`。建议后续显式传参或改名为 `AllowFirstOnAmbiguous`。
+
+### 仍需 Codex 修正的文档残留
+
+1. `TASKS.md:3`：写「T01–T39 为既有阶段记录」，但本表无 `T39` 行（`^\| T39 ` 命中 0），实为 Req04 格式契约未登记任务行（`HANDOFF.md:2187` 已提）。请回填 T39（Req04 格式契约）或改为 `T01–T38`。
+2. `TASKS.md:25`：章节名为「冻结接口」，行内仍写「JSON 新增字段**建议**」；字段清单不全，遗漏映射器实际输出的 `rowMode`、`writeMode`、`outputMode`，以及失败时的 `stage`、`errorLine`、`errorType`。
+3. `TASKS.md:26`：「导出范围（若启用）」的「若启用」应删——C05-03 已关闭且导出范围已启用。
+4. `PROJECT.md:40`：标题「## 技术方案（待 Claude 独立审查）」已过期，T46/T49 审查均已完成并返回结论，应删该括注或改为「已审查」。
+5. `PROJECT.md:51`：与同文件 `:38` 自相矛盾，改为「C05-01 至 C05-06 已由用户全部关闭」。
+6. `README.md`：支线 05 缺三条说明——①B 已有数据时「末行 +4、保留三行」的追加语义（主线 `:15`、支线 02 `:17`、支线 03 `:19` 各有一条，唯 05 无）；②文件 A 的源工作表固定为名为 `Sheet0` 的工作表（非第一张表），须在 A 不合规时提示；③A 的 D 列可能为公式，只取计算值 `Value2` 且不复制公式。
+
+第 1–6 条落在 T50 已列的 `PROJECT.md`／`TASKS.md`／`README.md` 模块内；若 T50 已提交不便追加，请补建 T51 专办文档残留，避免治理留白。
+
+### 其他记录性发现（不阻断）
+
+- `HANDOFF.md:20`「参考结果只作语义证据，不作为自动验收 oracle」仍是现行表述，但 `tests/verify_req05.ps1` 实际按 oracle 逐格比对、oracle 已作为夹具入库（`:2543` 记录其哈希）。建议在该行加「已被 T45 实现取代」，保留历史不改写。
+- `HANDOFF.md:2530`／`:2532`／`:2537` 的「全范围格式」「1224 格」表述，真实覆盖只到首批 `7:312`（`:2552` 已记录该修正）。建议在 `:2530` 加指针指向 `:2552`。
+- `tests/_t50parse.txt`（15:16:22 生成，未跟踪）与 T46 判定要求删除的 `probe_t46_*` 同类，是语法检查的一次性输出，建议不提交并清理。
+- 已复核 `excel_mapper.ps1` 与 `tests/verify_req05.ps1` 语法 `ERRORCOUNT=0`；全库复扫全角引号隐患 0 处，14:12 修掉的 `:131` `ParserError` 未复发。
+
+### 回归状态
+
+- 我已完成且通过：`py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings -v` → 58 项通过（T48 记的 66 项为并入 `verify_ui_integration` 后的总数，不矛盾）；`tests/verify_req02.ps1` 退出码 0 / 7 PASS；`tests/verify_req03.ps1` 退出码 0 / 11 PASS；`tests/verify_alignment.ps1` 退出码 0。
+- 按用户指示「等 Codex 完成 T50 后再开始」，以下待 T50 收工、无并行 Excel COM 时由我独占复跑并补记：`verify_req04`、`verify_append`、`verify_autofilter`、`verify_multirow`、`verify_req03_real`、`verify_req05`、`verify_visible_rows`、主线 skill `.claude/skills/verify-mapping/scripts/verify_mapping.ps1`、`py tests/verify_ui_integration.py`。
+- 说明：14:10:31 之后我观察到的全部失败（含 `verify_ui_integration` 的 5 项「未生成输出文件」）**唯一成因是当时 `excel_mapper.ps1:131` 的全角引号 `ParserError`**，不是独立回归；该行已修，故这些失败必须重跑后才可判定，此前不据此下结论。
+- 并发提示：13:52 起存在多个未退出的 `EXCEL.EXE` 残留进程，可能是「文件被占用」类报告与测试偶发挂起的来源，建议 T50 收工后清理。
+
+### 判定
+
+**实现层面通过**：Req05 的列定位、N+4 追加、值写入、受限格式延伸与失败路径均与我的独立证据一致，C05-01–C05-06 口径齐全。复审当时仍有证据编码、`Sheet0` 可读失败和文档残留；这些属于时间点记录，最终处理状态见下方 Codex 收口记录。
+
+## 2026-09-15 Codex 对 Claude 复审项的收口（T50）
+
+- 已纠正“用户明确追认 C05-06”的过度表述；契约依据改为原始格式保护需求、用户缺陷报告、模板边界取证和人工长批结果，不虚构额外用户裁决。
+- `tests/verify_req05.ps1` 已显式设置 UTF-8 stdout，重定向/CI 捕获不再破坏 JSON；`excel_mapper.ps1` 已为缺少 `Sheet0` 增加可读中文失败；专项测试已覆盖该负例且不留输出。
+- `PROJECT.md` 已标记 Claude 独立审查完成并统一 C05-01–C05-06 状态；`TASKS.md` 已补 T39、完整 JSON 字段与正式导出范围；`README.md` 已补 `Sheet0`、`Value2`、N+4 和格式延伸使用说明。
+- 当前 Req05 专项复验退出码 0：Visible 306、All 372、首批 1224 格、溢出 148 格、格式/行高、OOXML、冲突/profile 隔离和原始哈希全部通过。
 
