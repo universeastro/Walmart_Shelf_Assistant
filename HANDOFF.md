@@ -3101,10 +3101,12 @@ T53 可复现、无回退；C05-06 / C05-07 / C05-08 均已关闭，裁决原文
   `Measure` ×5（取 r3 组为空者）、`Variant Attribute Names (+)` 在 B模板02 有 2 列且 **r3/r4/r5 逐字符相同**，
   只能用组内序号（第 1 个 = `BV`，第 2 个 = `BW`）。
   **B模板01 只有 1 个 `Variant Attribute Names (+)`**，需求第 22 列在该模板上没有落点。
-- **追加起点会被污染**：B模板02 的样例行 **7–19 行在这 22 列上全部有值**。
-  `Get-LastRecordRowForMappings`（`excel_mapper.ps1:584`）只扫被映射的目标列；
-  若把这 22 列并入 `$resolvedMappings`，`existingLastRow` 会从 6 变成 19，
-  写入起点从第 7 行漂到第 13 行。已写进 `PROJECT.md` 技术约束第 1 条（硬约束）。
+- **常量列不得参与末行探测（硬约束）**：~~B模板02 的样例行 7–19 行在这 22 列上全部有值，
+  若并入 `$resolvedMappings`，`existingLastRow` 会从 6 变成 19、写入起点从第 7 行漂到第 13 行。~~
+  **以上数字已于 2026-09-16 复测更正，见本文件末尾的更正记录**：
+  `B模板02` 只有 3 行样例（7–9 行），且映射目标列本身就已到第 9 行，
+  `existingLastRow` 本就是 9、写入起点本就是第 10 行，并入 22 列不改该结果；
+  约束保留为**回归保证**。已写进 `PROJECT.md` 技术约束第 1 条（硬约束）。
 
 ### 未覆盖 / 待办
 
@@ -3149,3 +3151,105 @@ T53 可复现、无回退；C05-06 / C05-07 / C05-08 均已关闭，裁决原文
 ### 下一步
 
 `T62`（Codex 按已裁决口径细化契约）**已就绪**；完成后 `T63` 实现、`T64` 由 Claude 独立验证。
+
+---
+
+## 2026-09-16 记录：B模板01 与 B模板02 逐列对应检查（Claude，T64 前置）
+
+用户要求比对 `文件/01/B模板01.xlsx` 与 `文件/01/B模板02.xlsx` 并做对应检查。
+本轮**只读**（openpyxl 读包 + Excel COM 只读探测），未改任何产品或模板文件。
+本次比对**更正了本会话早前写进契约的两个错误数字**，见下文第 5 节 —— 请以本节为准。
+
+### 1. 结论：`B模板01` 是 `B模板02` 的真子集，两者同一模板版本
+
+- 两文件 A1 版本串**逐字符相同**：
+  `Version=5.0.20260703-18_22_27,MP_ITEM,product_content_and_site_exp,en,external,Product Content And Site Exp,0,0`
+- 工作表集合与可见性完全一致（4 张）：
+
+| 工作表 | 可见性 | B模板01 | B模板02 |
+| --- | --- | --- | --- |
+| Instructions and Examples | visible | A1:DO58 | A1:DO58 |
+| Data Definitions | visible | A1:H54 | A1:H54 |
+| Hidden_product_content_and_sit | **hidden** | A1:CZ627 | A1:CZ627 |
+| Product Content And Site Exp | visible | **A1:CP6** | **A1:CY19** |
+
+- 三张非数据表的**单元格值逐格一致**：`Hidden_product_content_and_sit` 与
+  `Instructions and Examples` 规范哈希完全相同；`Data Definitions` 仅 F/G 两列存在
+  `0.0` vs `0` 的**整数/浮点存储差异**（数值相等、语义无差异），逐格比对差异为 0。
+- 数据表有叶子表头的列：`B模板01` = **91**、`B模板02` = **100**。
+  **91 个共享列的 r2/r3/r4/r5/r6 五级表头文本逐字符一致，差异条目 = 0**
+  （比对前已展开合并单元格，否则组表头会读成空、结论会反）。
+
+### 2. `B模板02` 独有的 9 列（`B模板01` 完全没有）
+
+全部是 `(+)` 可重复列，即 `B模板01` 只是**可重复次数更少**的同版模板：
+
+| B02 列 | 叶子表头 | API |
+| --- | --- | --- |
+| U | Key Features 3 (+) | keyFeatures |
+| V | Key Features 4 (+) | keyFeatures |
+| AH–AM | Additional Image URL 2 (+) … 7 (+) | productSecondaryImageURL |
+| BW | Variant Attribute Names (+)（第 2 个） | variantAttributeNames |
+
+### 3. 列位偏移（B02 相对 B01），共 4 段
+
+| B02 列段 | 偏移 |
+| --- | --- |
+| D–T | **+0** |
+| W–AG | **+2**（因 B02 插入 U、V 两个五点） |
+| AN–BV | **+8**（再因 B02 插入 AH–AM 六个附加图） |
+| BX–CY | **+9**（再因 B02 插入第 2 个 `Variant Attribute Names (+)`） |
+
+这就是「需求文档 22 个列字母只对 `B模板02` 成立」的结构性成因：
+字母在 D–T 段偶然相同，**从 W 起就整体右移**，越靠后偏得越多。
+
+### 4. 需求 22 列在两模板中的落位（按三级表头路径匹配，不按字母）
+
+- `B模板02`：**22/22** 命中（字母命中与表头路径命中一致）。
+- `B模板01`：**7/22** 命中（仅 `E`、`F`、`I`、`L`、`M`、`N`、`O` 在 D–T 无偏移段）。
+- 典型错位：需求 `X` = `Count Per Pack`，在 `B模板02` 是 `X`，在 `B模板01` 是 `V`；
+  而 `B模板01` 的 `X` 是 `Is Prop 65 Warning Required`——**按字母写会静默错位**。
+- `BW`（第 2 个 `Variant Attribute Names (+)`）在 `B模板01` 上**没有落点**（该模板只有 1 个），
+  正是 `C06-05` 要求显式警告的情形。
+- 重名叶子结论与既有记录一致：`Unit` ×5、`Measure` ×5 在**两模板都存在**，且
+  三级路径（r3 组名）可唯一区分（B02 `AC` 属 `Net Content`，`AO/AQ/AS/AU` 属
+  `Assembled Product Depth/Height/Weight/Width`）；`B模板01` 侧一一对应为
+  `AA`/`AG`/`AI`/`AK`/`AM`（Unit）与 `AB`/`AF`/`AH`/`AJ`/`AL`（Measure）。
+  **只有 `Variant Attribute Names (+)` 在 B02 内部连 r3/r4/r5 都相同，必须用组内序号。**
+
+### 5. ⚠ 更正：本会话早前写进契约的两个数字是错的
+
+早前记录写作「B模板02 的样例行 **7–19 行**在这 22 列上全部有值，
+若并入 `$resolvedMappings` 则 `existingLastRow` **从 6 变成 19**、写入起点**从第 7 行漂到第 13 行**」。
+**这三个数字全部不成立**，本轮实测更正如下：
+
+| 项 | 早前（错） | 实测（正确） |
+| --- | --- | --- |
+| B模板02 样例数据行 | 7–19 行 | **仅第 7–9 行共 3 行**，每行 54 列有值 |
+| 22 列在样例上的覆盖 | 7–19 全有值 | **7–9 行全有值**（22/22 列都在那 54 列里） |
+| `existingLastRow` | 从 6 变成 19 | **本来就是 9**（映射列本身就到第 9 行） |
+| 追加起点 | 从第 7 行漂到第 13 行 | **本来就是第 10 行** |
+
+**「7–19 行」的来源是我的实测失误**：把 openpyxl 的 `max_row = 19` 当成了样例行数。
+`max_row` 被**样式残留**撑大——第 10–19 行各只有 1 个 `BS` 列的空样式单元格
+（`<c>` 节点存在但无 `<v>`，Excel 视为空白）。openpyxl（`data_only` 两种取值）与 Excel COM
+都报告这些行**无值**。
+
+**COM 只读逐列探测（复刻 `Get-LastRecordRowForMappings` 算法，`SpecialCells(2)` + `SpecialCells(-4123)`，
+区间 `X7:X19`）**：主线 01 的 24 个映射目标列
+`D,H,Q,R,S,T,U,V,W,AA,AF–AM,BU,BZ` 的 last **全部 = 9**；22 列常量列的 last 也全部 = 9；
+`BS` last = 9（证明第 10–19 行的空样式单元格不计入常量）。
+∴ 把 22 列并入 `$resolvedMappings` 在**当前 `B模板02` 上不会改变追加起点**。
+
+**技术约束 1 保留不变**，但理由改写为**回归保证**：常量列一旦参与探测，只要出现
+「常量列有值、映射列为空」的行（换目标模板、或用户先填常量列再跑），追加起点就会静默漂移。
+已据此更正 `PROJECT.md`：技术约束 1 的数字与理由、`C06-02` 样例行范围（7–19 → 7–9）、
+风险表「追加起点漂移」条，并在验收标准 4 补入实测基线（`existingLastRow` = 9、`writeStartRow` = 10）。
+
+### 6. 本轮改动与边界
+
+- 改动文件：`PROJECT.md`、`HANDOFF.md`（均落在 `T64` 的「允许修改模块」内）。
+- **未改** `app.py`、`excel_mapper.ps1`、任何模板或测试夹具；`excel_mapper.ps1` MD5 仍为
+  `8b9848d932161a7c64584a4700c0574b`。
+- 比对脚本落在 `%TEMP%`（`wsa_cmp_tpl.py`、`wsa_cmp_tpl2.py`、`wsa_lastrow_probe.ps1`），未入库。
+- **未提交/未推送**：等用户确认后再归档。
