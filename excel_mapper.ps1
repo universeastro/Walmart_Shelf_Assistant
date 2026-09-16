@@ -81,6 +81,68 @@ function Get-CellValue($Worksheet, [int]$Row, [int]$Column) {
     }
 }
 
+# Read one mapped source column with a single COM round trip.  Excel returns a
+# scalar for a one-cell range and a 1-based object[,] for larger ranges; the
+# accessor below handles both forms.
+function Get-ColumnBlock($Worksheet, [int]$Column, [int]$StartRow, [int]$RowCount) {
+    if ($RowCount -le 0) { return $null }
+    $letter = Get-ColumnLetter $Column
+    $endRow = $StartRow + $RowCount - 1
+    $range = $Worksheet.Range("${letter}${StartRow}:${letter}${endRow}")
+    try { $block = $range.Value2 }
+    finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
+    return ,$block
+}
+
+function Get-BlockValue($Block, [int]$Index) {
+    if ($null -eq $Block -or $Index -lt 0) { return $null }
+    if ($Block -is [System.Array]) {
+        $row = $Index + 1
+        return $Block.GetValue($row, 1)
+    }
+    if ($Index -eq 0) { return $Block }
+    return $null
+}
+
+# Return the source rows that are visible in the mapped-column span.  Highly
+# fragmented selections make walking Areas more expensive than the original
+# per-row check, so callers fall back when the area count is large or the query
+# is unavailable.
+function Get-VisibleRowLookup($Worksheet, [int[]]$Columns, [int]$StartRow, [int]$RowCount) {
+    if ($RowCount -le 0) { return $null }
+    $endRow = $StartRow + $RowCount - 1
+    $addresses = @()
+    foreach ($number in ($Columns | Sort-Object -Unique)) {
+        $letter = Get-ColumnLetter $number
+        $addresses += "${letter}${StartRow}:${letter}${endRow}"
+    }
+    if ($addresses.Count -eq 0) { return $null }
+    $range = $null
+    $visible = $null
+    try {
+        $range = $Worksheet.Range(($addresses -join ','))
+        $visible = $range.SpecialCells(12) # xlCellTypeVisible
+        if ($visible.Areas.Count -gt 200) { return $null }
+        $lookup = New-Object 'System.Collections.Generic.HashSet[int]'
+        foreach ($area in $visible.Areas) {
+            try {
+                $areaRows = $area.Rows.Count
+                $areaFirst = $area.Row
+                $lastAreaRow = $areaFirst + $areaRows - 1
+                for ($row = $areaFirst; $row -le $lastAreaRow; $row++) { [void]$lookup.Add($row) }
+            } finally {
+                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($area)
+            }
+        }
+        return ,$lookup
+    } catch {
+        return $null
+    } finally {
+        if ($visible) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($visible) }
+        if ($range) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
+    }
+}
+
 function Set-CellValue($Worksheet, [int]$Row, [int]$Column, [object]$Value, [int]$HorizontalAlignment = 5) {
     $cell = $Worksheet.Cells.Item($Row, $Column)
     try {
@@ -659,10 +721,17 @@ function Get-Req04SourceRows($Worksheet, $Columns, [string[]]$BusinessKeys, [str
         } finally {
             [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($dataRange)
         }
+        $visibleLookup = if ($RowMode -eq 'Visible') {
+            Get-VisibleRowLookup $Worksheet $columnNumbers ($headerRow + 1) ($lastRow - $headerRow)
+        } else { $null }
         for ($row = $headerRow + 1; $row -le $lastRow; $row++) {
-            $rowRange = $Worksheet.Rows.Item($row)
-            try { $isHidden = [bool]$rowRange.Hidden }
-            finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
+            $isHidden = if ($RowMode -eq 'Visible' -and $null -ne $visibleLookup) {
+                -not $visibleLookup.Contains($row)
+            } else {
+                $rowRange = $Worksheet.Rows.Item($row)
+                try { [bool]$rowRange.Hidden }
+                finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
+            }
             $values = [ordered]@{}
             $hasNonFormulaBusinessValue = $false
             foreach ($key in $Columns.Keys) {
@@ -907,13 +976,23 @@ try {
             }
         }
         $rows = New-Object System.Collections.Generic.List[object]
-        for ($row = $sourceHeaderRow + 1; $row -le $sourceLastRow; $row++) {
-            $rowRange = $sourceWs.Rows.Item($row)
-            try { $isHidden = [bool]$rowRange.Hidden }
-            finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
-            $value = Get-CellValue $sourceWs $row $sourceColumn.Column
+        $req05DataStart = $sourceHeaderRow + 1
+        $req05RowCount = $sourceLastRow - $req05DataStart + 1
+        $req05ColumnValues = Get-ColumnBlock $sourceWs ([int]$sourceColumn.Column) $req05DataStart $req05RowCount
+        $req05VisibleLookup = if ($RowMode -eq 'Visible') {
+            Get-VisibleRowLookup $sourceWs @([int]$sourceColumn.Column) $req05DataStart $req05RowCount
+        } else { $null }
+        for ($row = $req05DataStart; $row -le $sourceLastRow; $row++) {
+            $value = Get-BlockValue $req05ColumnValues ($row - $req05DataStart)
             if ($null -eq $value -or [string]::IsNullOrWhiteSpace([string]$value)) { continue }
-            if ($isHidden -and $RowMode -eq 'Visible') { $result.rowsHiddenSkipped++; continue }
+            if ($RowMode -eq 'Visible') {
+                $isHidden = if ($null -ne $req05VisibleLookup) { -not $req05VisibleLookup.Contains($row) } else {
+                    $rowRange = $sourceWs.Rows.Item($row)
+                    try { [bool]$rowRange.Hidden }
+                    finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
+                }
+                if ($isHidden) { $result.rowsHiddenSkipped++; continue }
+            }
             if (Test-ExcelErrorValue $value) { throw "文件 A 第 $row 行 SKU 包含 Excel 错误值，已停止写入。" }
             $rows.Add([pscustomobject]@{ Row = $row; SKU = [string]$value })
         }
@@ -1147,20 +1226,37 @@ try {
     }
 
     $sourceDataStart = $sourceHeaderRow + 1
+    $sourceRowCount = $sourceLastRow - $sourceDataStart + 1
+    $sourceColumnCache = @{}
+    $sourceColumnNumbers = @()
+    foreach ($mapping in $resolvedMappings) {
+        $columnNumber = [int]$mapping.Source.Column
+        if ($sourceColumnCache.ContainsKey($columnNumber)) { continue }
+        $sourceColumnCache[$columnNumber] = Get-ColumnBlock $sourceWs $columnNumber $sourceDataStart $sourceRowCount
+        $sourceColumnNumbers += $columnNumber
+    }
+    $visibleLookup = if ($RowMode -eq 'Visible') {
+        Get-VisibleRowLookup $sourceWs $sourceColumnNumbers $sourceDataStart $sourceRowCount
+    } else { $null }
+
     $dataRows = New-Object System.Collections.Generic.List[int]
     for ($row = $sourceDataStart; $row -le $sourceLastRow; $row++) {
-        $sourceRowRange = $sourceWs.Rows.Item($row)
-        try { $isHidden = [bool]$sourceRowRange.Hidden }
-        finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($sourceRowRange) }
         $hasValue = $false
-        foreach ($mapping in $resolvedMappings) {
-            $value = Get-CellValue $sourceWs $row $mapping.Source.Column
+        foreach ($columnNumber in $sourceColumnNumbers) {
+            $value = Get-BlockValue $sourceColumnCache[$columnNumber] ($row - $sourceDataStart)
             if ($null -ne $value -and [string]$value -ne '') { $hasValue = $true; break }
         }
         if (-not $hasValue) { continue }
-        if ($isHidden -and $RowMode -eq 'Visible') {
-            $result.rowsHiddenSkipped++
-            continue
+        if ($RowMode -eq 'Visible') {
+            $isHidden = if ($null -ne $visibleLookup) { -not $visibleLookup.Contains($row) } else {
+                $sourceRowRange = $sourceWs.Rows.Item($row)
+                try { [bool]$sourceRowRange.Hidden }
+                finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($sourceRowRange) }
+            }
+            if ($isHidden) {
+                $result.rowsHiddenSkipped++
+                continue
+            }
         }
         $dataRows.Add($row)
     }
@@ -1200,8 +1296,9 @@ try {
     if ($Profile -eq 'Req03' -and $dataRows.Count -gt 0) {
         foreach ($mapping in $resolvedMappings) {
             $block = New-Object 'object[,]' $dataRows.Count, 1
+            $columnValues = $sourceColumnCache[[int]$mapping.Source.Column]
             for ($index = 0; $index -lt $dataRows.Count; $index++) {
-                $value = Get-CellValue $sourceWs $dataRows[$index] $mapping.Source.Column
+                $value = Get-BlockValue $columnValues ($dataRows[$index] - $sourceDataStart)
                 $block[($index), 0] = Convert-Req03Value $value $mapping.Definition.ValueType
             }
             $letter = $mapping.Target.Letter
@@ -1212,23 +1309,28 @@ try {
         }
         $result.rowsWritten = $dataRows.Count
     } else {
-        for ($index = 0; $index -lt $dataRows.Count; $index++) {
-            $sourceRow = $dataRows[$index]
-            $targetRow = $writeStart + $index
+        if ($dataRows.Count -gt 0) {
+            $writeEnd = $writeStart + $dataRows.Count - 1
             foreach ($mapping in $resolvedMappings) {
-                $value = Get-CellValue $sourceWs $sourceRow $mapping.Source.Column
-                if ($null -eq $value) { $value = '' }
-                if ($Profile -eq 'Req02') {
-                    $cell = $targetWs.Cells.Item($targetRow, $mapping.Target.Column)
-                    try { $cell.Value2 = $value }
-                    finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
-                } else {
-                    $alignment = if ((Normalize-Text $mapping.Target.Leaf) -eq 'color') { -4131 } else { 5 }
-                    Set-CellValue $targetWs $targetRow $mapping.Target.Column $value $alignment
+                $columnValues = $sourceColumnCache[[int]$mapping.Source.Column]
+                $block = New-Object 'object[,]' $dataRows.Count, 1
+                for ($index = 0; $index -lt $dataRows.Count; $index++) {
+                    $value = Get-BlockValue $columnValues ($dataRows[$index] - $sourceDataStart)
+                    if ($null -eq $value) { $value = '' }
+                    $block[($index), 0] = $value
                 }
+                $letter = $mapping.Target.Letter
+                $range = $targetWs.Range("${letter}${writeStart}:${letter}${writeEnd}")
+                try {
+                    $range.Value2 = $block
+                    if ($Profile -ne 'Req02') {
+                        $alignment = if ((Normalize-Text $mapping.Target.Leaf) -eq 'color') { -4131 } else { 5 }
+                        $range.HorizontalAlignment = $alignment
+                    }
+                } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
             }
-            $result.rowsWritten++
         }
+        $result.rowsWritten = $dataRows.Count
     }
 
     }
