@@ -27,6 +27,10 @@
 | T57 | Claude | 已完成 | 只读五个方案的映射器与真实模板副本；`TASKS.md`（仅登记 T57/T58）；结论追加 `HANDOFF.md` | T55；逐操作微基准量化 COM 成本、归因五个方案热点、原型 A/B 验证，输出批量 COM 提速方案（见 HANDOFF T57） |
 | T58 | Codex | 已完成 | `excel_mapper.ps1`、`tests/`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md`；不修改用户结果文件 | T57；已落地批量 COM 读写与可见行查询，12 套回归及 3000 行五方案逐格对比通过 |
 | T59 | Claude | 已完成 | 只读实现与回归；`tests/`（新增诊断脚本）、`.claude/skills/verify-and-archive/SKILL.md`、`TASKS.md`、`docs/CODE_REVIEW.md`；结论追加 `HANDOFF.md` | T58；以改动前实现为基线做整表 A/B（主线 282,094 格 IDENTICAL）、补测两个回退分支、修正 skill 过时路径与远端名，已归档推送 |
+| T60 | Claude | 已完成 | `文件/04/`、`文件/05/` 下的 7 个结果文件（一次性入库）；`TASKS.md`、`HANDOFF.md`、`.claude/skills/verify-and-archive/SKILL.md` | 用户 2026-09-16 指示把这批结果文件入库存档；**明细见 HANDOFF T60——入库属一次性存档，不改变「结果文件默认不提交」的规则** |
+
+> T60 是一次性存档，**不是规则变更**：`文件/` 各阶段的输出/结果文件默认仍不提交（惯例见 HANDOFF 2026-09-13 记录），
+> 只有 T60 明确列出的这 7 个文件入库。新增结果文件照旧排除。
 
 > T58 遗留的「未覆盖：`SpecialCells` 抛异常、`Area` 数超 200 的回退分支」已由 T59 的夹具与探针覆盖（见 HANDOFF T59 第三节）。
 
