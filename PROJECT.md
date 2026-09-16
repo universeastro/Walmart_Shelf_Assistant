@@ -4,6 +4,8 @@
 > `feature/req05-parallel` 已合并并推送。以下契约对应已发布的 Req05 状态。
 > 本文件下方保留 Req04、Req03 及更早阶段记录，作为既有行为与回归约束；本节描述当前冻结的 Req05 契约。
 
+> 2026-09-16 性能复核：T58 已完成批量 COM 读写与可见行查询优化；五个 profile 的 3000 行逐格对比及既有回归均通过，详见 `HANDOFF.md`。
+
 ## 目标
 
 在不改变主线 01、支线 02、支线 03、支线 04 既有行为的前提下，新增支线 05：使用 Excel COM 将文件 A 的 SKU 数据写入文件 B 的 Precise Delivery 工作表副本，并为每个写入行填充用户在界面提供的 Shipping Template ID、Fulfillment Center ID、Action Type。

@@ -2799,3 +2799,183 @@ T53 可复现、无回退；C05-06 / C05-07 / C05-08 均已关闭，裁决原文
 - 复核命令：`powershell -NoProfile -ExecutionPolicy Bypass -File tests/verify_req05.ps1` 退出码 0，摘要为 `visible=306 all=372 cells=1224 normalized-cells=2448 isolated-defect=true format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true`；`py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration -v` 为 66/66 通过；`excel_mapper.ps1` PowerShell 语法解析通过；`git diff --check` 通过。
 - 本次未修改产品代码，未生成或覆盖工作簿。`文件/04/输出结果*.xlsx` 与 `文件/05/物流模板填充结果*.xlsx` 仍是用户未跟踪结果文件，继续排除在 Git 提交与推送之外；`tests/fixtures/物流模板填充结果.xlsx` 仍是已入库的 Req05 测试基准副本。
 - 结论：Req05 及既有方案满足当前已冻结验收标准；主线性能的 3000 行线性耗时属于已记录的非阻断观察，后续可单独评估批量 COM 写入优化。
+
+## 2026-09-16 Claude 性能优化方案：批量 COM（T57，附实测原型，未改产品代码）
+
+- 起因：用户要求「结果耗时都比较长，再确保功能正常运行的前提下能否进行优化提速」。我按「先量化、再归因、后给方案」的顺序做，并另存一份原型脚本实测 A/B，仓库产品代码本轮**零改动**。方案与证据如下，交由 Codex 决定是否采纳与落地。
+
+### 一、先量化：COM 调用成本（本机，B模板01 + 3000 行源，微基准）
+
+| 操作 | 实测 | 分摊 |
+| --- | --- | --- |
+| 逐格写（`Cells.Item` + `Value2` + `HorizontalAlignment`）3,600 格 | 16,502.7 ms | 4.58 ms/格 |
+| 按列整块写 `Range.Value2`（3,000 行 × 12 列，12 次调用） | 792.2 ms | 0.022 ms/格 |
+| 按列整块设 `HorizontalAlignment`（同上，12 次调用） | 293.1 ms | 0.008 ms/格 |
+| 逐行 `Rows.Item(r).Hidden`（3,000 行） | 10,733.6 ms | 3.58 ms/行 |
+| `SpecialCells(xlCellTypeVisible)` 一次取可见区 | 25.3 ms | — |
+| 逐格读源（3,000 × 12 = 36,000 格） | 121,710.8 ms | 3.38 ms/格（偏高，见注） |
+| 整块读源 `D1:AX3000`（1 次调用） | 59.2 ms | — |
+
+- 注：逐格读的 3.38 ms/格是**上限**。Req03 全程只有 56 s 却含 18,000 次逐格读，说明实际单次远低于此；该行只作量级证据，不作收益推算依据。
+- 结论：**每格/每行的 COM 往返是唯一瓶颈**，整块读写的单格成本低 2–3 个数量级。
+
+### 二、归因：五个方案各自的热点（改动前的 HEAD 实现）
+
+| 方案 | 源读取 | 写入 | 隐藏行判断 |
+| --- | --- | --- | --- |
+| 主线 | 逐格 `Get-CellValue` (1157) | **逐格** `Set-CellValue` (1227)：12 映射 × 3,000 行 ≈ 10.8 万次 COM | 逐行 (1152) |
+| Req02 | 逐格 (1157) | 逐格 `Value2` (1222) | 逐行 (1152) |
+| Req03 | 逐格 (1204) | 已整块写 (1210) | 逐行 (1152) |
+| Req04 | 已整块读 (657–658) | 已整块写 (1073) | 逐行 (663) |
+| Req05 | 逐格 (914) | 已整块写 (947) | 逐行 (911) |
+
+- 主线 216 s 的成本分解（用上表单价核算）：写入 ≈165 s ＋ 隐藏行 ≈11 s ＋ 源读 ≈10 s ＋ 固定开销 ≈16 s ≈ 202 s，与实测 216 s 吻合，模型可信。
+- 即：**主线是唯一还在逐格写的方案，也正好是最慢的**；而「逐行 Hidden」和「逐格源读」是所有方案共有的浪费。
+
+### 三、方案：四处改动
+
+1. **新增 `Get-ColumnBlock`**：每个映射源列用一次 `Range.Value2` 整块读，取代逐格 `Get-CellValue`。主线 12 个映射去重后只读 11 列（AI 列被两个映射共用）。
+2. **新增 `Get-VisibleRowLookup`**：一次 `SpecialCells(xlCellTypeVisible)` 取代逐行 `Rows.Item(r).Hidden`；**仅当命中的区数 ≤ 200 时使用**，否则返回 `$null`，调用方保留原有逐行读（理由见陷阱 5）。
+3. **共享写循环（主线 / Req02 / Req03）改为按列整块写**：`object[,]` ＋ 一次 `Range.Value2`；对齐由「每格 3 次 COM」降为「每列 1 次 `Range.HorizontalAlignment`」。语义保持不变：Color 列仍 `-4131`（左），其余仍 `5`（居中），Req02 仍不设对齐。
+4. **把 Req03 的源读 (1204)、Req05 的扫描与隐藏判定 (911/914)、`Get-Req04SourceRows` 的逐行 Hidden (663) 接到上述两个新函数**。
+
+### 四、A/B 实测（本轮同机、同一 3000 行夹具；基线 = 当前 HEAD 实现，原型 = 临时目录脚本）
+
+| 方案 | 基线 | 原型 | 加速 | 逐格校验 |
+| --- | --- | --- | --- | --- |
+| 主线 | 240 s | 18–23 s | ≈11–13× | 36,000 格 IDENTICAL |
+| Req02 | 54 s | 5 s | ≈11× | 6,000 格 IDENTICAL |
+| Req03 | 59 s | 8 s | ≈7× | 18,000 格 IDENTICAL |
+| Req04 | 60 s | 11–19 s | ≈3–5× | 21,000 格 IDENTICAL |
+| Req05 | 21 s | 8–10 s | ≈2× | 12,000 格 IDENTICAL |
+
+- 校验口径：对每个映射目标列整块读 `Value2` / `HorizontalAlignment` / `NumberFormat` 后在内存比对，并比对 `UsedRange` 尺寸（主线 3006×94、Req02 3011×3、Req03 3001×18、Req04 3012×103、Req05 3006×9）与 JSON 计数（`rowsRead`/`rowsWritten`/`rowsHiddenSkipped`/`writeStartRow`/`existingLastRow`/`targetSheet`）——全部一致。四个方案的耗时区间来自多次运行，机器状态有波动，故给区间而非单值。
+
+### 五、可见行语义专项（唯一有语义风险的改动）
+
+- **交付的 `文件\05\模板A.xls` 自带筛选**（66 行被筛掉）：基线 `306 read / 66 hiddenSkipped` ＝ 原型 `306 / 66`，1,224 格全同。
+- 另造 **1,000 行手工隐藏**夹具（主线 11 列联合查询，11,011 个可见区）：基线 141 s → 原型 23 s（走回退分支），计数 `2000 / 1000` 一致。
+- 判定依据：某行在映射列上有值、且其非空单元格不在可见集内 ⇒ 该行隐藏。整行全空的行本来就在 `hasValue` 处被跳过，不受影响。
+
+### 六、实现时必踩的坑（我已踩完，Codex 直接避开）
+
+1. **整块读回来的 `System.Object[,]` 是 1 基的**：实测 `GetLowerBound(0)=1`、`GetUpperBound(0)=3000`，`GetValue(0,0)` 直接抛「索引超出了数组界限」。要按 1..n 取。（这解释了 Req04 既有代码为何用 `$row - $headerRow + 1`。）
+2. **PowerShell 函数 `return` 多维数组会被管道展开**：`object[,]` 实现 `IEnumerable`，`return $block` 到调用方手里变成 3,000 个独立元素的一维数组，写回 Excel 就是垃圾——我实测只写进 1 格。必须 `return ,$block`；同理 `HashSet` 要 `return ,$lookup`。
+3. **下标里带「括号表达式 ＋ 逗号」会被当成集合下标**：`$Block[($Index + 1), 1]` 返回的不是一格，而是两个扁平元素（实测打印为 `[CUST-002 CUST-002]`，索引 1 时为 `[CUST-003 CUST-002]`），赋进目标块就是数组套数组。先把行号落到临时变量再取（`$row = $Index + 1; $Block.GetValue($row, 1)`）。与既有记录的第 2 条坑同源。
+4. **`$visible.Address` 取到的是 `PSParameterizedProperty` 描述符，不是字符串**（`Address` 带可选参数），必须写 `$visible.Address()`；但即使如此，多区大范围返回的串仍会被截断（实测 11,011 区只回 22 区），**不要**用它替代 Areas 遍历。
+5. **遍历 `Areas` 每个区要 2 次 COM 属性读**（`.Row`、`.Rows.Count`）：11,011 个区要 27–30 s。而 `SpecialCells` 本身仅 78 ms、`Areas.Count` 仅 20 ms——所以用小代价先探区数、超阈值就放弃块查，即改动 2 的取舍。
+
+### 七、风险与必须的复验
+
+- **读源时机变化**：由「写一格读一格」改为「开写前一次性快照」。源始终以只读打开且不被写入，取值等价；Req04 本来就是整块读，语义一致。唯一理论差异是易失函数（`NOW()`/`RAND()`）在两次读之间重算——一次性快照反而更稳定。
+- **块写与逐格写走同一套 Excel 解析**：`1,234` / `$5` / `12%` 这类字符串仍会被再解析并可能改写数字格式（既有 `excel-value2-string-reparse` 风险不变）。本轮 93,000 格逐格比对（值＋对齐＋数字格式）全同，仅说明**在该批数据上无差异**；改成块写后仍必须重跑既有断言，尤其是 `verify_alignment.ps1`（Color 左对齐、其余居中）与 C05-07/C05-08 的 18 位 ID 文本契约。
+- **内存**：块读会在内存驻留「映射列数 × 数据行数」个值。3000 行无压力；若将来要支持 10 万行以上需评估内存或改分段读。
+- **未覆盖**：`Get-VisibleRowLookup` 的 `$null` 回退分支只在 11,011 区那种极端碎片化夹具上触发过（结果正确）；`SpecialCells` 抛异常的回退分支未构造用例。
+- **复验建议**：`tests/` 下 12 套回归 ＋ 本轮 3000 行夹具（含 Req05 真实筛选源）重跑；逐格比对用「基线输出 vs 优化输出」的整块读对比法（每列读一次 `Value2`/`HorizontalAlignment`/`NumberFormat` 后内存比对），比逐格 COM 快且不易被 COM 状态干扰。
+
+### 八、原型位置与状态
+
+- 原型在系统临时目录 `%TEMP%\t55\proto_mapper.ps1`，**未入库**；本轮仓库工作树无 tracked 改动，`文件\01\B模板01.xlsx`、`文件\05\模板A.xls`、`文件\05\模板B.xlsx`、`文件\04\B模板.xlsx`、`tests\fixtures\B_req02_sample.xlsx`、`tests\fixtures\B_req03_sample.xls` 的 mtime 均未变化。
+- 执行任务已登记为 TASKS.md 的 **T58**（Codex，待开始）。
+- 改动量：7 处 hunk，+141 / -32 行。建议落地顺序：改动 1＋3（主线收益最大）→ 改动 2（五个方案都受益）→ 改动 4。
+- 我另在原型 catch 里临时加了 `errorText`/`errorStack` 两个诊断字段（定位上述坑时用的），不属于方案本身，落地时不必带。
+
+### 九、Excel 进程
+
+- 本轮回归结束后，本机 `EXCEL.EXE` 由 5 个（9/15 遗留）变为 8 个；新增的 3 个均为**无窗口的自动化实例**（9/16 07:59、08:10、08:15 启动），不是用户手工会话。按既有约定我未擅自结束它们，如需清理请告知。
+- 已按用户 2026-09-16 裁决清理，**用户原话：「要我清掉吗？如果清，是只清今天这 3 个，还是 8 个一起？全部一起清掉」**（即 8 个全部结束，不是只清新增的 3 个）。
+- 清理前取证：8 个进程的 `MainWindowHandle` 全为 0、`MainWindowTitle` 全空，均为无窗口的自动化实例；能从 ROT 附加到的 1 个实例下挂着 2 个 `Saved=True` 的 req04 临时校验工作簿（`%TEMP%\req04-verify-*`），**无未保存内容**。结束 8 个后复核为 0 个。
+
+### 十、执行清单与验收标准（T58）
+
+- **落地顺序**：① `Get-ColumnBlock` ＋ 共享写循环整块写（主线/Req02/Req03，收益最大）→ ② `Get-VisibleRowLookup`（五个方案均受益）→ ③ Req03 源读、Req05 扫描、`Get-Req04SourceRows` 接入。建议每步单独跑一次基线回归，确认无回归再进入下一步；一次性改完再排错会同时面对三层新逻辑。
+- **不许改的东西**：模板 B 的既有格式（用户长期约束）；Req04 的 `0.00_);[红色](0.00)` 与对齐 `1`、Req05 的 D:G 文本 `@`、Color 列 `-4131` 等既有格式契约；JSON 摘要字段名与语义（`rowsRead`/`rowsWritten`/`rowsHiddenSkipped`/`writeStartRow`/`existingLastRow`/`targetSheet`/`mappings`/`skipped`/`warnings`）；`文件/04`、`文件/05` 下用户的结果文件。
+- **验收标准**：
+  1. [tests/](tests/) 下 12 套回归全部退出码 0；
+  2. 五个方案在 3000 行夹具上的输出与优化前输出**逐格 IDENTICAL**（值 ＋ `HorizontalAlignment` ＋ `NumberFormat`），且上述 JSON 计数字段逐字段相等；
+  3. Req05 用交付的真实筛选源（[文件/05/模板A.xls](文件/05/模板A.xls)）复验 `306 read / 66 hiddenSkipped`；
+  4. 主线 3000 行耗时 ≤ 40 s（原型的 18–23 s 留了余量；达不到就说明某处仍在逐格/逐行往返，回查而不是放宽标准）；
+  5. `verify_alignment.ps1` 与 C05-07/C05-08 的 18 位 ID 文本契约重跑通过；
+  6. `PROJECT.md` / `TASKS.md` / `HANDOFF.md` 同步实际状态；本方案中标注「未覆盖」的两个回退分支若仍无用例覆盖，须在文档中保留该说明。
+- **参照物**：原型 `%TEMP%\t55\proto_mapper.ps1` 可直接对照（7 hunk），但其 catch 里的 `errorText`/`errorStack` 是临时诊断字段，不属于方案。
+
+## 2026-09-16 Codex 落地批量 COM 优化并完成 T58 验收
+
+- 已按 T57 方案修改 `excel_mapper.ps1`：新增 `Get-ColumnBlock`、`Get-BlockValue`、`Get-VisibleRowLookup`；共享主线/Req02/Req03 扫描与写入改为按列块处理；Req03、Req04、Req05 的源读和隐藏行判断接入批量路径。`SpecialCells` 不可用或可见区过度碎片化时仍回退到逐行 `Hidden` 读取。
+- 额外修复了原型在边界上的两个风险：Excel 单格 `Range.Value2` 的标量返回，以及零数据行不生成反向写入地址。脚本保留 UTF-8 BOM，PowerShell 语法解析通过。
+
+### 回归证据
+
+- 主线 `verify_mapping.ps1`：12/12，退出码 0。
+- `tests/verify_req02.ps1`、`verify_req03.ps1`、`verify_req03_real.ps1`、`verify_req04.ps1`、`verify_req05.ps1`、`verify_append.ps1`、`verify_autofilter.ps1`、`verify_multirow.ps1 -Rows 372`、`verify_alignment.ps1`、`verify_visible_rows.ps1`：全部通过；Req04/Req05/追加等长套件均以串行方式取得明确退出码 0。
+- Python 回归：`py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration -v`，66/66 通过。
+- 3000 行同夹具 A/B：主线、Req02、Req03、Req04、Req05 均成功；当前实现与 T57 原型产物逐格比较 `Value2`、`HorizontalAlignment`、`NumberFormat` 均 `IDENTICAL`，分别覆盖 36,000、6,000、18,000、21,000、12,000 个映射单元格（合计 75,000）。UsedRange 尺寸及 `rowsRead`/`rowsWritten`/`writeStartRow`/`existingLastRow` 等摘要字段一致。主线当前实测约 17 秒，满足 ≤40 秒门槛。
+- 3000 行独立可见行交叉验证：`verify_visible_rows.ps1` 通过，36,000 格连续写入无错位；Req05 专项仍通过 `visible=306`、`all=372`、`hiddenSkipped=66`、格式/OOXML/18 位 ID 契约。
+
+### 状态与边界
+
+- T58 已完成；`TASKS.md`、`docs/CODE_REVIEW.md` 已同步“逐格 COM 写入”修复状态。未修改或覆盖 `文件/04/输出结果*.xlsx`、`文件/05/物流模板填充结果*.xlsx` 等用户未跟踪结果文件。
+- 尚未新增专项用例覆盖 `SpecialCells` 抛异常和 Area 数量超过 200 的回退分支；实现仍保留回退逻辑，后续如需补测可单独增加夹具。源表多行表头自动探测仍按既有业务待确认项保留。
+
+## 2026-09-16 Claude 独立复核 T58 批量 COM 优化并归档（T59）
+
+- 复核对象：工作区针对 `excel_mapper.ps1` 的改动（基线提交 `4b7889c`，`excel_mapper.ps1` md5 `8b9848d932161a7c64584a4700c0574b`）。
+- 结论：**通过，无阻断项**，已存档并推送。
+- 关键差别：本轮 A/B 的基线是**改动前的真实实现**（`git show 4b7889c:excel_mapper.ps1`，md5 `28de05eaba025d5558ad35f721720d60`），不是 T57 的原型脚本——直接验证「行为无变化」，而不是复用 Codex 自己的对比结论。
+
+### 一、静态审查（读 diff，不读全文）
+
+- `Get-CellValue` 的实现就是 `$cell.Value2`；`Set-CellValue` 只有 `Value2` ＋ `HorizontalAlignment` 两个副作用。因此块写（`Range.Value2` ＋ `Range.HorizontalAlignment`）与逐格写在语义上等价，**没有丢掉隐藏副作用**。
+- `Target.Letter` 在 `Find-TargetColumn` 的三条返回路径（header 命中 / path-hint 命中 / fallback-column）上都存在，故块写用的 `"${letter}${start}:${letter}${end}"` 不会退化成整行范围。
+- 未新增按列字母兜底的映射；未新增硬编码列号/行号；未触碰 `$columns = @{}`；`excel_mapper.ps1` 仍带 UTF-8 BOM，PowerShell 语法解析通过。
+- `Get-ColumnBlock` / `Get-BlockValue` 对本项目已记录的两个坑处理正确：`return ,$block` 阻止多维数组被管道展开；单行源读回到标量时由 `Get-BlockValue` 的 `-is [System.Array]` 分支兜住。
+- 可见行判定顺序与改动前一致（先判 `hasValue`、后判隐藏），`rowsHiddenSkipped` 语义未变。
+
+### 二、独立 A/B：改动前实现 vs 当前实现（同夹具、同机）
+
+用改动前的 `excel_mapper.ps1` 跑出输出，与当前实现输出在工作表 `Product Content And Site Exp` 的**整个 used range** 逐格比对 `Value2` ＋ `NumberFormat` ＋ `HorizontalAlignment`：
+
+| 夹具 | 实际走的分支 | used range | 比对格数 | 结果 |
+| --- | --- | --- | --- | --- |
+| 3000 行 × 5 隐藏行 | BLOCK（探针实测 60 区） | 3001×94 | 282,094 | IDENTICAL |
+| 400 行 × 134 隐藏行 | FALLBACK（探针实测 1330 区） | 272×94 | 25,568 | IDENTICAL |
+| 20 行 × 全隐藏 | SpecialCells 抛异常 | 6×94 | 564 | IDENTICAL |
+
+- 3000 行夹具两侧计数一致：`rowsRead=2995 / rowsWritten=2995 / rowsHiddenSkipped=5 / writeStartRow=7`。
+- 三个输出文件的**字节大小不同**（改动前 552 KB、当前 268 KB）属 Excel 打包序列化差异，内容逐格相同——不要按文件大小判断回归。
+
+### 三、补上 T58 标注的两个「未覆盖」分支
+
+新增三个诊断脚本（`tests/` 内，不参与产品逻辑）：
+
+- `tests/probe_visible_areas.ps1`：直接测出 `SpecialCells` 在给定列区间上的区数与走向（`BLOCK-lookup` / `FALLBACK-per-row` / `THREW`）。作用是**证明测试实际跑的是哪条分支**，而不是靠推断。
+- `tests/compare_outputs.ps1`：两本工作簿全 used range 逐格比 `Value2`/`NumberFormat`/`HorizontalAlignment`（整列一次 COM 读，3000 行只需数秒，避免逐格 COM 的状态干扰）。
+- `tests/probe_number_formats.ps1`：写入区数字格式与模板逐格比对。
+
+覆盖结果：
+
+- **`Area > 200` 回退分支**：400 行 × 134 隐藏行夹具（探针报 `FALLBACK-per-row`，1330 区）。`rowsRead=266 / rowsWritten=266 / rowsHiddenSkipped=134`，266 行连续写入无错位，与改动前实现逐格 IDENTICAL。
+- **`SpecialCells` 抛异常分支**：20 行全隐藏夹具（探针报 `THREW`，异常文本「未找到单元格。」，即 catch 分支真实触发）。`rowsWritten=0 / rowsHiddenSkipped=20`，输出工作簿正常生成，**未出现反向地址或空块写入**——即 Codex 新增的 `if ($dataRows.Count -gt 0)` 守卫确实生效。
+
+### 四、既有回归与格式契约（Claude 独立复跑，全部退出码 0）
+
+- 主线 `verify_mapping.ps1`（`tests/fixtures/A_sample.xls` → `文件/01/B模板01.xlsx`）：`match=12 mismatch=0`。
+- `verify_multirow.ps1 -Rows 372`（4,464 格）、`-Rows 5 -BlankAt 3`、`verify_append.ps1`（含模板哈希不变、追加位置、两种 row mode、间隔行）、`verify_alignment.ps1`（Color 左对齐、其余居中，且写入区外 1,022 格未变）。
+- `verify_req02.ps1`（含 `original-hash-unchanged=true`）、`verify_req03.ps1`、`verify_req03_real.ps1`（`rows=306 cells=1836 numeric-types=true original-hash=true`）、`verify_req04.ps1`（`realRows=306 visibleFixtureRows=305 allFixtureRows=306 hiddenConsistencyCases=4 negativeCases=6 errorValueRejected=true`）、`verify_req05.ps1`（`visible=306 all=372 cells=1224 normalized-cells=2448 isolated-defect=true format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true`）、`verify_autofilter.ps1`。
+- `verify_visible_rows.ps1` **必须显式传 `-SourcePath` / `-OutputPath`**（无默认值，漏传会以「缺少必需参数」失败，看起来像用例挂了）：3000 行夹具 `data rows=2995; skipped hidden=5; compared cells=35940`；400 行夹具 `data rows=266; skipped hidden=134; compared cells=3192`。两者都走**逐格读**的独立路径，与映射器的块写路径互为交叉验证。
+- Python：`py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration -v` → 66/66 通过。
+- 格式保留：`py tests/compare_ooxml.py 文件/01/B模板01.xlsx <3000行输出>` → dataValidation 30/30、条件格式 sqref 覆盖 OK（规则数 48→43 为已知合并）、公式无丢失；写入区（D/H/Q/R/S/T/U/Y/AD/AE/BM/BQ，第 7–3001 行）数字格式与模板比对 35,940 格 `format-diffs=0`。
+- 性能：3000 行主线实测 **16.7 s**，低于 T58 的 40 s 门槛。
+
+### 五、文档与流程修正（非阻断，本轮已一并提交）
+
+- `.claude/skills/verify-and-archive/SKILL.md` 第 1 步的 `-TargetPath 文件/B模板01.xlsx` 路径**已过时**（模板在阶段子目录下，实为 `文件/01/B模板01.xlsx`）。照抄会得到「映射器没产出文件 → Resolve-Path 找不到临时输出」的**假失败**，本轮实际踩到。已修正，并补上「模板在阶段子目录」的说明。
+- 同文件第 0 步与触发方式里的 `origin/main` **是错的**：本仓库 `main` 的上游是 **`operations/main`**，`origin` 指向另一个仓库（`Walmart_Shelf_Assistant`）。用 `origin/main` 判断未推送会报出 12 个早已推送的提交；`git push origin main` 会推到另一个仓库。已把轮询与推送命令改为 `operations/main` 与 `git push`（跟随上游）。
+- 已在 skill 中写明：`文件/04`、`文件/05` 下用户自己的结果文件**永远**是未跟踪状态，轮询判断依据是「已跟踪文件的改动 ＋ 本地未推送提交」，这类文件一律排除、绝不提交。
+- `文件/01/项目需求文档01_2.docx` 是本轮新出现的**用户文件**，与 `文件/04/输出结果*.xlsx`、`文件/05/物流模板填充结果*.xlsx` 一并排除在提交之外，未跟踪状态不属于异常。
+
+### 六、未覆盖（如实）
+
+- 未对 Req04 / Req05 做「改动前实现 vs 当前实现」的整表 A/B——这两个方案的改动面小（Req04 只改隐藏行判定，Req05 改源读＋隐藏行判定），由各自专项套件覆盖；主线与两个回退分支做了完整 A/B。
+- Req05 真实筛选源（`文件/05/模板A.xls`）的 `306 read / 66 hiddenSkipped` 由 `verify_req05.ps1` 复跑确认，但未在 3000 行规模上单独压测 Req05。
+- `Get-VisibleRowLookup` 在 `Areas` 枚举过程中逐个 `ReleaseComObject`，`$visible.Areas` 集合对象本身未释放——属既有同类模式，本轮未观察到 COM 泄漏症状，未深究。

@@ -29,7 +29,7 @@ verify_mapping.ps1 -SourcePath tests/fixtures/A_sample.xls -TargetPath 文件/B�
 | 2. 隐藏表 | ✅ 已修 | `if ($worksheet.Visible -ne -1) { continue }`（第 87 行） |
 | 3. 描述行探测 | ✅ 已修 | 改为扫描全部列，要求 ≥5 列命中且正则收紧为 `alphanumeric,` 等带分隔符形式 |
 | 4. 源表表头行数 | ⬜ 未处理 | 仍需先确认业务实际 |
-| 5. 逐格 COM 写入 | ⬜ 未处理，**已实测量化** | 372 行 20 秒，不阻塞；见下方实测 |
+| 5. 逐格 COM 写入 | ✅ 已修（T58） | 新增列块读取/写入；对齐改为按列范围设置；3000 行主线约 17 秒，五方案逐格对比一致 |
 | 6. COM 泄漏 | ✅ 已修 | 新增 `Set-CellValue`，`Get-CellValue` / `Set-CellValue` 均释放中间 RCW |
 | 7. 只读打开 | ✅ 已修（**方案后被更换**） | `e7b1fcc` 改为「复制到输出目录的 GUID 临时文件 → 可写打开 → `SaveAs` → `finally` 删除」。见下方说明 |
 | 8. `output` 字段与实际落盘路径不符 | ✅ 已修（`a854441`） | 无扩展名时按模板扩展名补齐；`SaveAs` 后从 `$targetWb.FullName` 回读真实路径。已实测确认输出无扩展名时 `output` 报告 `.xlsx` 且文件确实生成在该处 |
@@ -40,7 +40,7 @@ verify_mapping.ps1 -SourcePath tests/fixtures/A_sample.xls -TargetPath 文件/B�
 
 ### 复验补充说明
 
-- **第 5 项（逐格 COM 写入）现在更值得做**：第 6 项已把每次调用的泄漏堵上，
+- **第 5 项（逐格 COM 写入，已在 T58 落地）**：以下段落保留落地前证据；第 6 项已把每次调用的泄漏堵上，
   但数千次跨进程调用的开销本身仍在。合成样本只有 1 行，完全掩盖了这点。
 - **第 1 项的抛错行为需要回归用例**：`Find-TargetColumn` 现在遇到歧义会 `throw`。
   当前映射表恰好没有指向 `unit` / `measure` 的字段，所以不触发。**但若将来新增
@@ -249,7 +249,7 @@ $sourceDataStart = $sourceHeaderRow + 1     # 第 252 行
 
 ---
 
-## 5. 性能：逐格 COM 写入
+## 5. 性能：逐格 COM 写入（落地前审查记录）
 
 **位置**：第 264-273 行
 
@@ -637,5 +637,17 @@ Codex 采用了修法，并写成更保守的 `getattr(subprocess, "CREATE_NO_WI
 - `rowsHiddenSkipped` 只统计含映射数据的隐藏行，格式占位空行不再计入；输出数据行选择与写入位置保持不变。
 - `ShelfAssistant` 关闭时停止进度条，并通过 `_closing` 与 `_schedule_finish` 防止工作线程
   在 Tk 解释器销毁后回调；新增 UI 单元测试覆盖关闭、重复关闭和 Tcl 异常。
-- 仍未处理：按工作簿内容自动识别 Req03（当前文件名提示仅影响页面切换）、源表表头行数探测、
-  全部 profile 的批量 COM 写入。这些项目分别需要更重的 Excel 探测/性能改造或业务口径确认。
+- 仍未处理：按工作簿内容自动识别 Req03（当前文件名提示仅影响页面切换）、源表表头行数探测；
+  这两项分别需要更重的 Excel 探测或业务口径确认。
+
+## 2026-09-16 批量 COM 性能优化复核（T58）
+
+- 已将逐格源读取改为按映射源列一次性读取 `Range.Value2`，主线/Req02/Req03 的逐格写入改为按列块写入，
+  并将 Req03、Req04、Req05 以及共享扫描的隐藏行判断接入 `SpecialCells(xlCellTypeVisible)`；
+  对高度碎片化可见区或查询异常保留逐行回退路径。
+- 单行源数据的 `Range.Value2` 标量返回已单独兼容；零数据行不会构造反向地址或空块写入。
+- 12 套回归全部通过；使用同一批 3000 行夹具时，五个 profile 与 T57 原型输出逐格比较
+  `Value2`、`HorizontalAlignment`、`NumberFormat` 均 `IDENTICAL`（合计 75,000 个映射单元格），
+  JSON 计数与 UsedRange 尺寸一致。主线当前实测约 17 秒，低于 T58 的 40 秒门槛。
+- 回退分支已由 T59 补测：`SpecialCells` 抛异常（20 行全隐藏，异常文本「未找到单元格。」）与可见区 1330 个 Area 的分支均实测触发，
+  并与改动前实现逐格 IDENTICAL；`tests/probe_visible_areas.ps1` 可直接报出当前夹具实际走的是块查还是回退。

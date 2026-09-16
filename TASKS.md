@@ -1,6 +1,6 @@
 # 任务清单
 
-> 当前阶段：**05 写入行格式规范化与复验（已合并）**（集成分支 `main`，HEAD `f1891ae`）。
+> 当前阶段：**T58 批量 COM 性能优化（已完成并归档）**（集成分支 `main`）。
 > Req05 实现分支为 `feature/req05-parallel`，已合并并推送。T40–T55 用于 Req05；T01–T39 为既有阶段记录，编号不复用。
 
 ## Req05 任务
@@ -24,6 +24,13 @@
 | T54 | Claude | 已完成 | 只读共享文档、Req05 实现/测试与回归结果；结论追加 `HANDOFF.md` | 独立复跑 Req05、Req04/03/02、主线和 GUI 回归，确认无阻断 |
 | T55 | Claude | 已完成 | 只读五个方案的映射器与真实模板副本；结论追加 `HANDOFF.md` | 3000 行规模压测、无空洞/取值/格式/进程稳定性核对；性能观察记录为非阻断 |
 | T56 | Codex | 已完成 | `PROJECT.md`、`TASKS.md`、`HANDOFF.md`；不修改用户结果文件 | 审查 Claude 交接内容，复核 Req05 专项与 GUI 回归，校正文档发布状态并归档 |
+| T57 | Claude | 已完成 | 只读五个方案的映射器与真实模板副本；`TASKS.md`（仅登记 T57/T58）；结论追加 `HANDOFF.md` | T55；逐操作微基准量化 COM 成本、归因五个方案热点、原型 A/B 验证，输出批量 COM 提速方案（见 HANDOFF T57） |
+| T58 | Codex | 已完成 | `excel_mapper.ps1`、`tests/`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md`；不修改用户结果文件 | T57；已落地批量 COM 读写与可见行查询，12 套回归及 3000 行五方案逐格对比通过 |
+| T59 | Claude | 已完成 | 只读实现与回归；`tests/`（新增诊断脚本）、`.claude/skills/verify-and-archive/SKILL.md`、`TASKS.md`、`docs/CODE_REVIEW.md`；结论追加 `HANDOFF.md` | T58；以改动前实现为基线做整表 A/B（主线 282,094 格 IDENTICAL）、补测两个回退分支、修正 skill 过时路径与远端名，已归档推送 |
+
+> T58 遗留的「未覆盖：`SpecialCells` 抛异常、`Area` 数超 200 的回退分支」已由 T59 的夹具与探针覆盖（见 HANDOFF T59 第三节）。
+
+> T57/T58 为跨方案性能优化任务（源于 T55 记录的 3000 行线性耗时观察），编号沿用当前阶段序列，不在 Req05 交付范围内。
 
 ## Req05 冻结接口
 

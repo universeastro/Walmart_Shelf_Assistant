@@ -22,8 +22,13 @@ Codex 产出的代码**必须经过独立校验才能进入历史**。自己写�
 
 ```bash
 git status --short              # 未提交的改动
-git log --oneline origin/main..HEAD   # 已提交但未推送的
+git log --oneline operations/main..HEAD   # 已提交但未推送的
 ```
+
+> ⚠️ **上游是 `operations`，不是 `origin`。** `origin` 指向另一个仓库
+> （`Walmart_Shelf_Assistant`），`main` 跟踪的是 **`operations/main`**。
+> 用 `origin/main` 判断会报出一串早已推送的提交（2026-09-16 实测显示 12 个），
+> 用 `git push origin main` 则会推到另一个仓库。**直接 `git push`**（跟随上游）。
 
 两者**都为空** → 没有新工作，直接报告「无新改动」并结束，不要为了做事而做事。
 
@@ -59,8 +64,12 @@ ls -la --time-style=+%H:%M *.py *.ps1 *.md
 powershell -NoProfile -ExecutionPolicy Bypass `
   -File .claude/skills/verify-mapping/scripts/verify_mapping.ps1 `
   -SourcePath tests/fixtures/A_sample.xls `
-  -TargetPath 文件/B模板01.xlsx
+  -TargetPath 文件/01/B模板01.xlsx
 ```
+
+> 模板在**阶段子目录**下（`文件/01/`、`文件/02/`…），不在 `文件/` 根下。
+> 传错路径的报错是「映射器没产出文件 → `Resolve-Path` 找不到临时输出」，
+> 长得像实现失败，其实是路径过时（2026-09-16 实测踩到）。
 
 退出码：`0` 全对 / `1` 有字段不一致 / `2` 源数据压根没写入。
 
@@ -76,7 +85,7 @@ powershell -NoProfile -ExecutionPolicy Bypass `
 
 1. **歧义与降级路径**：`fallback-column` 的映射（当前是 `E -> Variant Group ID`）
    是否仍指向正确列？源表列序变动时会怎样？
-2. **空输入**：空模板（`文件/A模板01.xls`）应返回 `rowsRead: 0` 而非报错。
+2. **空输入**：空模板（`文件/01/A模板01.xls`）应返回 `rowsRead: 0` 而非报错。
 3. **多行输入**：**已有现成工具，直接跑**（不要再手工造夹具）：
 
    ```powershell
@@ -155,7 +164,7 @@ Codex 本轮改动：
 
 Co-Authored-By: Claude Code <noreply@anthropic.com>
 EOF
-git push origin main
+git push
 ```
 
 **「未覆盖」一节必须如实写。** 没测到的部分不写，下一个读历史的人会误以为测过了。
@@ -202,7 +211,10 @@ Codex 是另一个进程，它的状态我看不到。所以采用的是**定时
 - 定时任务 `1cd84df6`，cron `3,13,23,33,43,53 * * * *`（每 10 分钟，避开整点）
 - **只有本会话存活且空闲时才会触发**；状态持久化在 `.claude/scheduled_tasks.json`
 - 复发任务 **7 天后自动过期**，到期需重建
-- 轮询的廉价路径：`git status --short` 与 `git log origin/main..HEAD` 同时为空 → 一句话结束，不做任何事
+- 轮询的廉价路径：`git status --short` 与 `git log operations/main..HEAD` 同时为空 → 一句话结束，不做任何事
+  - 未跟踪文件也要一起看：`文件/04`、`文件/05` 下用户自己的结果文件**永远**是未跟踪状态，
+    只看 `git status` 会把「有东西可提交」误判成常态，轮询因此从不安静。判断依据是
+    **已跟踪文件的改动 + 本地未推送提交**，用户结果文件一律排除、绝不提交。
 
 轮询会被仓库里的游离文件干扰，所以 `.gitignore` 必须挡住
 `.claude/scheduled_tasks.{json,lock}` 与 `/out_*.xlsx`（手动试跑产物）。
