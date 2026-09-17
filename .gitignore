@@ -81,6 +81,11 @@ _docx_qa/
 .claude/scheduled_tasks.json
 .claude/scheduled_tasks.lock
 
+# 本机 Claude Code 的权限配置（Bash 白名单、额外可访问目录），与项目无关。
+# 同类的 settings.local.json 早被上面的 *.local.json 挡掉了，只是这个名字没带 .local 后缀。
+# 仓库内的 .claude/skills/ 是项目资产，必须入库——不要用 .claude/ 整目录通配。
+.claude/settings.json
+
 # 注意：测试夹具（tests/fixtures 下的 .xlsx / .xls）必须入库。
 # 它们是接口契约的执行者，不入库就没法判断代码对错。
 # 因此这里不对 *.xlsx / *.xls 做全局忽略，只按目录忽略真实业务数据。
