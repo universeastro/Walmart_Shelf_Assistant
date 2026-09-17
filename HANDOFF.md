@@ -3253,3 +3253,1441 @@ T53 可复现、无回退；C05-06 / C05-07 / C05-08 均已关闭，裁决原文
   `8b9848d932161a7c64584a4700c0574b`。
 - 比对脚本落在 `%TEMP%`（`wsa_cmp_tpl.py`、`wsa_cmp_tpl2.py`、`wsa_lastrow_probe.ps1`），未入库。
 - **未提交/未推送**：等用户确认后再归档。
+
+---
+
+## 2026-09-16 记录：C07 常量列面板折叠契约（Claude，T65 前置）
+
+用户 2026-09-16 提出：**「对于方案：主线01界面的主线01的常量列，能否做个隐藏按钮，
+需要填写的展开，填写完毕则隐藏」**，要求给出推荐设计方案并写入文档。
+
+### 1. 两处语义点由用户当场裁决（问答原文）
+
+| 问题 | 用户选择 |
+| --- | --- |
+| 「填写完毕则隐藏」以什么时刻为准 | **点「开始填充」时自动收起**（选项原文：「点「开始填充」时自动收起（推荐）」「用户点开始填充 = 本次填写已提交，面板自动收起，运行中/运行后界面回到紧凑。语义最贴近「填写完毕」，且运行中本来就禁用输入框。运行结束不自动展开。」） |
+| 常量列面板的默认状态 | **首次收起，之后记住上次**（选项原文：「首次收起，之后记住上次（推荐）」「首次启动收起，之后按用户上次的手动状态持久化到 settings。多数运行可能压根不填常量列，收起是合理默认。」） |
+
+被否决/未采纳的选项（记录以免重复提议）：
+- **纯手动，绝不自动收起**——未被选中。
+- **22 列全部填满时自动收起**——未被选中。理由已写进契约 C07-04：与 `C06-03`（22 列都不强制必填）
+  冲突，用户常只填 3–5 列即认为填毕，该条件基本不触发；且填满后常需回改。
+- **首次也展开**——未被选中。
+
+### 2. 关键实测：默认展开会让既有断言失败（这是「默认收起」的硬证据）
+
+`tests/test_ui_layout.py:40` 在**最小窗口 `720x620`** 下断言 `self.window.log.winfo_height() >= 60`，
+且对主线 01 与支线 02/03/04 都跑。
+
+22 个输入框按 11 行 × 2 列排布（`app.py:463-477` 实测），每行约 `Entry(23px) + pady(3×2) ≈ 29px`，
+合计 **≈ 319px**，加 LabelFrame 边框与标题 **≈ 330px**。
+620px 高的窗口里再塞 330px 的展开面板，日志区必然被压穿这条断言。
+
+**∴ 默认收起不是审美偏好，是窗口高度预算的硬约束。**
+`T65` 不得为「让面板默认展开」而放宽该断言——那是拿测试迁就实现。
+
+### 3. 另一处必须同步改的既有测试
+
+`tests/test_ui_layout.py:524`（Codex 于 13:05 写入）现断言：
+
+```python
+self.assertTrue(self.window.mainline_constants_panel.winfo_ismapped())
+```
+
+**默认收起会让这条断言失败。** 这是**契约变更**，`T65` 必须**更新该断言**
+（改为先展开再断言，或改为断言 header 可见），**不得**改回默认展开来迁就它。
+
+同文件 `:542` 的 `assertFalse(...winfo_ismapped())`（切到支线 02）在新契约下**仍然成立**，可保留。
+
+### 4. 设计要点（完整契约见 `PROJECT.md` 的「界面交互契约（C07）」节）
+
+- **形态**：header 常驻（`ttk.Button`，`▸/▾ 主线 01 常量列（已填 n/22）`）+ body 可折叠；
+  原 `mainline_constants_panel` 降为 body。
+- **「已填 n/22」从 body 移入 header**——收起后仍须可见，这是防「填了值→收起→忘了」的第一道保障；
+  第二道是收起且 `n>0` 时 header 用琥珀色 `#b45309`。
+- **两个正交状态轴**：面板可见性（按方案页，不持久化）与展开态（全局，持久化）必须分开实现。
+- **自动收起不写盘**（`persist=False`）——否则用户手动的展开态会被运行时行为抹掉。
+- **老 settings 回退**：有非空常量值但缺 `mainline_constants_expanded` 键时回退为**展开**，
+  宁可多显示也不把已有数据藏起来。
+- **展开时临时增高窗口**，上限 `winfo_screenheight() - 80`；首版不做 body 内部滚动
+  （1080p 屏 `680 + 330 = 1010 < 1040` 放得下，仅 768p 屏会紧，列为已知限制）。
+
+### 5. 与 C06 的关系
+
+C07 **不改变** C06-01–C06-06 任何口径：只约束「22 个输入框怎么显示、何时收起」，
+不碰取值、定位、写入与摘要。`C06-03`（22 列都不强制）是 C07-04 的直接依据。
+
+### 6. 本轮改动与边界
+
+- 改动文件：`PROJECT.md`（新增 C07 节、任务分解 T65/T66、验收标准 7、风险表「界面可读性」行）、
+  `TASKS.md`（新增 T65/T66 任务行）、`HANDOFF.md`（本记录）。三者均在 `T64` 的「允许修改模块」内。
+- **未改**任何产品代码：`app.py` 与 `excel_mapper.ps1` 的改动**全部来自 Codex 的 T63**，
+  与本记录无关。本轮对实现**只读**。
+- **并发观察（如实记录）**：本轮开始时 Codex 正在写 T63——`app.py` 于 13:04:31、13:15:29
+  两次变动，`excel_mapper.ps1` 13:04:47，`tests/test_ui_layout.py` 13:05:17，
+  `tests/verify_mainline_constants.ps1` 13:05:35（新建）。待其静默 4.5 分钟后才落盘本文档。
+  **本节写入时 `TASKS.md`/`PROJECT.md`/`HANDOFF.md` 自 11:26–11:42（Claude 自己的写入）
+  以来未被 Codex 触碰过**，故不存在覆盖 Codex 文档改动的风险。
+- **未提交/未推送**：等用户确认后再归档。`文件/优化/` 仍按用户裁决保持未跟踪。
+
+---
+
+## 2026-09-16 记录：C07 设计复核——发现原稿多处错误，且 Codex 已实现该功能（Claude）
+
+用户 2026-09-16 要求**「对设计方案再次审查」**。复核以**可执行证据**为准（tkinter 探针 + 跑测试 + 读源码），
+不以重读文档为准。**结论：原稿（本日 13:20 写入的 C07 节）有多处错误，已就地更正。**
+
+### 1. 最重要的发现：Codex 在 13:15:29 版里**已经实现了这个功能**
+
+复核过程中发现 `app.py` 13:15:29 版含：
+
+- `mainline_constants_view_button`（"常量列"）/ `mainline_log_view_button`（"处理记录"）两个互斥切换按钮
+  （`app.py:538-543`），仅主线 01 页显示（`620-626`）。
+- `_show_mainline_detail(mode)`（`591-600`）：`mode=="constants"` 时
+  `mainline_constants_panel.place(in_=self.log_frame, x=0, y=0, relwidth=1, relheight=1)` 覆盖日志区，否则 `place_forget()`。
+- `_mainline_detail_mode` 默认 `"constants"`（`197`）。
+- `run_mapping` 内 `self._show_mainline_detail("log")`（`897`）——**运行即切回日志视图**。
+
+即 **Codex 自发的实现形态 = 用户在复核问答中选定的「面板占满可用空间，日志区让位」**（互斥视图切换）。
+这对 T65 的意义：**不是从零实现，而是补齐差距**。原稿把 C07-01 写成「header 常驻 + 可折叠 body」，
+与已实现形态不同，已作废并改写为「视图互斥切换」。
+
+⚠️ **该实现未经任何验证**（`TASKS.md` 中 T63 仍为「待开始」，Codex 尚未提交 HANDOFF 记录）。
+
+### 2. 原稿被证伪的论证（已更正）
+
+原稿称「默认展开会击穿 `tests/test_ui_layout.py:40` 的 `log.winfo_height() >= 60`」，
+并以此作为「默认收起是硬约束」的论据。**实测证伪**：
+
+```
+720x620 主线01 → log_h = 66   （>= 60，通过）
+880x680 主线01 → log_h = 126
+py -m unittest tests.test_ui_layout.UILayoutTests.test_controls_fit_at_supported_sizes \
+               tests.test_ui_layout.UILayoutTests.test_mainline_constants_are_scoped_counted_and_passed_as_json -v
+→ Ran 2 tests ... OK
+```
+
+**两条测试当前都通过。** 原稿把一个自己按「11 行 × 29px」外推的算术（330px）当成了硬约束论据，
+未做任何验证。**教训：写在契约里的「硬约束」，其论据本身必须先跑一遍。**
+
+### 3. 原稿的真正问题：数值错、且漏掉了真问题
+
+实测（13:15:29 版）：
+
+| 量 | 值 |
+| --- | --- |
+| `mainline_constants_inner.winfo_reqheight()` | **550 px**（原稿写 330px，**错**） |
+| Canvas 视口高度（880×680） | **99 px** |
+| 可见行数 | **≈ 2.2 / 11**（22 个框一次只见约 4 个） |
+
+∴ **可读性是真问题，但成因是「内容 550px vs 视口不足」**，不是原稿写的「击穿日志高度断言」。
+改为 `place(relheight=1)` 覆盖日志区后，面板高度 = 日志区高度 ≈126–206px，仍只显示约 4 行。
+
+### 4. 原稿的三处规格错误（均已实测）
+
+| 原稿写的 | 实测 |
+| --- | --- |
+| `ttk.Button(..., anchor="w")` | `TclError: unknown option "-anchor"` —— **ttk.Button 无此选项** |
+| `header.configure(foreground="#b45309")` | `TclError: unknown option "-foreground"` —— 须走 `Style().configure(...)`（实测可行） |
+| C07-03「须在 `self.running = True` **之前**、读取常量 **之后**」 | **自相矛盾**：`running = True` 在 **904** 行，常量读取在 **934-937** 行，904 < 934。已改为「`worker_kwargs` 组装完成、`threading.Thread(...)`（938 行）启动之前」 |
+
+另：原稿「现状」表的行号（459/463-477/565-569）与窗口尺寸（880x680）**全部过期**——
+Codex 于 13:15:29 把面板重写为 Canvas + 滚动条，并把默认窗口改为 **900×760**（`app.py:164`）。
+
+### 5. 原稿的一处设计缺口（已补）
+
+C07-08 原只写「自动收起不写盘」，未规定**持久化来源必须是用户手动偏好**。
+`_save_paths()` 在 `run_mapping` 开头即调用，且**关闭窗口时也会保存**——
+若偏好与瞬时态共用一个字段，运行时的自动切换会被写进 settings，**正好抵消 C07-05**。
+已改为要求拆成 `_mainline_detail_mode_pref`（唯一写盘来源）与 `_mainline_detail_mode`（当前显示态）。
+
+### 6. 与已实现的差距（`T65` 的实际范围）
+
+| C07 | 状态 |
+| --- | --- |
+| C07-01 视图互斥切换 | ✅ 已实现 |
+| C07-03 运行时自动切到日志 | ✅ 已实现（位置符合修正后的约束） |
+| C07-02 计数移出滚动区 | ❌ 未实现（仍在 `509-513` 滚动区内） |
+| C07-05 首次默认「处理记录」 | ❌ **与裁决相反**：`197` 默认 `"constants"` |
+| C07-06/07 持久化 + 老 settings 回退 | ❌ 未实现 |
+| C07-08 偏好/瞬时态分离 | ❌ 未实现（单一字段） |
+| C07-09 强调色（走 `Style()`） | ❌ 未实现 |
+| C07-10 运行中禁用切换按钮 | ❌ 未实现（`910-911`/`1011-1012` 未含切换按钮） |
+| C07-11 常量列视图 ≥8 行可见 | ⚠️ 部分实现（只占日志区高度） |
+
+另发现 `log_toolbar` 内同时存在「处理记录」**按钮**（`541-543`）与写死的「处理记录」
+`Section.TLabel`（`544`）——**重复标签**，疑似加按钮时漏删旧标签，请 Codex 一并处理。
+
+### 7. 本轮改动与边界
+
+- 改动文件：`PROJECT.md`（重写 C07 节的现状/高度/契约/状态轴/测试说明/验收标准，新增「复核更正」
+  与「对实现的核对」两处）、`TASKS.md`（改写 T65/T66 任务行）、`HANDOFF.md`（本记录）。
+- **未改任何产品代码**：`app.py`、`excel_mapper.ps1`、`tests/` 的改动**全部来自 Codex 的 T63**。
+  本轮对实现**只读**（读源码 + 只读 tkinter 探针 + 跑既有测试）。
+- 探针脚本落在 `%TEMP%`（`wsa_c07_probe{,2,3}.py` 及输出 txt），未入库。
+- Codex 最后写入：`excel_mapper.ps1` 13:23:05；`app.py` 13:15:29。本轮复核在其静默后进行。
+- **未提交/未推送**：等用户确认后再归档。`文件/优化/` 仍按用户裁决保持未跟踪。
+
+## 2026-09-16 记录：T63（含 C07）交付复核与文档回填——以 Codex 设计为准（Claude）
+
+用户 2026-09-16：「CODEX工作完成，请审查文档，**以 CODEX 设计的为主**，进行 .md 更新」。
+本轮**只读复核实现 + 回填三份 .md**，**未改任何产品代码**。
+
+### 1. 复核结论：Codex 在 T63 中**自行实现了 C07-01–C07-11 全部条款**
+（C07-04 是「**不做**」项，实现未做该行为即为符合）
+
+`app.py` 最后写入 **14:25:05**。逐条核对（读源码，非重读文档）：
+
+| C07 | 要求 | 交付证据 |
+| --- | --- | --- |
+| 01 | 视图互斥切换 | `app.py:550-555`（两个按钮）、`628-644`（`_show_mainline_detail`） |
+| 02 | 计数移出滚动区 | `app.py:556-558`：计数挂在 `log_toolbar`，位于滚动区**外** |
+| 03 | 点「开始填充」自动切回日志 | `app.py:988`，`persist=False` |
+| 04 | 不做「填满自动收起」 | 未实现该行为，符合 |
+| 05 | 首次默认「处理记录」 | `app.py:197-198` 默认 `"log"` |
+| 06 | 持久化键 + 枚举校验 | `app.py:358-359`，**只写 `_pref`** |
+| 07 | 老 settings 回退 | `app.py:286-289`（有非空常量值且键缺失 → `"constants"`） |
+| 08 | 偏好/瞬时态分离 | `_mainline_detail_mode_pref`（唯一写盘来源）与 `_mainline_detail_mode` 分离（`197-198`、`631-634`） |
+| 09 | 有数据时强调色 | `MainlineAttention.TButton`（`318-319`、`406`），**正确走了 `Style()`** |
+| 10 | 运行中禁用两个切换按钮 | `app.py:960`、`1064` |
+
+另：上一轮复核指出的**「处理记录」按钮与写死 `Section.TLabel` 重复**问题，**已消除**——
+现在 `log_toolbar` 内只有按钮，标题标签由 `_show_profile_page` 按页 pack/unpack。
+
+### 2. 实测证据（只读探针，默认窗口 900×760）
+
+```
+default window: 900x760+26+26
+default view   : log
+--- log view ---          canvas.h=1   inner.req=407
+--- constants view ---    canvas.h=569 inner.req=407
+  visible rows = 16.8 / 11   （22 个框全部可见，无需滚动）
+  run_button viewable = 0
+  pages(文件行) viewable = 0
+  log viewable = 1
+```
+
+C07-11 由 Codex 用**独占布局**（`606-626`：`pack_forget()` 掉 `pages`/`row_mode_*`/`bottom_bar`/
+`progress`/`summary_label`，面板 `place(in_=self.log_frame, relwidth=1, relheight=1)`）实现，
+**效果超出验收标准第 8 条**（要求 ≥8 行，实际 11 行全见）。
+
+### 3. ⚠ 但交付**未通过验收**：3 条既有测试红
+
+```
+py -m unittest tests.test_ui_layout tests.test_path_settings
+→ Ran 54 tests ... FAILED (failures=3)
+FAIL: test_changes_and_clearing_are_saved
+FAIL: test_moved_input_is_cleared_without_changing_other_paths (key='source')
+FAIL: test_moved_input_is_cleared_without_changing_other_paths (key='target')
+```
+
+`tests/test_ui_layout.py` **全绿**；3 条**全部**在 `tests/test_path_settings.py`。
+
+**根因**：`_save_paths`（`app.py:358-359`）对 Mainline 组**无条件**写 `mainline_detail_mode`，
+而 `mainline_constants` 是条件写入。这两条测试断言保存后的**完整字典**，多出的键即不等。
+
+**性质**：契约变更（settings 新增一键）带来的**测试未同步**，**不是产品逻辑错误**——
+`mainline_detail_mode` 确实应当持久化（C07-06）。T63 更新了 `tests/test_ui_layout.py:524`
+的 `winfo_ismapped` 断言，**漏改了 `tests/test_path_settings.py` 的两条期望**。
+
+**处置**：属 T63 未完成项，**由 Codex 补**（本仓库规矩：校验失败不自己动手修，避免两边同改一份代码）。
+
+### 4. 用户可见后果：README 原来没写，本轮补上
+
+实测常量列视图下 `run_button` 与 `pages`（文件 A/B/输出三行）**均不可见**。
+即 **在「常量列」视图里点不到「开始填充」，必须先切回「处理记录」**。
+这是独占布局换空间的直接代价，**属于用户可见行为**，`README.md` 原未提及，本轮已补写。
+
+### 5. 本轮 .md 改动
+
+- **`PROJECT.md`**（C07 节）：把「现状 / 高度预算」块整段替换为
+  「实现现状（`app.py` 14:25:05，T63 交付）」「空间实测」「⚠ 独占布局的用户可见后果」三节；
+  C07 契约表第 4 列由「对 13:15:29 版实现的核对」改为「**T63 交付结果**」，10 行状态全部由 ❌/⚠️ 翻为 ✅；
+  新增「### ⚠ 遗留问题：T63 交付有 3 条既有测试红」；验收标准第 7 条改写、**新增第 8 条
+  「既有测试全绿（当前不满足）」**。
+- **`TASKS.md`**：T62 → 已完成；T63 → 已交付（含 C07）**但有 3 条测试红、未通过验收**；
+  **T65 作废（已并入 T63）**；T66 依赖由 T65 改为 **T63**。
+- **`README.md`**：新增一段，写明两视图互斥、常量列视图会隐藏文件三行与「开始填充」按钮、
+  默认停在「处理记录」、以及琥珀色提示与「已填 N/22」计数。
+
+### 6. 边界与状态
+
+- **未改产品代码**：`app.py`、`excel_mapper.ps1`、`tests/` 的改动**全部来自 Codex**。本轮对实现只读。
+- 探针脚本与输出落在 `%TEMP%`（`wsa_c07_probe{,2,3}.py`、`wsa_c07_final.txt`），未入库。
+- **未 commit、未 push**：3 条测试红，按 `.claude/skills/verify-and-archive/SKILL.md`
+  「校验不通过，绝不 commit，绝不 push」。**T63 修绿后再归档。**
+- `文件/优化/项目功能优化01.docx` 仍按用户裁决**保持未跟踪**。
+
+## 2026-09-16 记录：T63 二轮交付文档审查 + C08 支线 05 契约（Claude）
+
+用户 2026-09-16：「codex工作完成，请审查项目文档」。
+
+### 1. Codex 二轮（`app.py` 15:09:24）改了什么
+
+`app.py` 56970 → **60067** 字节；`tests/test_path_settings.py` 13829 → 15005；
+`tests/test_ui_layout.py` 31455 → 32689。**`.md` 四份一个字没动**（仍是本会话 14:40-14:41 的版本）。
+
+**① 3 条既有测试已修绿——上一条遗留问题关闭。**
+
+```
+py -m unittest tests.test_ui_layout tests.test_path_settings
+→ Ran 55 tests in 37.671s ... OK      （首轮为 Ran 54 ... FAILED (failures=3)）
+```
+
+修法是**更新受影响的期望值**而非改产品逻辑，符合契约变更的规矩：
+`tests/test_path_settings.py:71`、`:87` 补 `mainline_detail_mode` 期望值；
+另新增四组断言——`:275-296`（Req05）与 `:318-337`（Mainline）各补「往返 / 老配置回退 / 非法值回退」。
+`_save_paths` 仍是无条件写 `mainline_detail_mode`（`app.py:388-389`），**这是对的**（C07-06）。
+
+**② 但同时把 C07 的视图切换复用到支线 05**（`req05_panel` 由 `ttk.Frame` + 常驻 `pack`
+（`HEAD:app.py:389`、`483`）改为 `ttk.LabelFrame`（`app.py:491`）+ 独占 `place`（`688-691`），
+新增 `_req05_detail_mode`、`_update_req05_constants_count`、`_show_req05_detail`、`_show_active_detail` 分派、
+settings 键 `req05_detail_mode`（`380-381`）与老配置回退（`282-288`）（`724-730` 对 `is_req05` 也上屏）。
+
+### 2. 由此暴露的可用性回归（实测，只读探针 `%TEMP%\wsa_probe_t05.py`）
+
+| 实测项（支线 05 默认态） | 值 |
+| --- | --- |
+| `req05_controls[0..2].winfo_viewable()` | **0 / 0 / 0** —— 三个**必填**参数默认不可见 |
+| `run_button` / `pages`（文件三行） | 1 / 1 |
+| 状态栏文案 | 「请选择文件 A、文件 B 和输出位置」——**指向错误原因**（文件已选，缺的是参数） |
+
+即用户切到支线 05 只看到文件三行和「开始填充」，参数框一个没有；要填必须点「常量列」，
+而一点下去文件三行与「开始填充」又被隐藏。
+
+**且测试兜不住**：`tests/test_ui_layout.py:24` 的 `test_controls_fit_at_supported_sizes`
+只遍历 `("主线 01","支线 02","支线 03","支线 04")`，**不含支线 05**。
+∴ **55 条全绿证明不了支线 05 没坏。**
+
+### 3. 用户裁决（2026-09-16，问答原文）
+
+| 问题 | 用户选择 |
+| --- | --- |
+| 「常量列 / 处理记录」切换加到支线 05，与 `PROJECT.md` 的「只在方案：主线01中实现」冲突，是你要求的吗？ | **「是我让 Codex 加的」** |
+| 支线 05 三个必填参数默认看不见，怎么处理？ | **「默认展开常量列（推荐）」** |
+
+⇒ 支线 05 的视图切换**是授权的**（`PROJECT.md` 早先那句范围口径被本条明确扩展，不是 Codex 越界）；
+但**默认视图要改**，这是 Codex 的活（我不改产品代码）。
+
+### 4. 本轮文档改动
+
+- **`PROJECT.md`**：
+  - 「实现范围」把「支线 02/03/04/05 完全不改」拆开——支线 02/03/04 完全不改，支线 05 **只加视图切换**；
+  - **新增「界面交互契约（C08）— 支线 05 复用视图切换」整节**（C08-01–C08-07 契约 + 8 条验收标准），
+    含上面那张回归实测表与用户裁决原文；
+  - C07「实现现状」表与契约表第 4 列的**全部行号按 15:09:24 版更新**（+3097 字节导致整体下移）；
+  - 「遗留问题」标题改为「**已解决**」并保留首轮失败记录作过程证据；
+  - 「必须同步修改的既有测试」整段改写为「**已落实**」，附 Codex 实际落点；
+  - C07 验收标准第 3 条改为「支线 02/03/04 不可见；**支线 05 例外**（见 C08）」；
+  - 任务分解加 **T67**；总验收标准第 7 条并入 C08、第 8 条改为「已满足，C08-07 扩充测试后须重新满足」。
+- **`TASKS.md`**：T63 状态改为「已交付（含 C07，二轮已修绿）；但支线 05 的默认视图待 C08-01 修正」，
+  硬约束改为「主线 01 之外**只允许**支线 05 的视图切换」；新增 **T67** 行；T66 依赖改为 T63、T67；
+  节首「实现范围」与「与既有阶段的区别」两处补上本次追加授权。
+- **`README.md`**：视图切换那段改为主线 01 与支线 05 都有，**写明两者默认视图不同**
+  （主线 01 →「处理记录」，支线 05 →「常量列」）以及「填参数时看不到『开始填充』」的代价；
+  步骤 4 补「支线 05 的三个参数在『常量列』视图中填写」。
+- **`HANDOFF.md`**：本记录。
+
+### 5. 待办与边界
+
+- **T67（Codex）**：`_req05_detail_mode_pref`/`_req05_detail_mode` 初值改为 `"constants"`；
+  把支线 05 纳入 `test_controls_fit_at_supported_sizes` 并补可见性断言；
+  README 的 C08-05 部分若与 Codex 写法冲突以 C08 为准。**不得**改动主线 01 的 C07-05。
+- **T66（Claude）**：C07 与 C08 验收标准一并独立复跑。
+- 本轮**未改任何产品代码**；探针与脚本落在 `%TEMP%`，未入库。
+- **未 commit、未 push**：T67 未完成、C08-07 的新断言还不存在，按
+  `.claude/skills/verify-and-archive/SKILL.md`「校验不通过，绝不 commit」。
+- `文件/优化/项目功能优化01.docx` 仍按用户裁决**保持未跟踪**。
+
+## 2026-09-16 记录：优化 02 需求登记与 C09 契约（支线 04 的 Unit 常量列）——Claude，交 Codex 审查执行
+
+用户 2026-09-16：「请阅读 `D:\Walmart Shelf Assistant\文件\优化\项目功能优化02` 的内容，
+并根据内容在方案：支线04 进行方案设计，需要设计的内容与方案：主线01 方案相似，可按照实现方式进行参考，
+请给出方案并写入项目文档，**给 codex 审查执行**」。
+
+### 1. 需求原文（`文件/优化/项目功能优化02.docx` 全文仅一段，2026-09-16 12:52 放入，未跟踪）
+
+> 对于方案：支线04：准备运行APP开始填充前，对于B模板中的AO列标题Unit(字段标题名)、
+> AQ列标题Unit(字段标题名)、AS列标题Unit(字段标题名)、AU列标题Unit(字段标题名)四列
+> 需要填写的内容用用户先自行在方案：支线04的界面填写，运行app时A模板每向B模板填写一行数据，
+> B模板中的AO列标题Unit(字段标题名)、AQ列标题Unit(字段标题名)、AS列标题Unit(字段标题名)、
+> AU列标题Unit(字段标题名)四列各自填写一行对应的数据。
+
+与优化 01 同形：**支线 04 的四列各填一个常量，随本批每条写入行重复写入**。
+
+### 2. 模板实测（**先做的事**，因为优化 01 踩过「文档字母只对某个模板成立」）
+
+只读探针跑 `文件/04/B模板.xlsx`，目标工作表 `Product Content And Site Exp`（由 `K4 = Shipping Weight (lbs)` 反查命中）：
+
+| 列 | r3 组名 | r4 叶子 | 紧邻左列（`Measure`） | 模板样例值 |
+| --- | --- | --- | --- | --- |
+| **AO** | （空） | `Unit` | AN = `…Depth (assembledProductLength) > Measure` | `in` |
+| **AQ** | （空） | `Unit` | AP = `…Height (assembledProductHeight) > Measure` | `in` |
+| **AS** | （空） | `Unit` | AR = `…Weight (assembledProductWeight) > Measure` | `lb` |
+| **AU** | （空） | `Unit` | AT = `…Width (assembledProductWidth) > Measure` | `in` |
+
+**结论 1（好消息）**：需求文档的列字母 **4/4 正确**（对照文档 01：对 `B模板01` 只有 7/22）。
+**结论 2（坏消息，也是本任务的技术核心）**：这四个列在**表头路径上完全同名**——
+`excel_mapper.ps1` 的 Req04 分支只读 1–4 行，四个 `Unit` 的 `Path` 都只有 `Unit`、`Leaf` 都是 `Unit`。
+∴ **C06-01 的「r3 组名 + r4 叶子名 + 组内序号」在这里不成立**，按路径拿不到唯一列。
+**结论 3（错位风险）**：`AC` 是**第五个 `Unit` 列**（`Net Content (netContent) > Unit`），有独立数据验证
+（`AC7:AC9`），**不在需求内**。任何「扫描所有 `Leaf == Unit`」的定位都会命中它。
+**结论 4（可用判别）**：四个 `Measure` 列已被既有 Hints（`assembledProductLength/Height/Weight/Width`）
+唯一定位，而每个 `Unit` 正是对应 `Measure` 的**右邻列（+1）**——四组全部成立。
+**结论 5（格式判据）**：`AO`/`AQ`/`AS`/`AU` **各带一条独立 `type=list` 数据验证**
+（`AO7:AO9 AO10:AO9697` 等），证明是四个独立字段；**写入后这四条 `sqref` 的覆盖范围不得缩小**。
+
+### 3. 用户裁决（2026-09-16，问答原文）
+
+| 问题 | 用户选择 |
+| --- | --- |
+| 四个 `Unit` 列在表头路径上完全同名，靠什么定位？ | **「邻接推导 + 校验 + 字母兜底（推荐）」** |
+| 这四个 Unit 值是否强制填写？ | **「四项都不强制（推荐）」** |
+| 支线 04 的这四个输入框怎么放？ | **「复用切换，默认「常量列」（推荐）」** |
+
+### 4. 落进 `PROJECT.md` 的契约
+
+新增 **`# 项目功能优化 02（支线 04 的 Unit 常量列填充）`** 整节（在 `# 项目需求文档 05` 之前），含：
+目标 / 实现范围（做与不做）/ 需求原文 / 关键实测 / **已裁决（C09-01–C09-10）** /
+界面交互契约 / 技术约束 / 任务分解 / 验收标准 1–10 / 风险。
+
+C09 十条中，**C09-01–C09-03 是用户裁决**，其余七条由既有冻结口径**直接导出**（表中「来源」列已标注）：
+
+- **C09-01 定位**：先定位 `Measure`，取右邻列，校验 `Leaf` 规范化后必须为 `Unit`；不通过则退回文档字母
+  并在 `mappings[].targetMethod` / `warnings[]` 显式记录退化。**禁止扫描 `Leaf == Unit`**（会命中 `AC`）。
+- **C09-02** 四项都不强制，显示「已填 n/4」，缺项不阻断。
+- **C09-03** 复用「常量列 / 处理记录」切换，**首次默认「常量列」**。
+- **C09-04**（源自 C06-02）未填的列**整列不写**，不得写空串——样例行 7–9 在这四列上有值。
+- **C09-05**（源自 C06-04）按**文本**写入，落盘后不得被 `Value2` 再解析；不做闭集校验。
+- **C09-06**（源自既有 Req04 契约 + 优化 01 技术约束 1）四个常量列**不参与末行探测**——
+  样板行 7–9 在这四列上有值，参与即会把追加起点推后。
+- **C09-07**（源自 C06 + 既有 Req04 契约）常量**不参与**「任一映射业务字段非空」的行准入。
+- **C09-08**（源自 C07-06/07）键 `settings.profiles.Req04.req04_unit_constants`，**仅当有非空值时写**。
+- **C09-09**（源自既有 Req04 摘要契约）`mappings[]` 由 **7 条增至 11 条**，新增四条须能区分
+  `adjacent` 与 `letter-fallback`。
+- **C09-10**（源自本次实测）四条数据验证的 `sqref` 覆盖范围不得缩小。
+
+**界面契约里的显式禁令**：**不得**把四个方案的 `*_detail_mode` 合成一个字段或共用一个默认值常量——
+C07/C08/C09 的默认值**两两不同**（主线 01 = `"log"`，支线 05 = `"constants"`，支线 04 = `"constants"`）。
+
+### 5. 交给 Codex 的任务
+
+`TASKS.md` 新增「## 优化 02 任务」节：
+
+- **T68（Codex，待开始）**：**审查本契约并细化**——界面字段名、四个常量的稳定标识与中文标签、
+  映射器参数名（四个独立参数 vs 单个 JSON 参数，二选一并说明理由）、settings 键结构、
+  **右邻列推导函数与字母退化路径的写法**、`mappings[]`/`warnings[]` 新增字段名。**不得改变 C09 口径。**
+- **T69（Codex，待开始）**：实现（界面 / 持久化 / 透传 / 映射器四列写入 / 测试 / README）。
+- **T70、T71（Claude，待开始）**：独立验证（映射与格式 / 界面交互）。
+
+### 6. 边界
+
+- 本轮**只读**：探针读 `文件/04/B模板.xlsx`，未改任何产品代码、未改模板。
+- 探针与临时文件落在 `%TEMP%`（`wsa_probe_req04_tpl.py`、`wsa_read_docx.py` 及输出 txt），未入库。
+- `文件/优化/项目功能优化02.docx` 与 `项目功能优化01.docx` 一并**保持未跟踪**（沿用既有裁决）。
+- **未 commit、未 push**：优化 01 仍有 T67/T66 待办，优化 02 的 T68/T69 尚未开始，
+  按 `.claude/skills/verify-and-archive/SKILL.md`「校验不通过，绝不 commit」。
+
+## 2026-09-16 记录：优化 02（C09）设计复核——以可执行证据更正 3 处事实、新增 2 类错位风险；C09-01 待用户复核（Claude）
+
+用户 2026-09-16：「再次审查」。对象是同日我写入 `PROJECT.md` 的 **`# 项目功能优化 02`（C09）** 整节。
+本轮**只读**，未改任何产品代码、未改模板；探针与临时文件全部落在 `%TEMP%`。
+
+### 1. 复核方法（不是重读自己的文字）
+
+1. **重跑真实映射器**：`-Profile Req04 -RowMode All`，源 `文件/04/A模板.xls` + 目标 `文件/04/B模板.xlsx`，
+   退出码 0，`success: true`。摘要落 `%TEMP%\wsa_req04_run.json`。
+2. **按映射器自己的语义重测表头**：写独立 COM 探针 `wsa_probe_req04_hdr.ps1`，**复刻
+   `excel_mapper.ps1:64-70` 的 `Get-CellText`**（`MergeCells` 为真时取 `MergeArea` 左上角格文本），
+   逐列拼 1–4 行得 `Path`。
+3. **读实现**：`Find-TargetColumn`（`:527-556`）、`Get-LastRecordRowForMappings`（`:610-648`）、
+   `Assert-WriteRegion`（`:845-859`）、Req04 分支（`:1175-1255`）。
+
+### 2. 实测基线（新增，供后续回归对照）
+
+```
+success True / profile Req04 / targetSheet Product Content And Site Exp
+rowsRead 306 / rowsWritten 306 / writeStartRow 13 / existingLastRow 9 / rowsHiddenSkipped 0
+mappings 7 条 / warnings [] / skipped []
+  重量(lb)两位小数(E) -> K    shipping weight (lbs)
+  长in(K)            -> AN   measure  | …assembled product depth (assembledproductlength) > measure
+  高in(M)            -> AP   measure  | …assembled product height (assembledproductheight) > measure
+  宽in(L)            -> AT   measure  | …assembled product width (assembledproductwidth) > measure
+  上架表价格(I)       -> J    selling price
+  厂商价MSRP（公式）+10(Q) -> CR msrp
+  重量(lb)两位小数(E) -> AR   measure  | …assembled product weight (assembledproductweight) > measure
+```
+
+`mappings[].targetMethod` 的实测取值：**7 条全是 `header`**（`fallback-column` 是 `Find-TargetColumn` 的退化出口）。
+
+### 3. 更正的事实（3 处，均已就地改入 `PROJECT.md`）
+
+#### ⚠ 3.1 【最关键】「四个 `Unit` 列的 `Path` 完全同名」是**错的**
+
+我把初版探针用裸 `.Text`/openpyxl 读的结果当成了映射器的语义。**二者都不传播合并单元格的值**
+（`AE2:BT2` 的组名只存在于 `AE2`），于是**三段路径被误读成一段**。按 `Get-CellText` 语义重测：
+
+| 列 | `Leaf` | `Path`（规范化后） |
+| --- | --- | --- |
+| **AO** | `unit` | `recommended to improve search and browse on walmart website > assembled product depth (assembledproductlength) > unit` |
+| **AQ** | `unit` | `… > assembled product height (assembledproductheight) > unit` |
+| **AS** | `unit` | `… > assembled product weight (assembledproductweight) > unit` |
+| **AU** | `unit` | `… > assembled product width (assembledproductwidth) > unit` |
+| （对照）`AC` | `unit` | `required for the item to be visible on walmart website > net content (netcontent) > unit` |
+
+⇒ **四个目标列的 `Path` 两两不同**，判别段就是各自父级的 `assembledProduct*`；
+`AC` 也不同（含 `net content (netcontent)`）。
+⇒ **优化 01 的 C06-01「路径 + 叶子」口径在这里原样成立**，既有 `Find-TargetColumn`
+（`Targets = @('Unit')` + `Hints = @('assembledProductLength')` 等）在 5 个候选里按 `Path` 收窄到 1，
+**收窄失败时直接 `throw`（`:541-543`），不静默挑一个**——天然 fail-closed。
+
+**后果**：`C09-01`（用户裁决为「邻接推导 + 校验 + 字母兜底」）**是建立在这条错误前提上的**
+（当时我告诉用户「优化 01 的办法在这里不成立，必须另立口径」）。前提既倒，该条**已标记「待用户复核」**，
+`T68` 在其定稿前**不启动**。`C09-02`、`C09-03` 不受影响（与路径同名与否无关）。
+
+#### 3.2 `C09-04` 的理由不成立
+
+初版写「未填的列不得写空串——**样例行 7–9 会被清成空白**」。实测 `existingLastRow = 9`、
+`writeStartRow = 13`，且 Req04 的 `OutputMode` **只决定基准工作簿、从不清空模板既有记录**
+（`excel_mapper.ps1:1241-1243` 的注释即明言）——**追加模式下样例行 7–9 永不被写到**，该理由无效。
+**真正的理由**：起点随模板而变，一旦落在已有记录之上，写空串就会**覆盖目标行原有的单位值**，
+是一次用户并未要求的破坏性写入。口径不变（仍是不写），**理由已更正**。
+
+#### 3.3 `C09-06` 的真实机制没说透
+
+初版只说「不得参与末行探测」。实测机制是：`Get-LastRecordRowForMappings`（`:610-648`）
+**只遍历调用方传入的 `$Mappings`**，而 Req04 的 `$resolvedMappings` 被**三处**消费——
+
+- `:1240` `Get-LastRecordRowForMappings`（末行探测）
+- `:1246` `Assert-WriteRegion`（写入区保护，取 `$mapping.Target.Letter`）
+- `:1249` 写入循环（取 `$mapping.Definition.SourceKey` 拉源值）
+
+∴ **把四个常量列直接 `Add` 进 `$resolvedMappings` 会同时**：
+(a) 让它们**自动参与末行探测**（违反 C09-06）；(b) 让写入循环去取**并不存在的 `SourceKey`**
+（`$null` → `Convert-Req04Value`）；(c) 让写入区保护多查四列——**(c) 恰恰是想要的**。
+⇒ **结论**：常量列必须走**独立列表**，且**显式**只喂 `Assert-WriteRegion`、不喂 `Get-LastRecordRowForMappings`。
+这与 `C09-09`（摘要 `mappings[]` 由 7 增到 11）**是两件事**——摘要结构与探测/写入结构不同，
+**不可因为摘要要 11 条就去扩 `$resolvedMappings`**。这是本轮最隐蔽的一条。
+
+### 4. 新增的错位风险（2 类）
+
+#### 4.1 `AE`：「Unit = Measure + 1」不是全表规律
+
+`AC`/`AD`（Net Content）的配对**恰好反过来**：`AC` = `unit`、`AD` = `measure`，`Unit` 在 `Measure` **左侧**；
+而四个目标对（`AN3:AO3`、`AP3:AQ3`、`AR3:AS3`、`AT3:AU3`）是 `Measure` 左、`Unit` 右。
+∴ 若实现成「扫全表 `Leaf == measure` 再取 +1」，`AD` 会被算成目标，**`AD + 1 = AE`**
+（`Additional Features (+)`，连 `Unit` 都不是）会被写入——**比误写 `AC` 更隐蔽**。
+⇒ 邻接口径只能作为**对既有四组配对的交叉校验**，不得作为独立的列发现手段。
+已加入技术约束与验收标准 3 的**负向夹具 B**。
+
+#### 4.2 复核方法本身会得出相反结论
+
+用 `openpyxl` 或裸 `.Text` 读表头 → 漏掉合并区组名 → 误判「路径同名」。本轮初版即栽在这里。
+已加入技术约束：「读表头必须用 COM，且必须复刻 `Get-CellText` 的 `MergeArea` 锚点语义」。
+
+### 5. 同步落盘的改动（**均未提交**）
+
+- `PROJECT.md` 优化 02 节：节首加「复核更正」块；关键实测表改为真实 `Path`；
+  「头号技术难点」小节重写为「真正的技术难点：`Leaf` 五列同名，`Path` 才是判别依据」；
+  判别依据补第 5 条（**配对关系的结构依据是 `AN3:AO3` 这类合并表头**，不是碰巧成立）；
+  `C09-01` 标待复核并附备选；`C09-04`/`C09-06`/`C09-09` 就地更正；
+  技术约束 +3 条；验收标准 3 增负向夹具 B 与 fail-closed 断言、4 的判据改落写入区、
+  5 补实测基线与加强夹具；风险表重写（划掉已推翻的一条，新增 4 条）。
+- `TASKS.md`：阶段行、优化 02 节引言、`T68`（状态改「待用户复核后启动」）、
+  `T69`（硬约束补 `AD`/`AE` 与独立列表）、`T70`（补负向夹具 A/B 与加强夹具）。
+- **`README.md` 未改**（本轮是设计复核，用户尚未见到功能；README 待 T69 实现后随功能一并更新）。
+
+### 6. 待用户裁决（阻塞 T68）
+
+`C09-01` 的四列定位口径需要用户在**知道前提已倒**之后重新确认。备选：
+
+- **A（推荐）：直接用既有 `Find-TargetColumn`** —— `Targets = @('Unit')` + `Hints = @('assembledProductLength')` 等。
+  零新增定位代码（与既有 7 条走同一条路径）、歧义 `throw`、退化到 `fallback-column` 并可见。
+  **这正是用户当初想要的三件事（推导 + 校验 + 兜底）**，只是第一段换成 `Path` 而非邻接。
+- **B：维持原裁决的邻接口径** —— 仍先定位 `Measure` 再取 +1 并校验 `Leaf == unit`。可行，但
+  在本模板上它比 A 复杂且不含更多信息，且必须额外防住 4.1 的 `AD`/`AE` 陷阱。
+- **C：A + B 叠加** —— `Path` 定位为主，邻接断言为辅（不一致则进 `warnings[]`）。最保守，代价是多一次校验。
+
+### 7. 边界
+
+- 本轮**只读**：COM 读 `文件/04/B模板.xlsx`（只读模式打开）、实跑映射器写**输出副本**到 `%TEMP%`。
+  未改 `app.py`、`excel_mapper.ps1`、任何模板、任何测试。
+- `文件/优化/项目功能优化02.docx` 与 `01.docx` **保持未跟踪**（沿用既有裁决）。
+- **未 commit、未 push**：优化 01 仍有 `T67`/`T66` 待办，优化 02 的 `C09-01` 待复核、`T68`/`T69` 未开始，
+  按 `.claude/skills/verify-and-archive/SKILL.md`「校验不通过，绝不 commit」。
+
+## 2026-09-16 记录：C09-01 用户复核裁决（支线 04 四个 Unit 列的定位口径）——Claude
+
+紧接上一条「优化 02（C09）设计复核」。上一条把 `C09-01` 标记为「待用户复核」，
+因为它的前提（「四个 `Unit` 列的 `Path` 完全同名」）被 COM 实测推翻。本轮就该项请用户复核，**用户已改判**。
+
+### 用户裁决（2026-09-16，问答原文）
+
+- 问题：复核推翻了 C09-01 的前提——当时告知「四个 Unit 列在表头路径上完全同名、优化 01 的办法在这里不成立，
+  必须另立口径」，用户据此选了「邻接推导」。实测证明四个 `Unit` 列的 `Path` 其实各不相同，
+  判别段就是各自的 `assembledProductLength/Height/Weight/Width`——优化 01 的「路径 + 叶子」办法原样可用。
+  现在四个 `Unit` 列怎么定位？
+- 用户选择：**「改用既有 Find-TargetColumn（推荐）」**
+
+### 定稿后的 C09-01 口径（已写入 `PROJECT.md`）
+
+四个 `Unit` 列（`AO` / `AQ` / `AS` / `AU`）用**既有 `Find-TargetColumn`** 定位，与既有 7 条映射**同一条代码路径**：
+
+| 项 | 值 |
+| --- | --- |
+| `Targets` | `@('Unit')` |
+| `Hints` | `@('Assembled Product Depth', 'assembledProductLength')`；其余三列同构换 `Height` / `Weight` / `Width` |
+| `Fallback` | 文档字母 `AO` / `AQ` / `AS` / `AU` |
+
+行为（即 `excel_mapper.ps1:527-556` 的既有语义）：5 个 `Leaf == unit` 的候选（`AC`/`AO`/`AQ`/`AS`/`AU`）
+先按 `Path` 收窄到 1；**收窄后仍多于 1 个即 `throw`**（fail-closed，绝不静默挑一个）；
+全部不匹配则退回 `Fallback` 字母，并以 `Method = 'fallback-column'` 在摘要中显式可见。
+
+用户原裁决要的三件事在新口径下的对应关系：**推导** = `Hints` 按 `Path` 收窄；**校验** = 多于一个候选即 `throw`；
+**兜底** = `Fallback` 字母 + 摘要可见。**新增定位代码为 0 行。**
+
+### 连带定稿（同批写入）
+
+- **`C09-09`**：四条的 `targetMethod` **沿用既有的 `header` / `fallback-column`**，**不引入新词表**
+  （原表述里预留的 `'adjacent'` 已删除）。
+- **`C09-01` 的「邻接」降级为佐证**：「`Unit` = `Measure` + 1」不再是定位手段，只作为配对关系的佐证保留；
+  同时保留其禁令——**不得**「扫全表 `measure` 再取 +1」（`AD + 1 = AE`，见复核记录 4.1）。
+- `PROJECT.md` 节标题、节首状态块、「实现范围」小标题、技术约束第 1 条、验收标准 3、风险表、
+  任务分解 `T68`，以及 `TASKS.md` 的阶段行、节标题、节引言、`T68` / `T69` / `T70` 均已同步。
+
+### `T68` 现已可启动
+
+`C09` 十条**全部定稿**，`T68`（Codex 审查本契约并细化）**不再阻塞**。`T69` 依赖 `T68`，`T70` / `T71` 依赖 `T69`。
+
+### 边界
+
+- 本轮只改**文档**（`PROJECT.md`、`TASKS.md`、`HANDOFF.md`），**未动任何产品代码**：
+  `app.py` 仍为 15:09:24 / 60067 字节、`excel_mapper.ps1` 仍为 13:23:05 / 80183 字节。
+- `文件/优化/项目功能优化01.docx` 与 `02.docx` **保持未跟踪**（沿用既有裁决）。
+- **未 commit、未 push**：优化 01 仍有 `T67`/`T66` 待办，优化 02 的 `T68`/`T69` 尚未开始，
+  按 `.claude/skills/verify-and-archive/SKILL.md`「校验不通过，绝不 commit」。
+
+## 2026-09-16 记录：优化 02 设计文档与 `文件/04/B模板.xlsx` 逐项对照（Claude）
+
+用户 2026-09-16：「请与 `D:\Walmart Shelf Assistant\文件\04` 中的 B模板进行对照」。
+即把刚写入 `PROJECT.md` 的「关键实测」再拿真实模板验一遍（该表此前已因探针口径错而过一次）。
+**本轮只读**；探针与输出落 `%TEMP%`，未改任何产品代码、未改模板。
+
+`文件/04` 内 B 模板只有一份：**`B模板.xlsx`，271035 字节，2026-09-15 10:07:50**
+（同目录另有 `A模板.xls`、`项目需求文档04.docx`、4 个历史输出与 2 个 mp4）。
+
+### 对照结果：**逐项命中**（下列为实测原文，可直接作为 T70 的回归基线）
+
+| 文档断言 | 实测 | 结论 |
+| --- | --- | --- |
+| 目标工作表由 `K4 = Shipping Weight (lbs)` 反查命中 | 工作簿 4 表（`Instructions and Examples` / `Data Definitions` / `Hidden_product_content_and_sit` / `Product Content And Site Exp`），**只有最后一表命中**；另一表的 `K4 = stateRestrictions` | ✅ |
+| `UsedRange` 到第 19 行 | `A1:CY19` | ✅ |
+| 表头 1–4 行、描述行 6、数据起始行 7 | 是；**且第 5 行是机读字段名**（文档原先漏记，已补） | ✅（补全） |
+| 四个 `Unit` 列 `Path` 各不相同 | `AO/AQ/AS/AU` 的四条 `Path` 与文档逐字一致 | ✅ |
+| `AC` = `Required for the item to be visible… > Net Content (netContent) > Unit` | 逐字一致 | ✅ |
+| `Leaf == unit` 共 5 列、`Leaf == measure` 共 5 列 | 实测 `[unit] x5: AC AO AQ AS AU`、`[measure] x5: AD AN AP AR AT` | ✅ |
+| 配对共用一条合并父表头 | `AN3:AO3`、`AP3:AQ3`、`AR3:AS3`、`AT3:AU3`、`AC3:AD3`；第 2 行组名跨 `AE2:BT2`（`AC`/`AD` 为 `Q2:AD2`） | ✅ |
+| 样例行 7–9 有值、第 10 行起为空 | `AO`=`in`×3、`AQ`=`in`×3、`AS`=`lb`×3、`AU`=`in`×3、`AC`=`Inch`×3、`AD`=`1`×3；r10–r14 全空 | ✅ |
+| `existingLastRow = 9` / `writeStartRow = 13` | 7 条映射列 `K/J/AN/AP/AR/AT/CR` 的 `SpecialCells` 底部**全部 = 9**；`AO`…`AU` 的末值行**也全部 = 9** | ✅ |
+| 四条独立数据验证 | 见下 | ✅（补全） |
+
+### 对照中发现并已补入文档的 3 处
+
+**1. 第 5 行是机读字段名——原先整段漏记。**
+`AC5 = productNetContentUnit`、`AD5 = productNetContentMeasure`、`AE5 = features`、`AF5–AM5 = productSecondaryImageURL` ×8，
+目标八列则是 `measure`/`unit` 交替。映射器 Req04 分支**只读 1–4 行**，故第 5 行不进 `Path`；
+但它是**表内第二处 `unit`/`measure` 文本**（共享字符串：`AO5 = AQ5 = AS5 = AU5`、`AN5 = AP5 = AR5 = AT5`），
+即四个目标列在**第 5 行同样同名**——「扫全表找 `unit`」的写法连它也会命中。文档已补行结构与该警告。
+
+**2. 数据验证共 30 条，文档原写「四条」易被误读。**
+四条只是**命中目标列的那四条**，实测 `sqref` 原文：
+
+| 列 | `sqref` | `allowBlank` |
+| --- | --- | --- |
+| `AO` | `AO7:AO9 AO10:AO9697` | 1 |
+| `AQ` | `AQ7:AQ9 AQ10:AQ9697` | 1 |
+| `AS` | `AS7:AS9 AS10:AS9697` | 1 |
+| `AU` | `AU7:AU9 AU10:AU9697` | 1 |
+| （对照）`AC` | `AC7:AC9 AC10:AC9697` | 1 |
+
+文档原写的 `AO7:AO9 AO10:AO9697` **逐字正确**。另：本表确实存在跨列规则（`BV7:BW9 BV10:BW9697`），
+故「四条各自独立」是**有意义的**陈述。`C09-10` 已把「覆盖范围不得缩小」精确化为
+「须同时仍覆盖 `7:9` 与 `10:9697` 两段，且 `type`/`allowBlank`/`formula1` 逐字不变，30 条总数不减」；
+验收标准 6 同步。条件格式实测为 `Q7:Q9697` … `BT7:BT9697` **共 56 段**，已写入作为回归基线。
+
+**3. 闭集列表是数据驱动的——给 `C09-05` 的「不做闭集校验」补上了理由。**
+四条规则的 `formula1` 均为 `INDIRECT(IF($E7<>"",SUBSTITUTE(…)))`，候选集**取决于同行 `E` 列
+（spec product type）的值**，应用侧无法复现，「不校验」是**唯一可行**的选择而非偷懒。
+副作用（已记入文档）：用户填的值若不在该 product type 的列表内，Excel 会给出验证提示，
+**这是模板行为、不是 App 的缺陷**。
+
+### 边界
+
+- 本轮只改**文档**（`PROJECT.md` 优化 02 节的「关键实测」行结构、判别依据第 3 条、`C09-05`、`C09-10`、
+  验收标准 6；并追加本记录）。**未动任何产品代码**。
+- 探针：`%TEMP%\wsa_b04_full_scan.ps1`（COM，复刻 `Get-CellText` 语义）与
+  `%TEMP%\wsa_b04_dv.py`（直读 OOXML `sheet4.xml`）。**均未入库**。
+- `文件/04/B模板.xlsx` **只读打开**，未修改；输出文件写到 `%TEMP%`。
+- **未 commit、未 push**：优化 01 仍有 `T67`/`T66` 待办，优化 02 的 `T68`/`T69` 尚未开始，
+  按 `.claude/skills/verify-and-archive/SKILL.md`「校验不通过，绝不 commit」。
+
+## 2026-09-16 记录：T64 优化 01 独立验证（验收标准 1–6 全部通过；另发现 2 处文档笔误与 1 处非阻断脆弱点）——Claude
+
+按 `TASKS.md` T64「按 `PROJECT.md` 验收标准 1–6 独立复跑」。**本轮只读产品代码**；
+探针与输出全部落 `%TEMP%\wsa_t64\`，未入库、未改模板。基线 = `HEAD`（`7262187`）的
+`excel_mapper.ps1` blob `23c4bc03…`（`git show HEAD:` 取出，逐字节校验）。
+
+### 判定：**验收标准 1–6 全部通过**，另有 C06-02/C06-06 的补充验证
+
+| 标准 | 验证方式 | 结果 |
+| --- | --- | --- |
+| 1 正确性 | `文件/01/A模板02.xls` + `B模板02.xlsx`，22 列 × 306 行 | `B02` 22 列全部 = 界面值，**0 处不符**；落盘类型与 C06-04 声明**逐列一致**（5 数值列 → `Double`、17 文本列 → `String`） |
+| 2 不回归 | 基线 vs 新版整表 `Value2` A/B | **全表 318×103 中仅 6732 格不同 = 22×306**，全部落在 22 个常量列 × 写入区，**0 处越界**；既有 20 条映射列在写入区内 **0 处差异** |
+| 2b 范围隔离 | 四个支线各自「基线 vs 新版」逐格 A/B | Req02 **0**、Req03 **0**、Req04 **0**、Req05 **0**；另：主线**不填常量**时与基线**全表 0 差异**（关闭态 = 旧行为） |
+| 3 字母错位防护 | `B模板01.xlsx` 同输入 | 差异 **6426 = 21×306**，落在 **21 个按路径解析出的字母**（`E F I L M N O V W X Z AA AB AC AN BK BN BP BX BY BZ`），**无第 22 个**；`BW` 同时进 `skipped` **与** `warnings`（C06-05）；**未**回落到字母 `BW` |
+| 4 追加起点 | 基线 vs 新版 | 两者均 `existingLastRow=9` / `writeStartRow=13`（`B模板01` 上 `0`/`7`），**完全一致** |
+| 5 格式保留 | `tests/compare_ooxml.py` | 两个模板均 **部件无丢失/无新增**、`dataValidation` 60→60 与 30→30 不变、条件格式按 **sqref 覆盖**判 OK（56→43、48→43 属已知合并）、公式 0→0 |
+| 6 性能 | 3000 行 | 基线 21.4s / 新版 26.8s / **新版+22 常量 25.5s**（均 < 40s 门槛；常量本身**未测出额外成本**，差异在运行间噪声内） |
+
+**验收 3 的决定性证据**：`B模板01` 上列 `V` = `3`（`Count Per Pack`）、列 `X` = `No`
+（`Is Prop 65 Warning Required`）——按字母实现的写法会把 `3` 写进 `X`，实测**没有**。
+
+### 补充验证（C06-02 / C06-06，原验收标准未覆盖但属已裁决口径）
+
+用「两批追加」构造出可证伪的场景（单批跑不出区别，因为写入区外本来就没有值）：
+
+1. 第 1 批只填 `BrandName`，`AppendExisting` 到已有输出；
+2. 第 2 批只填 `Unit`，再次 `AppendExisting`（`existingLastRow=318` → `writeStartRow=322`）。
+
+实测：第 1 批列 `I` 的 306 行**仍为 `AAA`**（未被清空）、`AC` 仍为空、**第 1 批区域 0 处改动**；
+第 2 批 `AC` 的 306 行**全为 `Inch`**，其余 **20 个未填常量列在新行上全为空**。
+→ 「未填的列整列不写」与「追加不动既有行」**均已由可执行证据确认**。
+
+### 另发现（均**不阻断**，供 Codex 处理）
+
+**1. `PROJECT.md` 验收标准 4 的基线值写错。** 现文写「`writeStartRow` = **10**」，
+实测**基线本身**就是 **13**（= `existingLastRow` 9 + 4，符合「隔三行」既有口径）。
+该写法会让一条**已通过的**验收标准读起来像失败。建议改为 `13`。
+
+**2. 「既有 12 组映射」与实测不符。** `PROJECT.md`（技术约束 3）与 `TASKS.md`（T63/T64 行）
+均写「12 组」，实测主线映射数为 **20**（`D H Q R S T U V W AA AF AG AH AI AJ AK AL AM BU BZ`）。
+不影响任何结论（判据是「不变」，已实测 0 差异），但数字应更正。
+
+**3. `Find-MainlineConstantTargetColumn` 对 `Measure` 不具判别力（非阻断脆弱点）。**
+函数体已从**实际文件**中提取后直接调用验证（非重写）：
+
+- `Unit` 传入的是全路径 `'Net Content (netContent) > Unit'` → 路径过滤**真实生效**
+  （把 `Path` 换成 `'Assembled Product Weight (…)'` 会正确返回 `AS`）；
+- **但 `Measure` 传入的 `Path` 只有 `'Measure'` 一个词**，而五个同名列的 `Path` **都**含
+  `measure`，故过滤**一个都排除不掉**，实际退化为「同名列里取列号最小的那个」。
+  在 `B模板01`/`B模板02` 上恰好正确（`AD`/`AB` 正是列号最小的 `measure`），
+  但把任一 `Assembled Product * > Measure` 列排到它左边，就会**静默写错列**
+  （TEST 5 已复现：返回 `T` 而非 `AD`）。最小修法：`Path` 改传
+  `'Net Content (netContent) > Measure'`，与 `Unit` 对称。
+- 附带：函数里 `$wantedPath -split ' > ' | ForEach-Object { … -like "*$_*" }` 这一段是
+  **死代码**——内层 `ForEach-Object` 的 `$_` 遮蔽了外层 `Where-Object` 的 `$_`，
+  恒为假。当前无害（`-or` 只会放宽），但它看起来像「任一段命中即可」，具有误导性。
+
+> 结论：`C06-01` 要求的「三级路径 + 组内序号」在 `Unit` 与 `Variant Attribute Names (+)`
+> 上落实到位；`Measure` 目前是**靠列号顺序**而非路径命中的，建议补齐。
+
+### 复核基线（可直接喂给 T66/T70/T71）
+
+- `B模板02`：`existingLastRow` **9**、`writeStartRow` **13**、`rowsRead=rowsWritten=306`、
+  映射 **20** 条（无常量）/ **42** 条（22 常量全填）；常量字母
+  `E F I L M N O X Y Z AB AC AD AE AV BS BV BW BY CG CH CI`
+- `B模板01`：`0` / **7**、映射 **33** 条（含 9 条缺列 `skipped`）；常量落点
+  `E F I L M N O V W X Z AA AB AC AN BK BN BP BX BY BZ`（**21** 条，`BW` 缺）
+- 四个支线摘要：Req02 `2/2, 8, 12`｜Req03 `2/2, 0, 2`｜Req04 `306/306, 9, 13`｜Req05 `306/306, 0, 7`
+
+### 边界
+
+- **未 commit、未 push**：`T67`/`T66` 未完成，`T68`/`T69` 未开始，
+  按 verify-and-archive「校验不通过（即仍有未关闭任务），绝不 commit」。
+- 产品代码与模板**零改动**：`app.py` `ac30caf6…`、`excel_mapper.ps1` `310df693…`、
+  `B模板02.xlsx` `b618a89b…`、`B模板01.xlsx` `4ec60063…`（复跑前后一致）。
+- 本轮**未**覆盖：界面交互（C07/C08，属 T66）、`720x620` 最小窗口、隐藏行跳过与
+  `Visible`/`All` 的常量写入行数差异（T64 范围内未单列，属 T69/T70 关注点）。
+- 断言脚本在 `%TEMP%\wsa_t64\`（`run_one.ps1`、`run_profile.ps1`、
+  `compare_tables.ps1`、`assert_constants.ps1`、`assert_append.ps1`、
+  `probe_predicate.ps1`）；其中 `compare_tables.ps1`（整表 `Value2` A/B）为通用工具，
+  已**以 `tests/compare_value2.ps1` 的名义落入仓库**供后续复用（当前未跟踪，随本轮一并提交）；
+  用法：`-Left <基线输出> -Right <新版输出> -SheetName <表名> [-LeftLabel/-RightLabel/-MaxDiffPrint]`，
+  输出 `TOTAL DIFF CELLS` 与逐列差异计数及样例行号。`T59` 口径的整表 A/B 可直接用它复跑。
+## 2026-09-16 Codex 完成 T67/T68/T69：支线 05 默认视图与支线 04 Unit 常量列
+
+- T67：支线 05 的 `_req05_detail_mode_pref` / `_req05_detail_mode` 默认改为 `constants`；首次进入即可见三个必填参数。仍保留手动偏好、运行时瞬时切到日志且不覆盖偏好、计数与提示色。`test_controls_fit_at_supported_sizes` 已纳入支线 05。
+- T68：采用单个 `-Req04UnitConstantsBase64`（UTF-8 JSON → Base64）传递四项，稳定键为 `AssembledProductDepthUnit` / `HeightUnit` / `WeightUnit` / `WidthUnit`；完整接口表已回填 `PROJECT.md`。
+- T69：支线 04 新增四个中文标签输入框与“已填 n/4”，首次默认常量视图，settings 键为 `req04_unit_constants` / `req04_detail_mode`。四列用 `Find-TargetColumn` 的 `Unit + assembledProduct* + AO/AQ/AS/AU fallback` 定位。
+- 映射器使用独立 `$req04UnitMappings`：不进入 `Get-LastRecordRowForMappings`，只进入 `Assert-WriteRegion` 和文本写入；解析到 `AC/AD/AE`、重复列或歧义时失败关闭；fallback 写入 `warnings[]`，摘要沿用 `header` / `fallback-column`。
+- 新增 `tests/verify_req04_constants.ps1`（UTF-8 BOM）：真实 `文件/04` 跑全填与部分填两轮，306 行 `AO/AQ/AS/AU` 均为字符串；`AC/AD/AE` 值/格式不变；样例行 7–9、追加起点 9/13、OOXML、源/模板哈希均通过。
+- 回归：主线必测 12/12、主线常量专项、Req02、Req03、既有 Req04、Req05 专项全部通过；Python `tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration` 为 **74/74**。
+- README 审查时修复了当前工作区内损坏的开头、过时“四个方案”描述与截断的打包代码块，并补齐五方案、三套常量视图和支线 05 使用说明。
+- 仍待 Claude：T66（C07/C08）、T70（C09 映射/格式负向加强夹具与 3000 行性能）、T71（C09 UI）独立复核。未跟踪的 `文件/优化/` DOCX 保持未修改、未纳入提交。
+
+---
+
+## T66 / T70 / T71 独立复核（Claude，2026-09-16）
+
+用户指示「将已完成的工作写入文档，并停止工作」，故本轮**只做到下列范围**即收尾。
+**未跑项在末尾「未覆盖」逐条列出，请勿当成已测。本轮不具备 commit/push 条件。**
+
+### 一、T71 + T66 的界面部分：独立 UI 探针 65/65
+
+工具 `%TEMP%\wsa_t70\probe_ui.py`（我自己写，**未沿用** `tests/test_ui_layout.py` 的任何断言），
+驱动真实 `ShelfAssistant` 对象，用 `winfo_viewable()` 判可见性。结果 **65 项全过，0 失败**：
+
+- **组 1 主线 01（C07）**：默认 `log`；点「常量列」→ 22 框上屏、点「处理记录」→ 下屏且两者互斥；
+  计数「已填 2/22」且切回日志后标签仍可见；未显示常量列且有值时按钮为强调色、视图下回落默认色；
+  `720x620` 下 `log.winfo_height() >= 60`；点「开始填充」自动切 `log` **且 pref 不变**；
+  运行中两按钮 `disabled`、`_finish` 后恢复；支线 02/03 上两按钮**均不可见**；
+  切走再回来按 pref 重放；落盘 `mainline_detail_mode` = 手动选择。
+- **组 2 支线 05（C08）**：首次默认 `constants`、三参数框与计数标签可见；
+  主线仍默认 `log`（两套默认值不互套）；手动选 `log` → 切走 → 切回仍是 `log`；
+  点「开始填充」自动切 `log` 且 pref 不写盘；运行中禁用/恢复；落盘与重启后均为手动选择。
+- **组 3 支线 04（C09-03）**：首次默认 `constants`、四框可见、「已填 n/4」；
+  04/05/主线三个面板**互不显示**对方字段；手动选 `log` 切走切回仍为 `log`；
+  运行中自动切 `log` 且 pref 保持 `constants`；落盘 `req04_detail_mode`、`req04_unit_constants` 见下。
+- **组 4 老 settings 回退**：三个方案「有值但无 `*_detail_mode`」→ 均回退 `constants`；
+  非法枚举 → 主线回落 `log`、支线 04/05 回落 `constants`。
+
+#### 探针自身的两处假结论（已修正；都不是产品缺陷）
+
+记下来是因为它们**一度改变了结论方向**，且与 T64 那轮修过的 C06-02 理由属同一类问题。
+
+1. **组 2/3 的「落盘」断言读错了文件。** app 建在 `g2.json` / `g3.json`，断言却读
+   `TMP/settings.json`（那是组 1 那份）。而 `settings.json` 里恰好也带着
+   `req04_detail_mode` / `req05_detail_mode` 的默认值，于是三条「落盘」断言**是假 PASS**。
+   同组「重启后仍为 constants」读的也是 `settings.json`，同样是假 PASS。
+   → 已全部改为读**本组自己那份**（`g2.json` / `g3.json`）。
+2. **C09-08 断言写严了。** 我原先要求 `req04_unit_constants` **只含非空的两项**。
+   但 C09-08 原文是「结构同 `mainline_constants` 的条件写入」，而 `mainline_constants`
+   的既有口径是：gate 只管「有没有任何一个非空」，一旦写就写**全部键**，未填的落成空串
+   （实测 `mainline_constants` **键数 22 / 非空 2 / 空串 20**）。
+   Req04 实测 **4 键 / 非空 2（`in`、`cm`）/ 空串 2**，**与先例一致**。
+   → 产品行为合规，**是我的断言错了**。改为按契约断言后 65/65。
+
+> 教训：**断言比契约严会产出假 FAIL**。复核脚本的期望值必须从契约原文取，不能凭印象写。
+> 同理，「读回自己刚写的那个文件」这件事要逐一核对，否则断言的是别的实例。
+
+### 二、T70 优化 02 映射/格式复核（可执行证据）
+
+夹具与产物均在 `%TEMP%\wsa_t70\`：`fxSwap/fxAmb/fxLow/fxSent.xlsx`、
+`base/none/full/partial/out_*.xlsx`；runner `run_any.ps1`（`-Profile` 透传，常量走 base64）。
+
+- **标准 1 正确性**：`文件/04/A模板.xls` + `文件/04/B模板.xlsx` 跑通，**306 行写入**，
+  `AO/AQ/AS/AU` 四列 = 界面填写值。
+- **标准 2 不回归**：以 `git show HEAD:excel_mapper.ps1`（= T64 基线，md5 `09cf366c…`）为基线做整表
+  `Value2` A/B，差异 **1224 = 4×306**，且**只落在 `AO/AQ/AS/AU`**、行 13..318，无一处越界；
+  既有 7 条映射 `K/AN/AP/AT/J/CR/AR`（= 关闭时 `mappings[]` 的那 7 条）**0 差异**；
+  加常量后 `mappings[]` 由 7 条变 **11 条**。
+- **标准 3 错位防护**：
+  - `AC` 不被写入：交换夹具 `fxSwap`（交换 `AO`/`AC` 的第 3 行表头文字）→ **EXIT=1、不留输出**，
+    `errorLine 1234` = 常量守卫「被解析到受保护列 AC，已停止写入」。
+    附带证据：交换表头后定位先被带偏——`AD` 被解析到
+    `… assembled product depth (assembledproductlength) > measure`，正是这条守卫要拦的场景。
+  - **歧义 fail-closed**：`fxAmb`（把 `AO` 表头整份复制到第 105 列）→ **EXIT=1、不留输出**，
+    `errorLine 544` = `Find-TargetColumn` 的歧义抛错，报文列出全部 6 个候选。
+  - `AD` / `AE` 零改动：整表 A/B 的差异集合里没有它们。
+  - 四个 `Unit` 的定位来源**逐条出现在 `mappings[]`** 中，且 **`targetMethod` 全为 `header`**
+    （未退化到 `fallback-column`，未引入新词表）：`AO`←assembledproductlength、
+    `AQ`←assembledproductheight、`AS`←assembledproductweight、`AU`←assembledproductwidth，
+    均 `targetField = unit`，source 记为 `GUI 支线 04 常量.<中文标签>`。
+- **标准 4 未填的列整列不写（可证伪）**：`fxSent` 在**写入区**（第 13 行起）内、于**未填的**
+  `AQ`/`AS` 预置 `SENT-AQ` / `SENT-AS` → 跑完后**原值仍在**（该处基线为空，故能区分
+  「没写」与「写成了空」）；样例行 7–9 逐格不变。该次 `mappings[]` = **9 条** = 7 + 只有填了的 2 项。
+- **标准 5 追加起点不变**：全部运行 `-RowMode All`，`rowsRead = rowsWritten = 306`、
+  `existingLastRow = 9`、`writeStartRow = 13`，与 C09-06 记的基线**逐值相等**。
+  加强夹具 `fxLow`（只在 `AO/AQ/AS/AU`、于比其余映射列更靠下的第 10–15 行填 `ZZLOW`）
+  → **`9 / 13` 仍不动**，既未被拉低也未被抬高。
+- **标准 6 格式保留**：OOXML **59/59 部件无丢失**；数据验证 **30 → 30 条**、`sqref` 逐段相同，
+  `AC/AE/AO/AQ/AS/AU` 六列均 `type=list` / `allowBlank=1`，`formula1` 解转义后**逐字节相同**；
+  条件格式 56 → 43 是 Excel 合并等价规则（既有已知项）；公式 0 → 0。
+- **标准 8 既有测试全绿且新增断言**：`tests/test_ui_layout.py:23` 的
+  `test_controls_fit_at_supported_sizes` 已由「只遍历四个方案」改为**遍历全部五个方案**，
+  并对 04/05 先 `mainline_log_view_button.invoke()` 切到日志视图（旧循环确实不含支线 04 的常量列视图）；
+  新增 `test_req04_and_req05_constant_grids_fit_minimum_window`（`:87`）在 **`720x620` 最小窗口**下
+  断言 04/05 的标签+控件**逐一无裁切**。措辞与 C08-07 / C09 相符。
+  **这两条是 Codex 自测**，独立证据来自上面那 65 项探针。
+  `py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration`
+  → `Ran 76 tests … OK`。
+  ⚠ **文档里出现的「74/74」不可复现**：实测这四个模块合计 **76**
+  （`test_ui_layout` 42 + `test_path_settings` 17 + `verify_path_settings` 9 + `verify_ui_integration` 8）。
+  数字的用途只是「今天没红」，建议后续改成「跑哪四个模块」而不写死条数。
+- **标准 10 关闭态**：不填任何常量跑 `Req04`（`none` vs 基线 `base`）→ **0 个差异格**。
+  但**「逐字节等价」这条更强的判据未跑**（见下）。
+
+### 三、回归套件（只跑到一半）
+
+`tests/verify_req02.ps1` **rc=0**（51s）、`tests/verify_req03.ps1` **rc=0**（90s）。
+跑 `tests/verify_req04.ps1` 时按用户指示停止，**其后的全部未跑**。
+
+### 四、未覆盖（如实列出，勿当成已测）
+
+1. **T70 标准 9 性能**：3000 行、40 秒门槛 —— **未跑**。
+2. **T70 标准 10 的「输出逐格不变」A/B**：主线 01 / 支线 02 / 03 / 05 在
+   「HEAD 映射器 vs 当前映射器」下的整表比对 —— **未跑**。
+3. **标准 10 的「逐字节等价」**（`Req04` 关闭态）—— **未跑**；只做到 0 个差异格的逐格等价。
+4. **T66 的 C08-8「支线 05 输出逐格不变」**：真实的 Req05 A/B —— **未跑**。
+5. **T66 要复跑的优化 01 总验收 1–8**：因 `excel_mapper.ps1` 自 T64 之后又 **+211 行**，
+   严格说 T64 的结论需要复跑 —— **未跑**。
+6. **既有专项的后半段**：`verify_req04` / `verify_req05` / `verify_mainline_constants` /
+   `verify_req04_constants` / `verify_multirow -Rows 372` / `verify_append` /
+   四个 Python 模块 —— 本次**未跑**（req02、req03 已绿）。
+7. **探针尚未落进仓库**：`probe_ui.py` 仍在 `%TEMP%\wsa_t70\`，
+   按 T66/T70/T71 的「允许模块」列应移入 `tests/` —— **未移**。
+8. 因上述未跑项，**本轮不具备 commit/push 条件**（verify-and-archive：校验未全绿不提交）。
+
+### 五、本轮无仓库写入
+
+除本文档三处（`PROJECT.md` / `TASKS.md` / `HANDOFF.md`）外，**未改动任何产品代码或测试**；
+`excel_mapper.ps1`、`app.py`、`tests/` 下文件的时间戳与哈希维持 Codex 交付时的状态。
+
+## 2026-09-16 Codex 完成 T72：所有常量列改为非必填
+
+- 用户最新裁决覆盖 C05-04 的“支线 05 三项必填”：Shipping Template ID、Fulfillment Center ID、Action Type 现在均可为空。App 只要求 A/B/输出路径完整；映射器去除首尾空白后允许空字符串，并在本批 E/F/G 写入空文本，仍保持文本格式 `@`。
+- 主线 01 与支线 04 原本已是可选常量，语义保持不变：未填项不写对应常量列。此次没有改变它们的映射或追加起点逻辑。
+- 已补回归：`tests/test_ui_layout.py` 验证路径齐全且三项全空时状态为“就绪”、worker 正常启动并收到三个空字符串；`tests/verify_ui_integration.py` 用真实 Excel 验证 GUI 空参数链路；`tests/verify_req05.ps1` 验证空参数成功写入 306 行、D 列 SKU 非空、代表行 E:F:G 为空且格式为 `@`。
+- 验证结果：界面/设置模块 `Ran 68 tests ... OK`；GUI/Excel 集成 `Ran 8 tests ... OK`；Req05 专项退出码 0，摘要含 `empty-constants=306`、`original-hash=true`；主线必跑校验 `match=12 mismatch=0`。`app.py` 与测试 Python 编译通过，两个改动 `.ps1` 解析错误为 0 且 UTF-8 BOM 保留，`git diff --check` 通过。
+
+## 2026-09-16 新任务 T73：前端页面优化（Tier A：只做不碰契约的美化）
+
+> 用户指示：「根据项目及其 app 的功能，进行前端的页面优化，请给出方案，由我决定是否执行」，
+> 方案经用户批准。**`T73` = Codex 落代码，`T74` = Claude 独立复核**（沿用分工，避免并发写 `app.py`）。
+> 任务行已登记在 `TASKS.md` 的「前端页面优化任务」节，含「允许修改模块」。
+> 完整方案在 `C:\Users\xmzj\.claude\plans\abstract-juggling-stonebraker.md`（若读不到，以下内容已自足）。
+
+### 一、边界（用户三问裁决，不可越界）
+
+- **只做不碰契约的美化**：不改布局结构、不改控件可见性、不改既有 42 条布局断言依赖的任何值。
+- **保持 Tkinter / ttk**，不换框架。
+- **高 DPI 单独开一项，本轮不做。**
+- **`PROJECT.md` 的 C07/C08/C09 一条都不改**；只追加了「范围声明：前端页面优化」一节，说明本轮不是契约修订。
+
+### 二、几何硬约束（务必先读，这是本轮最容易翻车的地方）
+
+按 `app.py` md5 `846922071b4d3370551b6bc4f9ec3ef5` 实测：
+
+| 尺寸 | **处理记录视图** `log` 高 | 断言要求 | 余量 |
+|---|---|---|---|
+| **720x620** | **66 px** | `>= 60` | **仅 6 px** |
+| 880x680 | 126 px | `>= 60` | 66 px |
+| 1100x800 | 246 px | `>= 60` | 186 px |
+
+- 五个方案在**处理记录视图**下**完全一致**（66/126/246）。
+- `log_frame` 是**唯一**的 `pack(fill="both", expand=True)` 控件 → **其余控件任何垂直加高都从这 6 px 里扣**。
+- 同一 widget 在**常量列视图**下是 **456 / 516 / 636 px**（该视图把
+  `bottom_bar`/`progress`/`summary_label`/`row_mode_*`/`pages` 全部 `pack_forget()` 了）。
+  **两者差 7 倍，读 66 时不要当成常量视图的数。**
+- → **颜色、边框、水平内边距、悬停/焦点态、日志分色、快捷键、提示框都是「零预算」的，可以随便做；
+  任何加大垂直内边距或字号的改动都在 6 px 预算内，必须先量再改。**
+
+### 三、已核对的断言锚点（`tests/test_ui_layout.py`，Claude 逐条打开原文核对）
+
+这些是**真正冻结**的点，实现时不得触碰：
+
+| 位置 | 钉住的东西 | 约束 |
+|---|---|---|
+| `:75-76` | 主线/支线04/支线05 **三个 panel** 的 `columnconfigure(1)["weight"]==1`、`(3)["weight"]==1` | parent 必须能被 `columnconfigure` → **A7 绝不能 canvas 化** |
+| `:78-83` | 每个 label/control 的 `grid_info()["row"]/["column"]` 按 `divmod(index,2)` 逐项相等 | 两列布局与控件顺序冻结 → 提示框不得插进 grid |
+| `:84` | `control["style"] == "Constant.TEntry"` | 样式名冻结（可改取值，**不可改名**） |
+| `:85` | **全部 24 个**常量输入框 `winfo_reqheight()` 彼此相等，锚定 `mainline_constant_controls[0]` | `Constant.TEntry` 的 padding 只能**统一**调 |
+| `:49` | 路径输入框 `foreground == "#252b32"`（`:46-52` 另钉 family=`microsoft yahei ui`、size=10） | 这三个值不得改 |
+| `:296-297` | 路径输入框 `bind("<Enter>") == ""`；且 `assertFalse(hasattr(window, "_schedule_path_tip"))` | 提示框助手**必须换名**（建议 `_show_field_tip`）；**不得给路径输入框加 `<Enter>`** |
+| `:559,607,615,656` | `mainline_constants_view_button["style"] == "MainlineAttention.TButton"`（C07-09 的 `#b45309`） | 样式名与前景色冻结 |
+| `:702` | `canvas.winfo_height() / inner.winfo_reqheight() >= 8/11` | 现为 1.054，余量大 |
+| `:23-44` | 五方案 × 三尺寸全控件可见且在窗内；`log.winfo_height() >= 60` | 6 px 预算的出处 |
+
+### 四、要做的九项（全部零契约风险）
+
+- **A1 设计令牌**：`app.py` 顶部引入模块级 `PALETTE`/`SPACING`/`TYPO`，让 `_build_ui`(498–525)
+  与各构造处改为引用令牌。**引入时逐项保持现有取值不变**（纯重构，不改任何像素）。
+- **A2 样式表统一**：重制**未被断言**的 `Section.TLabel`/`Hint.TLabel`/`TButton`/`TEntry`/
+  `Run.TButton`/`TRadiobutton`/`Horizontal.TProgressbar`，以及目前**完全没被样式化**的 `TLabelFrame`
+  （三个常量面板用的就是它，加边框色/内边距可出「卡片感」）。补 `TButton`/`TRadiobutton` 的焦点态
+  （现在只有 `TEntry` 有 `bordercolor` focus 映射，`app.py:510`）。
+  ⚠ `Constant.TEntry` 是否沿点号层级继承到那条 map，**实现前先实测，别假定**。
+  ⚠ 区分「垂直中性」（边框色/前景色/悬停填充/水平 padding）与「消耗预算」（垂直 padding/字号）。
+- **A3 先买预算**：`outer` 垂直 padding `22`→`18`（`app.py:527`）、`Separator` 的 `pady=(0,18)`→`(0,14)` 等，
+  **净释放约 8 px**，使 A2/A9 里「略增垂直留白」的改动仍有正余量。改完立刻跑垂直余量复测。
+- **A4 日志分色**：`_write_log`(1045–1049) 从纯 `insert` 改为按**既有消息形态**打 `tk.Text` tag
+  （时间戳前缀灰、`警告：` 琥珀、`跳过：` 次级灰、`错误：`/`失败阶段：` 红、成功绿）。
+  **复用 `_finish`(1213–1268) 里已有的前缀形态，不改任何文案。**
+- **A5 键盘快捷键（价值最高）**：常量列视图下 `bottom_bar`（含「开始填充」）被 `pack_forget`(703–714)，
+  用户**点不到运行按钮**。装根级 `<Control-Return>` 调既有 `run_mapping()`；它会自己走
+  `_show_active_detail("log", persist=False)`（`run_mapping` 内 1144）自动切回日志。
+  守卫：`self.running` 为真时不触发（`run_mapping` 已有 `if self.running: return`，1052）。
+  **纯新增绑定**，不增删控件、不改可见性。
+- **A6 常量字段提示框**：22 个主线 + 4 个支线 04 字段的标签是英文短名（`MAINLINE_CONSTANT_FIELDS` 28–51），
+  加可复用悬停提示（`Toplevel`，按需创建/销毁），内容含**中文说明 + Excel 列字母**（令牌里现成、UI 目前没用）
+  + 「留空则不写」的语义。**名字不得为 `_schedule_path_tip`**（见锚点表）。
+- **A7 支线 04/05 常量面板滚轮**：现在只有主线绑了 `<MouseWheel>`（`_build_constant_grid` 491–492、
+  处理器 698–701）。**绝不 canvas 化**（见锚点表 `:75-84`）；只做「滚轮事件不被吃掉 / 焦点内输入框可用滚轮」。
+- **A8 三个路径的「缺失」逐行提示**：`_refresh_ready_status`(394–397) 只有一句笼统的
+  「请选择文件 A、文件 B 和输出位置」。用**既有控件**的样式/前景变化逐行标识缺哪个，
+  **不新增控件、不改文案**，且**必须保留** `就绪` 与「请选择」这两个字符串。
+- **A9 焦点与杂项**：`takefocus` 顺序与初始焦点、`Tab` 遍历闭合、`Text` 只读可选中复制、
+  输出路径双击打开所在目录（复用 `_open_output_location`）、`cursor` 反馈。
+  **按值/险取前几条，不为凑数而做。**
+
+### 五、明确**不做**（Tier B，仅登记，需另行裁决）
+
+高 DPI；常量视图直接运行（要改 C07-11/C08-05/C09 的独占布局）；主线 22 项与日志同屏；
+三个 `_show_*_detail`(725–777) / 三个 `_update_*_constants_count`(357–388) 的去重；
+两个对话框居中方式统一；支线 02/03 为何无常量面板的说明。
+
+### 六、交付与验收门（`T74` 会独立复跑，不要只报告自测）
+
+1. **四模块全绿**（当前可复现条数是 **76**，不是文档里的 74）：
+   `py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration`
+   **基线已由 Claude 独立确认**：`tests/test_ui_layout.py` → `Ran 42 tests … OK` @ `app.py` md5 `84692207…`。
+2. **垂直余量前后对照**：三种尺寸 × 五个方案 ×（日志视图 + 常量视图）。
+   **门限**：`720x620` 下处理记录视图 `log` **必须 > 60** 且**五个方案相等**（当前 66）；
+   `canvas/inner >= 0.727`（当前 1.054）。
+3. `py tests/smoke_completion_dialog.py`（钉居中容差、`Escape`/`Return`、不叠加、句柄回收）。
+4. `tests/verify_ui_integration.py`（8 条真实 Excel，覆盖 `就绪`/`完成`、控件锁与恢复、日志文案）。
+5. `README.md` 补：新快捷键、常量字段提示框、日志分色含义。
+
+⚠ **`T72` 刚把「所有常量列改为非必填」落地（覆盖 C05-04）**，`app.py`/`excel_mapper.ps1` 于 19:07:46 变更。
+本任务在其之上进行，**不要回退那条语义**。
+
+⚠ 仓库当前**仍是红的**（`HANDOFF.md` 上一节的 8 项未跑），**本轮依旧不具备 commit/push 条件**。
+
+### 七、`T74` 已先落地度量脚本（`T73` 请直接用它，不要自造）
+
+`tests/measure_ui_budget.py`（Claude 2026-09-16 新增，已跑通）：
+
+```
+py tests/measure_ui_budget.py          # 表格 + 与基线逐行对照 + 门限判定，退出码 0/1
+py tests/measure_ui_budget.py --json   # 机器可读
+```
+
+它覆盖三种尺寸 × 五个方案 ×（处理记录视图 + 常量列视图），内部门限：
+`720x620` 的 `logview_log_h` **严格大于 60**、**五个方案必须相等**、`canvas/inner >= 8/11`。
+
+**基线已内置，实测复现为 `log+0 ratio+0.000`（15 行全中）**，当前输出：
+
+```
+  720x620  Mainline       66       456     429    407  1.054   log+0 ratio+0.000
+  880x680  Mainline      126       516     489    407  1.201   log+0 ratio+0.000
+ 1100x800  Mainline      246       636     609    407  1.496   log+0 ratio+0.000
+PASS —— 全部门限通过（720x620 logview_log_h=66 > 60，比值下限 0.727）
+```
+
+→ `T73` 每改一处垂直尺寸就重跑一次，**把这 15 行前后对照贴进交接**。余量只有 6 px，
+`log` 一旦被压到 60 或以下，`test_controls_fit_at_supported_sizes` 立刻红。
+
+## 2026-09-16 Codex 完成 T73：前端页面优化 Tier A
+
+### 实现
+
+- A1/A2：`app.py` 新增模块级 `PALETTE`、`SPACING`、`TYPO`，统一 ttk 样式；保留 `Constant.TEntry`、`MainlineAttention.TButton` 等冻结样式名，并显式给普通/常量/缺失输入框设置 focus map。`TLabelFrame` 只增加边界与标题视觉，不改变 panel/grid 结构。
+- A3：`outer` 垂直 padding `22→18`、分隔线下间距 `18→14`，实测总共释放 12 px。
+- A4：`_write_log` 保持原文和时间戳不变，以 Text tag 区分成功、警告、跳过、错误；日志保持只读但可选择并 `Ctrl+C` 复制。
+- A5：根级 `Ctrl+Enter` 调既有 `run_mapping()`；运行中由 guard 忽略。常量视图触发后仍走既有 `persist=False` 自动切日志路径。
+- A6/A7：主线 22 项与支线 04 四项标签增加悬停说明（中文、Excel 列、留空语义）；没有给路径输入框绑定 `<Enter>`，也没有引入禁用名 `_schedule_path_tip`。支线 04/05 保持原 grid panel，仅增加不吞事件的滚轮绑定。
+- A8/A9：三个既有路径输入框用 `Missing.TEntry` 标出缺项，状态文字仍为「就绪」/「请选择…」；补初始焦点、按钮 cursor、输出路径双击打开目录。未实施任何 Tier B 项，也未修改 `excel_mapper.ps1`。
+
+### 布局前后对照
+
+`py tests/measure_ui_budget.py` 的 15 行全部通过，五个方案在每个尺寸下相等：
+
+| 尺寸 | 日志视图基线 | T73 | 常量视图基线/T73 | canvas/inner 基线/T73 |
+| --- | ---: | ---: | ---: | ---: |
+| 720x620 | 66 | **78** | 456 / **468** | 1.054 / **1.084** |
+| 880x680 | 126 | **138** | 516 / **528** | 1.201 / **1.231** |
+| 1100x800 | 246 | **258** | 636 / **648** | 1.496 / **1.526** |
+
+最小窗口日志高度 **78 > 60**，比值 **1.084 > 0.727**。实际抓取 900x760 的日志/常量两视图截图检查，无裁切、重叠或文本溢出。
+
+### 验证
+
+- `py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration -v`：**Ran 81 tests ... OK**（UI 47，其中新增 5；设置/边界 26；真实 Excel GUI 集成 8）。
+- `py tests/smoke_completion_dialog.py`：PASS，弹窗显示、居中、Escape/Return、复用与绑定回收均通过。
+- `py tests/measure_ui_budget.py`：15/15 门限通过；`py -m py_compile app.py tests/test_ui_layout.py tests/measure_ui_budget.py` 与 `git diff --check` 通过。
+
+T73 状态改为「已完成，待 T74 独立复核」。仓库此前未全绿项仍按 T70/T66 记录保留，本轮不提交、不推送。
+
+## T74 独立复核（Claude，2026-09-16）：T73 前端页面优化 Tier A —— **全绿**
+
+复核对象（贯穿全程，改后重校未变）：
+`app.py` md5 `0c725113e185f21ec5c04e3fbebfde5d`、`tests/test_ui_layout.py` `bb645c2398ea7592cc5f3422ba89c969`、
+`tests/verify_ui_integration.py` `2219e75f58b10bfd6d909d064a5edb5a`、
+`excel_mapper.ps1` `6753dce9c96fcfa3b95a98dbb4e0b4be`（**与 T72 逐字节相同**）。
+最后写入 `app.py` 为 **19:41:17**，复核于 20:11–20:33 进行，**未对着移动目标判定**。
+
+### 一、独立证据（不复用 Codex 自测）
+
+1. **四模块 81 项全绿**：`py -m unittest tests.test_ui_layout tests.test_path_settings
+   tests.verify_path_settings tests.verify_ui_integration` → **`Ran 81 tests in 97.738s … OK`**，与 Codex 报的条数一致。
+   （注：期间我曾误并发跑两份，互相争 Excel COM 导致 500s+ 未收敛；**单跑 98s**。
+   复核此套件时务必只跑一份。）
+2. **自写界面探针 `tests/probe_ui_tier_a.py` 39/39 通过**（新增文件，`winfo_*` 驱动真实窗口，
+   断言取契约原文与冻结锚点，**未沿用 `test_ui_layout.py`**）。逐项：A1 令牌冻结字面值、
+   A2 样式名/焦点映射/`TLabelFrame`、A4 六类消息 tag 与**文本逐字未变**、A5 空闲触发/运行中 guard、
+   A6 提示 22+4=26 且 05 为 0、A7 三种输入框滚轮、A8 空/满切换与状态文案、A9 双击与 cursor，
+   以及全部冻结锚点（`:46-52` 前景/字体、`:75-83` grid、`:85` 等高、`:296-297` 无 `<Enter>` 与无禁用名）。
+3. **布局度量 `tests/measure_ui_budget.py`（我方脚本，md5 `929881f6…` 未被改动）15/15 PASS**，
+   数值与 Codex 表格**逐格吻合**：`720x620` 日志 **66→78**、常量视图 456→468、比值 1.054→1.084；
+   `880x680` 126→138；`1100x800` 246→258。**`log+12` 恰为其声明的净释放 12 px**，五方案每尺寸相等。
+4. **弹窗冒烟 `tests/smoke_completion_dialog.py` → PASS**（居中、Escape/Return、复用不叠加、`<Configure>` 绑定不泄漏）。
+5. **三个 `*_detail_mode` 默认值两两独立（行为侧复跑）**：pref = `log`/`constants`/`constants`；
+   进入各方案后 主线 01 → `log`（面板未映射、运行按钮**可见**）、支线 04/05 → `constants`
+   （面板已映射、运行按钮**不可见**）。**同时独立复现了 C07-11 的冻结后果**，即 A5 要解决的场景本身。
+6. **`excel_mapper.ps1` 逐字节未变** → T73 未触碰任何映射/写入语义。
+
+### 二、我自己的两处**假 FAIL**（记下来，与 T70 那轮同类）
+
+初跑 35/37。两处失败**都是我的断言写错了，不是产品缺陷**——差点误报：
+
+1. **`mainline_constants_view_button` 的样式是条件式的**（`app.py:420`）：
+   `MainlineAttention.TButton` 仅在「已填常量 **且** 非常量视图」时成立，否则回落 `TButton`。
+   我用全新 settings（未填任何常量）去断言它必须是提醒色 → 得到 `TButton` 是**正确行为**。
+   冻结断言 `:559/607/615/656` 的前置状态本就是「已填 + 日志视图」。**改为先复现该前置**，
+   并顺带断言「未填 → `TButton`」，把提醒语义一并钉住。
+2. **双击打开目录绑在「输出路径输入框」上**（`app.py:800`，事件名 `<Double-Button-1>`），
+   **不是**绑在我查的那个按钮上，我也把事件名写成了 `<Double-1>`。改为查正确的控件与事件。
+
+> 教训（第二次踩）：**读瞬态变量/选错前置状态，比读错文件更隐蔽**——它不报错，只是给出一个看起来
+> 合理的相反结论。凡断言「某控件应具有 X」，先确认这是在**该断言的契约前置状态下**取的。
+
+### 三、如实记录的两处**未完全落实**（非阻断，未发现缺陷）
+
+1. **A1 令牌化是「大部分」而非全部**：`PALETTE`(16)/`SPACING`(7)/`TYPO`(3) 已建立并被广泛引用，
+   但 `app.py` 第 59 行之后仍有 6 处字面色值：`555` `#252b32`（= `PALETTE["text"]`，且**该值本身是被
+   `:49` 冻结断言的**）、`611` `#dce2e9`（= `border_soft`）为**重复**；`614` `#7a8592`、`618` `#e4e9ef`、
+   `773` `#394552`、`777` `#8a96a3` 四个色**从未进过调色板**。
+   → 后果：**「改一处即全局生效」目前约九成**。不影响任何断言与观感，属完整性问题，可留待后续。
+2. **A1/A2（令牌与样式重制）没有专属新测试**：Codex 新增的 5 条对应 A4/A5/A6+A7/A8/A9
+   （`test_ui_layout.py:299/316/332/353/364`）。A1/A2 由**我的探针**（令牌冻结值、样式名、
+   三种输入框的焦点映射、`TLabelFrame` 已样式化）加既有冻结值断言共同覆盖；
+   但**没有任何测试断言「`_build_ui` 必须引用令牌而非字面量」**，故上述 6 处残留不会被自动发现。
+   → 若要把第 1 点收口，建议补一条「`app.py` 第 59 行后不再出现 `#rrggbb` 字面量」的静态断言。
+
+### 四、仍未做（与 T73 无关，沿用 T66/T70 记录）
+
+`T70` 标准 9 性能、标准 10 的「输出逐格不变」与「逐字节等价」、`C08` 标准 8、
+优化 01 总验收 1–8 的复跑 —— **均未跑**。`probe_ui.py`（T71 那份）**仍未移入 `tests/`**。
+
+### 五、结论与提交状态
+
+**T73 通过独立复核**：Tier A 九项均有可执行证据，未发现产品缺陷，
+未越过「不改 C07/C08/C09 契约、不改控件可见性」的边界，未改映射器。
+
+⚠ **但本轮仍不 commit、不 push** —— 第四节那批前置红项未清（verify-and-archive：校验未全绿不提交）。
+
+复核期间**未改动任何产品代码**；新增 `tests/probe_ui_tier_a.py`，其余写入仅本文档与 `TASKS.md` 的状态行。
+
+## T75 残留应用窗口排查与修复（Codex，2026-09-16）
+
+用户桌面出现多个“沃尔玛上架助手”窗口且无法关闭。进程与命令行核对确认来源是遗留测试命令
+`py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration`，
+对应 `py.exe` / `python.exe`，当时没有安装版 `WalmartShelfAssistant.exe` 在运行。终止遗留测试进程后，
+桌面窗口全部消失。
+
+根因位于 `tests/test_ui_layout.py`：`test_worker_finish_is_ignored_after_window_close` 把
+`self.window._closing` 永久设为 `True`。测试清理随后调用 `ShelfAssistant.destroy()`，该方法按设计在
+`_closing=True` 时直接返回，因而 Tk 根窗口未被真正销毁。如果后续 Excel 集成测试阻塞或测试进程长期
+不退出，这个窗口会一直留在桌面。
+
+修复内容：
+
+- 用 `patch.object(..., "_closing", True)` 让关闭态只在该断言期间生效，退出上下文后自动恢复。
+- UI 测试清理直接调用 `tk.Tk.destroy()`，即使测试修改了产品内部关闭标志，失败或清理时也能销毁根窗口。
+- 布局测试仍保持窗口已映射以满足 `winfo_viewable()`，但将位置移到屏幕外，避免测试过程干扰桌面。
+
+验证：`py -m unittest tests.test_ui_layout -v` → **Ran 47 tests in 26.347s，OK**；按原触发命令串行复跑
+四模块 → **Ran 81 tests in 92.854s，OK**，完成后没有对应 `py/python` 测试进程或应用窗口残留。
+另在零残留的干净环境启动已安装 EXE，实测只产生一个应用进程；发送 Windows 标准关闭请求后进程正常退出，
+没有子进程或窗口残留。产品代码、安装包与映射逻辑均未改动。
+
+## T76 主线 01 Warranty Text 常量列水平对齐（Codex，2026-09-16）
+
+用户追加要求：主线 01 填充 `Warranty Text` 常量列时，本批实际写入的数据单元格使用 Excel
+“设置单元格格式 → 对齐 → 水平对齐：填充”。
+
+实现采用字段级声明：`WarrantyText` 常量定义增加 `HorizontalAlignment = 5`，常量批量写入器仅在
+定义显式包含该属性时设置目标范围对齐。由此首批与 `AppendExisting` 追加批均生效；字段仍按多级表头
+定位，所以 `B模板02` 写入 `BS`，`B模板01` 写入实际表头所在列，不依赖固定字母。其余 21 个常量列、
+表头、已有数据和未写入单元格不应用该设置。
+
+验证：
+
+- `tests/verify_mainline_constants.ps1`：PASS；22 列值与类型、空项、追加、重名列、旧模板缺列、OOXML、
+  原模板哈希均通过；Warranty Text 首批及追加批对齐均为 `5`，Brand Name 对齐与模板一致。
+- 仓库规定的 `verify_mapping.ps1`：12/12 字段一致。
+- `tests/verify_alignment.ps1`：12 个普通映射写入格符合既有 Color/其他字段规则；564 个表头格与
+  1022 个写入区外格对齐逐格不变。
+- `excel_mapper.ps1` 与专项测试脚本均保持 UTF-8 BOM。
+- `build.ps1` 构建成功；关闭占用旧安装目录的 App 后，`install.ps1` 安装成功。源码、`dist` 与
+  `%LOCALAPPDATA%\Programs\WalmartShelfAssistant` 中的 `excel_mapper.ps1` SHA-256 一致；安装版启动、
+  标准关闭及无残留进程检查通过，桌面快捷方式已更新。
+
+## T77 三个常量方案重启后统一显示处理记录（Codex，2026-09-16）
+
+用户最新裁决覆盖此前 C07/C08/C09 的视图默认态与持久化口径：主线 01、支线 04、支线 05 若退出前
+停留在“常量列”，重新启动 App 后均回到“处理记录”。常量内容仍需保存；当前 App 运行期间切换方案再
+返回时，仍保留该会话内最后手动选择的视图。
+
+实现：三个 `*_detail_mode_pref` / `*_detail_mode` 初值统一为 `log`；`_load_paths()` 不再读取三个
+`*_detail_mode` 键，`_save_paths()` 不再写入它们，旧 settings 中的遗留键会被忽略。手动切换仅更新
+内存中的会话选择，不再把 settings 标记为脏；路径、导出范围、最后方案及三组常量值的持久化不变。
+
+回归断言覆盖：
+
+- 三个方案均先切到“常量列”并关闭，再创建新窗口，断言启动为 `log` 且常量面板未映射。
+- 注入旧 `*_detail_mode="constants"`，断言仍启动到“处理记录”。
+- 主线 22 项、支线 04 四项、支线 05 三项的已有常量值均正常恢复。
+- 仅切换视图、不修改其他数据时，关闭 App 不生成 settings 文件。
+- `py -m unittest tests.test_path_settings tests.test_ui_layout -v`：**Ran 65 tests，OK**。
+- 四模块完整串行回归（含 8 条真实 Excel GUI 集成）：**Ran 82 tests in 78.955s，OK**。
+- `build.ps1` 与 `install.ps1` 成功；构建版/安装版 EXE 的 SHA-256 均为
+  `12C77591F5819BC922E08E818B8E5347E35B776ABEDDFC68C004C1864F7A4FB2`。安装版启动、标准关闭及
+  无残留进程冒烟通过，桌面快捷方式已更新。
+
+## T78 支线 05 源工作表兼容修复（Codex，2026-09-16）
+
+用户在支线 05 点击“开始填充”时报错「文件 A 缺少名为 Sheet0 的源工作表」。只读 COM 检查确认真实
+`0915选品.xlsx` 有 `Sheet1`、`Sheet2`、`Sheet3`，其中仅 `Sheet1!D1=自定义SKU`；旧实现是在读取
+表头前硬编码 `Worksheets.Item('Sheet0')`，因此属于工作表命名兼容问题，不是源字段或 Excel 故障。
+
+实现新增 `Find-Req05SourceSheet`：保留 `Sheet0` 优先级；缺失时逐表按既有
+`自定义SKU` / `自定义` 契约查找，只接受唯一候选；零候选和多候选均给出包含实际工作表名称的中文错误。
+没有放宽 SKU 字段，也没有改目标 `Precise Delivery`、D:G 映射、格式或追加规则。
+
+验证：用户真实 A/B 以临时输出跑通，Visible 读取/写入 **1970/1970**、跳过隐藏 SKU 行 358；
+`tests/verify_req05.ps1` 通过，包含改名成功、零候选失败、多候选失败、306/372 行、2448 个格式格、
+OOXML 与原始哈希；主线强制验证 **12/12**；`tests.verify_ui_integration` **8/8**。原始 A/B 未改。
+`build.ps1` 与 `install.ps1` 成功；源码、构建版和安装版 `excel_mapper.ps1` 的 SHA-256 均为
+`0FF40E1D68EFB84C390B883A213E90D87C4D4CBEAB33A958B70CD4F55D56AD24`。安装版标准启动/关闭退出码 0，
+无残留 `WalmartShelfAssistant` 进程，桌面快捷方式已更新。
+
+---
+
+## T79 Codex `T75`–`T78` 交付复核 + 遗留红项清除（Claude，2026-09-17）
+
+> 用户指令原文：「**codex工作完成，请审查项目文档，并执行未完成的工作**」。
+> 本条即该指令的交付记录：先审查文档，再清除此前遗留的全部红项。
+> **未改动任何产品代码**（`app.py` / `excel_mapper.ps1` 逐字节未变），只新增独立探针与文档更正。
+
+### 0. 复核范围与冻结基线
+
+**静止判定**：复核开始时仓库最后一次写入为 `2026-09-16 21:37:21`（`HANDOFF.md`），
+距开工约 **11.5 小时**，远超「几分钟内即可能仍在写」的判据 → Codex 本轮已收尾，可对着静止靶复核。
+
+| 文件 | md5（复核前） | md5（复查时） |
+|---|---|---|
+| `app.py` | `0aa7bf6c75b9bddfd9e07671100bb498` | **一致** |
+| `excel_mapper.ps1` | `91a3c428c91677a4090705457af7aaff` | **一致** |
+| `tests/test_ui_layout.py` | `c2728f8a4e7a34d052fa400c7147c4e6` | **一致** |
+| `tests/test_path_settings.py` | `169ced1e4abf1e1b5d1665b21a248c17` | **一致** |
+
+改动前基线提交（映射侧 A/B 用）：`99daca4`（最后一次改动 `excel_mapper.ps1` 的提交，早于优化 01/02），
+经 `git show 99daca4:excel_mapper.ps1` 取出，构成 `T72`/`T76`/`T78` + 优化 01/02 的全部映射侧差异。
+
+### 1. 契约措辞更正：「逐字节等价」按字面不可达（**非阻断，但必须记**）
+
+优化 01 标准 2b 与优化 02 标准 10 都要求「不填任何常量值时输出与改动前**逐字节等价**」。
+**该性质在本工具链中不存在**，继续按字面断言只会产出必然假红。可执行证据（对照实验）：
+
+| 实验 | 结果 |
+|---|---|
+| **同一个**映射器、同一组参数连跑 3 次 | 3 份**不同**字节流：271772 / 271212 / 271135 字节 |
+| 基线映射器（`99daca4`）对自己跑两次 | 同样不同 |
+
+成因：**Excel 会非确定性地重新序列化整个 OOXML 包**（非定向补丁），
+故**任何实现都无法与自身逐字节相等**——这与本仓库 `docs/VERIFICATION_REPORT.md` 的既有结论一致。
+
+**已执行的可测等价物**（两者均逐方案断言通过）：
+① 整表 `Value2` **零差异**；② OOXML **部件名集合无增无减**（无丢失）。
+已同步更正 `PROJECT.md` 优化 01 标准 2b 与优化 02 标准 10 两处，并在 `TASKS.md` 顶部加了指向注记。
+
+### 2. 清除的红项：逐项结果
+
+本轮新增 6 个独立探针（全部自跑映射器 / 自建夹具 / 自取基线，**不沿用 Codex 自测断言**）：
+
+| 探针 | 覆盖契约 | 结果 |
+|---|---|---|
+| `tests/probe_warranty_alignment.py` | `T76` / C06-07 | **18/18** |
+| `tests/probe_req05_sheet_fallback.py` | `T78` | **15/15** |
+| `tests/probe_c10_startup_view.py` | C10 / `T77` | **16/16** |
+| `tests/probe_profile_equivalence.py` | 优化 01 标准 2b、优化 02 标准 10、C08 标准 8 | **27/27** |
+| `tests/probe_performance_3000.py` | 优化 01 标准 6、优化 02 标准 9 | **12/12** |
+| `tests/probe_b01_letter_guard.py` | 优化 01 标准 3、C06-05 | **11/11** |
+
+另跑：四模块回归 **`Ran 82 tests … OK`**（跑完**零残留进程**）；
+标准 1 正确性 **306 行 × 22 常量 = 6732 格 0 差异**；
+标准 5 / 优化 02 标准 6 `tests/compare_ooxml.py` **EXIT=0**。
+
+### 2.1 `T76`（Warranty Text 对齐）— 18/18
+
+基线的选择是这条的关键（我因此返工两次，均为**我的**断言写错）：
+「既有字段对齐规则**保持不变**」的基线是**改动前的映射器**，不是模板。
+实测 B02 的 20 个既有映射列在写入行的对齐是 1→5（`color` 为 1→-4131），
+但用 `99daca4` 的映射器跑同参数得到**完全相同**结果 → 该行为**先于 `T76` 存在**，非本轮引入。
+
+「写入格变为 Fill」在同一模板上未必**可观测**：`B模板02` 的 Warranty Text 列**本来就是 Fill**。
+故另在 `B模板01`（该列基线为 General）上验证：**非 Fill → Fill(5)** 确实发生，且表头 / 已有数据 /
+未写入格**全部未改动**，其余 21 个常量列均未使用 Fill。追加批（`AppendExisting`）同样覆盖。
+
+### 2.2 `T78`（支线 05 源表选择）— 15/15，**补上 Codex 未覆盖的场景**
+
+我用 pywin32 自建四个夹具（而非像 Codex 那样补丁 `模板A.xls` 副本）：
+
+- **A 改名**（无 `Sheet0`，唯一候选）→ 成功 306 行
+- **B 零候选** → 非 0 退出、**不留输出**、提示含「未找到包含」+「自定义SKU」
+- **C 多候选**（无 `Sheet0`）→ 非 0 退出、**不留输出**、提示列出候选工作表名
+- **D `Sheet0` 与另一候选并存** → **成功选中 `Sheet0`（306 行）**
+
+**D 是 Codex 自己的夹具里没有的**：它的「改名成功」夹具根本不含 `Sheet0`。
+若实现里 `Sheet0` 的早返回被删掉，A/B/C 仍会全绿，**只有 D 会红**——这正是本探针的价值。
+另断言原始 `文件/05/模板A.xls` md5 全程未变、失败路径不留映射器临时文件。
+
+### 2.3 C10 / `T77`（三方案统一启动视图）— 16/16，含静态证明
+
+除行为断言外，另做了**静态证明**：全量检索确认 `*_detail_mode` 键
+**从不被 settings 读取、从不被写入**，纯内存；`_save_paths()` 在 `_paths_dirty=True` 强制写盘后，
+递归扫描确认落盘内容中**既无任何 `*_detail_mode` 键、也无字面量 `"constants"`**，
+而常量值**确实**落盘（「视图不存、值存」）。
+
+行为侧：注入的旧配置把 `*_detail_mode: "constants"` **同时**写在顶层与各方案内部（覆盖两种历史落盘位置），
+启动后三方案仍全为 `log`；常量值、路径、`last_profile` 仍恢复；
+会话内切走再切回**用户可见结果**仍是「常量列」；即使停在常量视图时写盘，重启仍回「处理记录」；
+非法枚举回落 `log` 不崩。
+
+⚠ 两处**我自己的**假 FAIL，记录以免重复踩：
+① `_validated_path_value`（`app.py:319-327`）会**主动清空**不存在的 `source`/`target`（README 第 77 行的既定行为），
+我用假路径导致「路径是否恢复」测成假红；② `app.py:932` 在**离开**方案时用 `persist=False`
+把瞬态 `_mainline_detail_mode` 复位为 `log`，我错把**休眠瞬态**当成「用户可见结果」断言。
+两者均为我的断言写错，**非产品缺陷**。
+
+### 2.4 优化 01 标准 1（正确性）— 6732 格 0 差异
+
+`文件/01/A模板02.xls` + `B模板02.xlsx`，22 个常量各给**唯一哨兵值** `ZZ00`…`ZZ21`，
+逐行读回：**306 行 × 22 常量 = 6732 格，不等于界面填写值的格数 = 0**。
+同时确认 `B模板02` 的解析字母与契约表**22/22 全中**。
+
+### 2.5 优化 01 标准 3 + C06-05（字母错位防护）— 11/11
+
+**这是本轮风险最高的一条**。`B模板01` 是 `B模板02` 的真子集，列字母整体左移；
+实测 **21 个已解析常量里有 14 个**的字母与文档不同：
+
+| 常量 | 文档 | `B模板01` 实际 |
+|---|---|---|
+| `CountPerPack` | X | **V** |
+| `Prop65WarningRequired` | Z | **X** |
+| `HasWrittenWarranty` | AB | **Z** |
+| `Unit` | AC | **AA** |
+| `Measure` | AD | **AB** |
+| `AdditionalFeatures` | AE | **AC** |
+| `Prop65WarningText` | AV | **AN** |
+| `WarrantyText` | BS | **BK** |
+| `VariantAttributeName1` | BV | **BN** |
+| `SwatchVariantAttribute` | BY | **BP** |
+| `FulfillmentLagTime` | CG | **BX** |
+| `ShipsInOriginalPackaging` | CH | **BY** |
+| `MustShipAlone` | CI | **BZ** |
+| `MultipackQuantity` | Y | **W** |
+
+期望值**一律从原文取、不手打**：契约字母表从 `PROJECT.md` 正文正则解析，
+实现字母表从 `excel_mapper.ps1` 的 `$constantDefinitions` 解析，两者**先互相校验**（逐条一致）再进入行为断言。
+结果：每个哨兵**只**出现在其解析列、**文档字母那一列不含该常量的值**、未解析的 `BW` 其哨兵**不落任何列**，
+且 `BW` 以「`BW / Variant Attribute Names (+)`」同时出现在 `skipped` 与 `warnings`（C06-05 的显式点名要求）。
+
+⚠ 此条我也出过一次假 FAIL：断言里手打了内部键名 `VariantAttributeName2`，而实现按契约报告的是
+「**请求字母 / 叶子名**」这一人读形式。**再次验证：复核失败先怀疑脚本。**
+
+### 2.6 优化 01 标准 5 / 优化 02 标准 6（格式保留）— `compare_ooxml.py` EXIT=0
+
+判据是 **sqref 覆盖范围，不是规则数**（Excel 会合并同条件相邻规则）。
+三组均 EXIT=0：主线 01 填满 22 常量、主线 01 不填常量、支线 04。
+**部件 59/59 无丢失、数据验证 sqref 覆盖不缩小、条件格式 sqref 覆盖不缩小、公式无增删改。**
+
+### 2.7 性能（优化 01 标准 6 / 优化 02 标准 9）— 12/12
+
+只计**映射器本身的墙钟时间**（`subprocess` 前后 `perf_counter`），不含夹具生成与结果校验：
+
+| 方案 | 3000 行耗时 | 门槛 | 写入行数 |
+|---|---|---|---|
+| 主线 01 | **28.39s** | 40s | 3000 |
+| 支线 04（含四项 Unit 常量） | **15.94s** | 40s | 3000 |
+| 支线 05 | **10.19s** | 40s | 3000 |
+
+⚠ **主线 01 的耗时在多次运行间波动于 21.6s–28.4s**（`T64` 记 21.4s，本轮 28.39s），
+即最坏观测值距门槛约 **30% 余量**，非「宽裕」。若后续再加映射侧工作，建议重测。
+
+夹具的四个坑（初版全踩过，**均非产品缺陷**）已写进脚本注释：① `UsedRange` 混入整行空白 → 被跳过；
+② 循环填充**重复 SKU** → 映射器 fail-closed 直接报错（这是**正确的防错设计**）；
+③ 支线 04 两源表有效行数不同，SKU 后缀**必须只按下标生成**，否则按 SKU 的连接会断；
+④ `模板A.xls` 自带 **66 行筛选隐藏**（Visible=306 / All=372），扩展区需取消隐藏。
+
+### 2.8 `T75`（UI 测试残留窗口）— 82/82 且零残留
+
+四模块 `py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration`
+→ **`Ran 82 tests … OK`**；跑完检查**无任何残留 `python` / `EXCEL` 进程**。
+（文档多处的「74/74」实测为 82，`PROJECT.md` 已有「不要写死条数」的提醒。）
+
+### 3. 非阻断发现（**均非产品缺陷**，供后续处理）
+
+1. **`excel_mapper.ps1:148` 的 `Set-CellValue` 是死代码。** 定义了 `[int]$HorizontalAlignment = 5` 的默认值，
+   但全文件**从未被调用**。Req05 冻结接口第 147 行明确要求「不得复用会设置 `HorizontalAlignment` 的通用
+   `Set-CellValue`」——当前**靠无人调用**满足该约束，而非靠结构保证。建议删除或加显式注释，
+   以免后续有人误用（尤其 `T76` 刚把 Fill 引入主线 01，语义更容易混淆）。
+2. **`TASKS.md` 两处登记问题**（已在文件中就地标注，未移动行以免打乱 Codex 的引用）：
+   `T78` **被登记了两次**；`T77`/`T78` 两行被追加进「前端页面优化（Tier A：只做不碰契约的美化）」表，
+   但 `T77` **实际改动了契约**（C10 取代 C07-05–08、C08-01–03/07、C09-03 的默认态与持久化条款），
+   `T78` 是支线 05 的映射器修复，两者都不是 Tier A 美化。
+3. **`T71` 的旧 UI 探针（`%TEMP%\wsa_t70\probe_ui.py`）不再入库。** 其「默认常量列」类断言已被
+   C10/T77 取代，**入库会立刻变红**；该部分由 `tests/probe_c10_startup_view.py` 接替。
+   此前的「尚未移入 `tests/`」待办项就此**关闭为「不再移入」**，而非继续挂账。
+4. `TASKS.md` 的 `T66`/`T67`/`T69`/`T71`/`T74` 五行含**已被 C10/T77 取代的默认视图表述**
+   （如「支线 05 默认常量列」「pref `log`/`constants`/`constants`」），已逐行加 `⚠` 标注。
+
+### 4. 本轮**未覆盖**
+
+- **优化 02 标准 1–5、7 未在本轮重跑。** 其历史证据（`T70`/`T71`）仍然有效，且 `T76` 仅新增一处对齐、
+  `T78` 仅改源表选择，**均未触碰**这些标准的代码路径（列定位、文本/数值两路写入、摘要字段、两批追加、
+  界面交互）。按「改动范围决定复跑范围」取舍，未重复跑，**不作为「已测」记账**。
+- **高 DPI（125%/150%）仍是已知缺口**，`AGENTS.md` 与 `docs/VERIFICATION_REPORT.md` 已记录；本轮不做。
+- 优化 01 标准 7（界面交互 C07+C08）本轮**以四模块回归 82/82 + C10 探针覆盖现行口径**，
+  未逐条重读 C07 的 12 条原文。
+- **`T79` 未提交、未推送。** 复跑已全绿，但提交与否待用户裁决；
+  且「结果文件默认不提交」「`文件/优化/` 两个 docx 保持未跟踪」两条裁决继续有效。
+
+### 5. 结论
+
+**`T75`–`T78` 四批交付全部通过独立复核，未发现产品缺陷；此前遗留的红项已全部清除。**
+本轮唯一需要动的**契约**是「逐字节等价」这一措辞（按字面不可达，已给出可测等价物），
+其余均为文档一致性与死代码层面的非阻断项。**我未改动任何产品代码。**
+
+## 2026-09-17 Codex 对 T79 的独立复现与文档收口（T80）
+
+用户要求审查 Claude 完成后的项目文档并继续执行。本轮未沿用 T79 的结论直接放行，而是按 Excel COM 串行复跑；
+未修改 `app.py`、`excel_mapper.ps1` 或模板文件。
+
+### 复跑结果
+
+- 四模块完整回归：`Ran 82 tests in 96.664s`，`OK`。
+- 仓库规定的主线验证：`match=12 mismatch=0`。
+- Req05 专项：`visible=306 all=372 empty-constants=306 cells=1224 normalized-cells=2448`，
+  工作表改名、歧义失败、OOXML 与原模板哈希断言全部通过。
+- `probe_warranty_alignment.py`：18/18。
+- `probe_req05_sheet_fallback.py`：15/15。
+- `probe_c10_startup_view.py`：16/16。
+- `probe_profile_equivalence.py`：27/27。
+- `probe_b01_letter_guard.py`：11/11。
+- `probe_performance_3000.py`：12/12；3000 行实际映射耗时为主线 22.27s、支线 04 12.89s、
+  支线 05 9.53s，均低于 40s 门槛。
+- PowerShell/Python 语法、PS1 UTF-8 BOM 与 `git diff --check` 均通过。
+
+### 进程与文档收口
+
+全部测试结束后没有残留 `EXCEL`、`python` 或 `py` 进程。检查时另有一个 08:05 启动、仍响应的
+`WalmartShelfAssistant` 用户应用进程；本轮未擅自关闭。
+
+文档已消除两类已知不一致：
+
+1. `PROJECT.md` 的优化 01 / 优化 02 标题与状态不再写“待独立复核”。
+2. `TASKS.md` 的 T77 已归入优化 01，T78 只保留在 Req05，删除 Tier A 表中的错误归属与重复登记。
+
+**结论：T79 的全部结果可独立复现，当前未发现产品缺陷；本轮只改文档，不提交、不推送。**

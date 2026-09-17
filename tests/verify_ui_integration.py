@@ -220,7 +220,7 @@ class UIIntegrationTests(unittest.TestCase):
         self.assertIn("本批次从第 2 行开始写入", log_text)
         self.assertIn("跳过隐藏行：66", log_text)
 
-    def test_req05_end_to_end_passes_gui_parameters(self):
+    def test_req05_end_to_end_allows_empty_gui_parameters(self):
         if not REQ05_SOURCE.is_file() or not REQ05_TARGET.is_file():
             self.skipTest(f"缺少 Req05 真实文件: {REQ05_SOURCE} / {REQ05_TARGET}")
         output = Path(self.temporary.name) / "req05-out.xlsx"
@@ -228,9 +228,6 @@ class UIIntegrationTests(unittest.TestCase):
         self.window.source_var.set(str(REQ05_SOURCE))
         self.window.target_var.set(str(REQ05_TARGET))
         self.window.output_var.set(str(output))
-        self.window.shipping_template_var.set("  202609999003334741 ")
-        self.window.fulfillment_center_var.set(" 10003242131 ")
-        self.window.action_type_var.set(" Add ")
 
         with patch("app.CompletionDialog"):
             self.window.run_mapping()
@@ -241,7 +238,9 @@ class UIIntegrationTests(unittest.TestCase):
 
         self.assertTrue(output.is_file(), f"未生成 Req05 输出文件: {output}")
         self.assertIn("306", self.window.summary_var.get())
-        self.assertEqual(self.window.shipping_template_var.get(), "202609999003334741")
+        self.assertEqual(self.window.shipping_template_var.get(), "")
+        self.assertEqual(self.window.fulfillment_center_var.get(), "")
+        self.assertEqual(self.window.action_type_var.get(), "")
         self.assertTrue(all("disabled" not in control.state() for control in self.window.req05_controls))
 
     # 2 -------------------------------------------------------------------

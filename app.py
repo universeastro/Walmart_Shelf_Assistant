@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -24,6 +25,92 @@ PROFILE_LABELS = {"主线 01": "Mainline", "支线 02": "Req02", "支线 03": "R
 PROFILE_KEYS = {value: label for label, value in PROFILE_LABELS.items()}
 PATH_KEYS = ("source", "target", "output")
 ROW_MODES = ("Visible", "All")
+PALETTE = {
+    "canvas": "#f6f7f9",
+    "surface": "#ffffff",
+    "text": "#252b32",
+    "heading": "#18212b",
+    "muted": "#66717e",
+    "border": "#cbd2dc",
+    "border_soft": "#dce2e9",
+    "disabled": "#edf0f3",
+    "accent": "#0071ce",
+    "accent_hover": "#005eae",
+    "accent_pressed": "#004f99",
+    "accent_soft": "#e8f2fc",
+    "success": "#197348",
+    "warning": "#b45309",
+    "warning_soft": "#fff8eb",
+    "error": "#b63838",
+}
+SPACING = {
+    "outer_x": 28,
+    "outer_y": 18,
+    "section_gap": 14,
+    "button_x": 14,
+    "button_y": 8,
+    "entry": 9,
+    "constant_entry": 4,
+}
+TYPO = {
+    "body": ("Microsoft YaHei UI", 10),
+    "section": ("Microsoft YaHei UI", 11, "bold"),
+    "title": ("Microsoft YaHei UI", 22, "bold"),
+}
+MAINLINE_CONSTANT_FIELDS = {
+    "SpecProductType": ("E", "Spec Product Type"),
+    "ProductIdType": ("F", "Product ID Type"),
+    "BrandName": ("I", "Brand Name"),
+    "CountryOfOrigin": ("L", "Country of Origin - Substantial Transformation"),
+    "Condition": ("M", "Condition"),
+    "FulfillmentCenterId": ("N", "Fulfillment Center ID"),
+    "InventoryQuantity": ("O", "Inventory Quantity"),
+    "CountPerPack": ("X", "Count Per Pack"),
+    "MultipackQuantity": ("Y", "Multipack Quantity"),
+    "Prop65WarningRequired": ("Z", "Is Prop 65 Warning Required"),
+    "HasWrittenWarranty": ("AB", "Has Written Warranty"),
+    "Unit": ("AC", "Unit"),
+    "Measure": ("AD", "Measure"),
+    "AdditionalFeatures": ("AE", "Additional Features (+)"),
+    "Prop65WarningText": ("AV", "California Prop 65 Warning Text"),
+    "WarrantyText": ("BS", "Warranty Text"),
+    "VariantAttributeName1": ("BV", "Variant Attribute Names (+) 1"),
+    "VariantAttributeName2": ("BW", "Variant Attribute Names (+) 2"),
+    "SwatchVariantAttribute": ("BY", "Swatch Variant Attribute"),
+    "FulfillmentLagTime": ("CG", "Fulfillment Lag Time"),
+    "ShipsInOriginalPackaging": ("CH", "Ships in Original Packaging"),
+    "MustShipAlone": ("CI", "Must ship alone?"),
+}
+REQ04_UNIT_FIELDS = {
+    "AssembledProductDepthUnit": ("AO", "组装后深度单位"),
+    "AssembledProductHeightUnit": ("AQ", "组装后高度单位"),
+    "AssembledProductWeightUnit": ("AS", "组装后重量单位"),
+    "AssembledProductWidthUnit": ("AU", "组装后宽度单位"),
+}
+MAINLINE_CONSTANT_HELP = {
+    "SpecProductType": "商品类型",
+    "ProductIdType": "商品 ID 类型",
+    "BrandName": "品牌名称",
+    "CountryOfOrigin": "原产国（实质性转型）",
+    "Condition": "商品状况",
+    "FulfillmentCenterId": "履约中心 ID",
+    "InventoryQuantity": "库存数量",
+    "CountPerPack": "每包数量",
+    "MultipackQuantity": "组合包装数量",
+    "Prop65WarningRequired": "是否需要 Prop 65 警告",
+    "HasWrittenWarranty": "是否有书面保修",
+    "Unit": "净含量单位",
+    "Measure": "净含量数值",
+    "AdditionalFeatures": "附加特性",
+    "Prop65WarningText": "加州 Prop 65 警告文本",
+    "WarrantyText": "保修文本",
+    "VariantAttributeName1": "变体属性名称 1",
+    "VariantAttributeName2": "变体属性名称 2",
+    "SwatchVariantAttribute": "色板变体属性",
+    "FulfillmentLagTime": "履约延迟时间",
+    "ShipsInOriginalPackaging": "是否使用原包装发货",
+    "MustShipAlone": "是否必须单独发货",
+}
 
 
 class CompletionDialog(tk.Toplevel):
@@ -136,9 +223,9 @@ class ShelfAssistant(tk.Tk):
     def __init__(self, settings_path=None):
         super().__init__()
         self.title("沃尔玛上架助手")
-        self.geometry("880x680")
+        self.geometry("900x760")
         self.minsize(720, 620)
-        self.configure(bg="#f6f7f9")
+        self.configure(bg=PALETTE["canvas"])
         self.profile_var = tk.StringVar(value="主线 01")
         self._profile_path_vars = {
             label: {key: tk.StringVar() for key in PATH_KEYS}
@@ -152,6 +239,15 @@ class ShelfAssistant(tk.Tk):
             label: {key: tk.StringVar() for key in ("shipping_template_id", "fulfillment_center_id", "action_type")}
             for label in PROFILE_LABELS
         }
+        self._mainline_constant_vars = {
+            key: tk.StringVar() for key in MAINLINE_CONSTANT_FIELDS
+        }
+        self._req04_unit_vars = {
+            key: tk.StringVar() for key in REQ04_UNIT_FIELDS
+        }
+        self.mainline_constants_count_var = tk.StringVar(value="已填 0/22")
+        self.req04_constants_count_var = tk.StringVar(value="已填 0/4")
+        self.req05_constants_count_var = tk.StringVar(value="已填 0/3")
         self._profile_output_labels = {
             label: tk.StringVar(value="输出文件")
             for label in PROFILE_LABELS
@@ -163,12 +259,25 @@ class ShelfAssistant(tk.Tk):
         self.running = False
         self._closing = False
         self.completion_dialog = None
+        self._field_tip = None
         self.last_output = None
         self._profile_last_outputs = {label: None for label in PROFILE_LABELS}
+        self._mainline_detail_mode_pref = "log"
+        self._mainline_detail_mode = "log"
+        self._req04_detail_mode_pref = "log"
+        self._req04_detail_mode = "log"
+        self._req05_detail_mode_pref = "log"
+        self._req05_detail_mode = "log"
         self.summary_var = tk.StringVar(value="尚无处理结果")
         self.settings_path = Path(settings_path) if settings_path is not None else SETTINGS_PATH
         self._paths_dirty = False
         self._load_paths()
+        self._mainline_detail_mode = self._mainline_detail_mode_pref
+        self._req04_detail_mode = self._req04_detail_mode_pref
+        self._req05_detail_mode = self._req05_detail_mode_pref
+        self._update_mainline_constants_count()
+        self._update_req04_constants_count()
+        self._update_req05_constants_count()
         self._activate_profile_vars(self.profile_var.get())
         for label, path_vars in self._profile_path_vars.items():
             for variable in path_vars.values():
@@ -177,10 +286,16 @@ class ShelfAssistant(tk.Tk):
                 "write", lambda *_args, profile_label=label: self._mark_paths_dirty(profile_label)
             )
             for variable in self._profile_req05_vars[label].values():
-                variable.trace_add("write", lambda *_args, profile_label=label: self._mark_paths_dirty(profile_label))
+                variable.trace_add("write", lambda *_args, profile_label=label: self._req05_constants_changed(profile_label))
+        for variable in self._mainline_constant_vars.values():
+            variable.trace_add("write", lambda *_args: self._mainline_constants_changed())
+        for variable in self._req04_unit_vars.values():
+            variable.trace_add("write", lambda *_args: self._req04_constants_changed())
         self._build_ui()
+        self.bind("<Control-Return>", self._run_from_shortcut)
         self.profile_var.trace_add("write", self._on_profile_var_changed)
         self._refresh_ready_status()
+        self._profile_path_entries[self._active_profile_label]["source"].focus_set()
 
     def _activate_profile_vars(self, label):
         if label not in self._profile_path_vars:
@@ -198,6 +313,7 @@ class ShelfAssistant(tk.Tk):
         self.shipping_template_var = req05["shipping_template_id"]
         self.fulfillment_center_var = req05["fulfillment_center_id"]
         self.action_type_var = req05["action_type"]
+        self.mainline_constant_vars = self._mainline_constant_vars
 
     def _validated_path_value(self, key, value):
         if key in ("source", "target") and value:
@@ -237,6 +353,20 @@ class ShelfAssistant(tk.Tk):
                         value = req05_values.get(key)
                         if isinstance(value, str):
                             variable.set(value)
+                if profile_key == "Req04":
+                    constant_values = values.get("req04_unit_constants")
+                    if isinstance(constant_values, dict):
+                        for key, variable in self._req04_unit_vars.items():
+                            value = constant_values.get(key)
+                            if isinstance(value, str):
+                                variable.set(value)
+                if profile_key == "Mainline":
+                    constant_values = values.get("mainline_constants")
+                    if isinstance(constant_values, dict):
+                        for key, variable in self._mainline_constant_vars.items():
+                            value = constant_values.get(key)
+                            if isinstance(value, str):
+                                variable.set(value)
             last_profile = settings.get("last_profile")
             if isinstance(last_profile, str) and last_profile in PROFILE_KEYS:
                 self.profile_var.set(PROFILE_KEYS[last_profile])
@@ -261,12 +391,52 @@ class ShelfAssistant(tk.Tk):
         if (profile_label is None or profile_label == self._active_profile_label) and hasattr(self, "status_label") and not self.running:
             self._refresh_ready_status()
 
+    def _update_mainline_constants_count(self):
+        filled = sum(bool(variable.get().strip()) for variable in self._mainline_constant_vars.values())
+        self.mainline_constants_count_var.set(f"已填 {filled}/22")
+        if hasattr(self, "mainline_constants_view_button"):
+            style = "MainlineAttention.TButton" if filled and self._mainline_detail_mode != "constants" else "TButton"
+            self.mainline_constants_view_button.configure(style=style)
+
+    def _mainline_constants_changed(self):
+        self._update_mainline_constants_count()
+        self._mark_paths_dirty("主线 01")
+
+    def _update_req05_constants_count(self):
+        filled = sum(
+            bool(variable.get().strip())
+            for variable in self._profile_req05_vars["支线 05"].values()
+        )
+        self.req05_constants_count_var.set(f"已填 {filled}/3")
+        if hasattr(self, "mainline_constants_view_button") and self._active_profile_label == "支线 05":
+            style = "MainlineAttention.TButton" if filled and self._req05_detail_mode != "constants" else "TButton"
+            self.mainline_constants_view_button.configure(style=style)
+
+    def _req05_constants_changed(self, profile_label):
+        if profile_label == "支线 05":
+            self._update_req05_constants_count()
+        self._mark_paths_dirty(profile_label)
+
+    def _update_req04_constants_count(self):
+        filled = sum(bool(variable.get().strip()) for variable in self._req04_unit_vars.values())
+        self.req04_constants_count_var.set(f"已填 {filled}/4")
+        if hasattr(self, "mainline_constants_view_button") and self._active_profile_label == "支线 04":
+            style = "MainlineAttention.TButton" if filled and self._req04_detail_mode != "constants" else "TButton"
+            self.mainline_constants_view_button.configure(style=style)
+
+    def _req04_constants_changed(self):
+        self._update_req04_constants_count()
+        self._mark_paths_dirty("支线 04")
+
     def _refresh_ready_status(self):
         ready = all(variable.get().strip() for variable in self._path_vars.values())
-        if self._active_profile_label == "支线 05":
-            ready = ready and all(variable.get().strip() for variable in self._profile_req05_vars["支线 05"].values())
         self.status_var.set("就绪" if ready else "请选择文件 A、文件 B 和输出位置")
         self.status_label.configure(style="Hint.TLabel")
+        if hasattr(self, "_profile_path_entries"):
+            entries = self._profile_path_entries.get(self._active_profile_label, {})
+            for key, variable in self._path_vars.items():
+                if key in entries:
+                    entries[key].configure(style="TEntry" if variable.get().strip() else "Missing.TEntry")
 
     def _save_paths(self):
         if not self._paths_dirty:
@@ -288,6 +458,18 @@ class ShelfAssistant(tk.Tk):
                             key: variable.get()
                             for key, variable in self._profile_req05_vars[label].items()
                         }} if profile_key == "Req05" else {}),
+                        **({"req04_unit_constants": {
+                            key: variable.get()
+                            for key, variable in self._req04_unit_vars.items()
+                        }} if profile_key == "Req04" and any(
+                            variable.get() for variable in self._req04_unit_vars.values()
+                        ) else {}),
+                        **({"mainline_constants": {
+                            key: variable.get()
+                            for key, variable in self._mainline_constant_vars.items()
+                        }} if profile_key == "Mainline" and any(
+                            variable.get() for variable in self._mainline_constant_vars.values()
+                        ) else {}),
                     }
                     for label, profile_key in PROFILE_LABELS.items()
                 },
@@ -314,37 +496,103 @@ class ShelfAssistant(tk.Tk):
         self._closing = True
         if hasattr(self, "progress"):
             self.progress.stop()
+        self._hide_field_tip()
         self._save_paths()
         super().destroy()
+
+    def _build_constant_grid(self, parent, fields, variables, bind_mousewheel=False,
+                             passthrough_mousewheel=False, tooltips=None):
+        parent.columnconfigure(1, weight=1)
+        parent.columnconfigure(3, weight=1)
+        if passthrough_mousewheel:
+            parent.bind("<MouseWheel>", self._pass_constant_mousewheel)
+        labels = []
+        controls = []
+        for index, (key, label_text) in enumerate(fields):
+            row, side = divmod(index, 2)
+            label_column = side * 2
+            entry_column = label_column + 1
+            label = ttk.Label(parent, text=label_text, style="Hint.TLabel")
+            label.grid(
+                row=row,
+                column=label_column,
+                sticky="w",
+                padx=(8 if side == 0 else 18, 6),
+                pady=3,
+            )
+            entry = ttk.Entry(
+                parent,
+                textvariable=variables[key],
+                width=18,
+                foreground="#252b32",
+                style="Constant.TEntry",
+            )
+            entry.grid(row=row, column=entry_column, sticky="ew", padx=(0, 8), pady=3)
+            if bind_mousewheel:
+                entry.bind("<MouseWheel>", self._scroll_mainline_constants)
+            elif passthrough_mousewheel:
+                label.bind("<MouseWheel>", self._pass_constant_mousewheel)
+                entry.bind("<MouseWheel>", self._pass_constant_mousewheel)
+            if tooltips and key in tooltips:
+                tip_text = tooltips[key]
+                label.bind("<Enter>", lambda event, text=tip_text: self._show_field_tip(event, text))
+                label.bind("<Leave>", self._hide_field_tip)
+            labels.append(label)
+            controls.append(entry)
+        return labels, controls
 
     def _build_ui(self):
         style = ttk.Style(self)
         style.theme_use("clam")
-        font = ("Microsoft YaHei UI", 10)
+        font = TYPO["body"]
         self.option_add("*Font", font)
-        style.configure(".", font=font, background="#f6f7f9", foreground="#252b32")
-        style.configure("Title.TLabel", font=("Microsoft YaHei UI", 22, "bold"))
-        style.configure("Section.TLabel", font=("Microsoft YaHei UI", 11, "bold"))
-        style.configure("Hint.TLabel", foreground="#66717e")
-        style.configure("TEntry", padding=9, foreground="#252b32", fieldbackground="#ffffff", bordercolor="#cbd2dc",
-                        lightcolor="#ffffff", darkcolor="#ffffff")
-        style.map("TEntry", bordercolor=[("focus", "#0071ce")],
-                  foreground=[("disabled", "#252b32"), ("!disabled", "#252b32")],
-                  fieldbackground=[("disabled", "#edf0f3")])
-        style.configure("TButton", padding=(14, 8), background="#ffffff", bordercolor="#cbd2dc")
-        style.map("TButton", background=[("active", "#e8f2fc"), ("disabled", "#edf0f3")])
-        style.configure("Run.TButton", font=("Microsoft YaHei UI", 11, "bold"),
-                        padding=(24, 10), background="#0071ce", foreground="#ffffff", borderwidth=0)
-        style.map("Run.TButton", background=[("disabled", "#dce2e9"), ("pressed", "#004f99"), ("active", "#005eae")],
-                  foreground=[("disabled", "#7a8592")])
+        style.configure(".", font=font, background=PALETTE["canvas"], foreground=PALETTE["text"])
+        style.configure("Title.TLabel", font=TYPO["title"], foreground=PALETTE["heading"])
+        style.configure("Section.TLabel", font=TYPO["section"], foreground=PALETTE["heading"])
+        style.configure("Hint.TLabel", foreground=PALETTE["muted"])
+        style.configure("TLabelFrame", background=PALETTE["canvas"], bordercolor=PALETTE["border_soft"],
+                        lightcolor=PALETTE["border_soft"], darkcolor=PALETTE["border_soft"], relief="solid")
+        style.configure("TLabelFrame.Label", background=PALETTE["canvas"], foreground=PALETTE["heading"],
+                        font=TYPO["section"])
+        style.configure("TEntry", padding=SPACING["entry"], foreground=PALETTE["text"],
+                        fieldbackground=PALETTE["surface"], bordercolor=PALETTE["border"],
+                        lightcolor=PALETTE["surface"], darkcolor=PALETTE["surface"])
+        style.configure("Constant.TEntry", padding=SPACING["constant_entry"], foreground=PALETTE["text"],
+                        fieldbackground=PALETTE["surface"], bordercolor=PALETTE["border"],
+                        lightcolor=PALETTE["surface"], darkcolor=PALETTE["surface"])
+        style.configure("Missing.TEntry", padding=SPACING["entry"], foreground=PALETTE["text"],
+                        fieldbackground=PALETTE["warning_soft"], bordercolor=PALETTE["warning"],
+                        lightcolor=PALETTE["warning_soft"], darkcolor=PALETTE["warning_soft"])
+        entry_map = {
+            "bordercolor": [("focus", PALETTE["accent"])],
+            "foreground": [("disabled", PALETTE["text"]), ("!disabled", PALETTE["text"])],
+            "fieldbackground": [("disabled", PALETTE["disabled"])],
+        }
+        for entry_style in ("TEntry", "Constant.TEntry", "Missing.TEntry"):
+            style.map(entry_style, **entry_map)
+        style.configure("TButton", padding=(SPACING["button_x"], SPACING["button_y"]),
+                        background=PALETTE["surface"], bordercolor=PALETTE["border"],
+                        foreground=PALETTE["text"])
+        style.configure("MainlineAttention.TButton", foreground=PALETTE["warning"])
+        style.map("TButton",
+                  background=[("pressed", PALETTE["accent_soft"]), ("active", PALETTE["accent_soft"]),
+                              ("disabled", PALETTE["disabled"])],
+                  bordercolor=[("focus", PALETTE["accent"])])
+        style.configure("Run.TButton", font=TYPO["section"], padding=(24, 10),
+                        background=PALETTE["accent"], foreground=PALETTE["surface"], borderwidth=0)
+        style.map("Run.TButton", background=[("disabled", "#dce2e9"),
+                                             ("pressed", PALETTE["accent_pressed"]),
+                                             ("active", PALETTE["accent_hover"])],
+                  foreground=[("disabled", "#7a8592")], bordercolor=[("focus", PALETTE["heading"])])
         style.configure("TRadiobutton", padding=(0, 5))
-        style.map("TRadiobutton", background=[("active", "#f6f7f9")])
-        style.configure("Horizontal.TProgressbar", background="#0071ce", troughcolor="#e4e9ef",
-                        borderwidth=0, lightcolor="#0071ce", darkcolor="#0071ce")
-        style.configure("Success.TLabel", foreground="#197348")
-        style.configure("Error.TLabel", foreground="#b63838")
+        style.map("TRadiobutton", background=[("active", PALETTE["canvas"]), ("focus", PALETTE["canvas"])],
+                  foreground=[("focus", PALETTE["accent"])])
+        style.configure("Horizontal.TProgressbar", background=PALETTE["accent"], troughcolor="#e4e9ef",
+                        borderwidth=0, lightcolor=PALETTE["accent"], darkcolor=PALETTE["accent"])
+        style.configure("Success.TLabel", foreground=PALETTE["success"])
+        style.configure("Error.TLabel", foreground=PALETTE["error"])
 
-        outer = ttk.Frame(self, padding=(28, 22))
+        outer = ttk.Frame(self, padding=(SPACING["outer_x"], SPACING["outer_y"]))
         outer.pack(fill="both", expand=True)
         header = ttk.Frame(outer)
         header.pack(fill="x", pady=(0, 18))
@@ -355,12 +603,13 @@ class ShelfAssistant(tk.Tk):
         self.profile_combo.pack(side="right", padx=(0, 18), pady=4)
         self.profile_combo.bind("<<ComboboxSelected>>", self._on_profile_selected)
         ttk.Label(header, text="方案", style="Hint.TLabel").pack(side="right", padx=(0, 6), pady=6)
-        ttk.Separator(outer).pack(fill="x", pady=(0, 18))
+        ttk.Separator(outer).pack(fill="x", pady=(0, SPACING["section_gap"]))
         self.pages = ttk.Frame(outer)
         self.pages.pack(fill="x")
         self.pages.columnconfigure(0, weight=1)
         self._profile_pages = {}
         self._profile_file_controls = {}
+        self._profile_path_entries = {}
         for label in PROFILE_LABELS:
             page = ttk.Frame(self.pages)
             page.grid(row=0, column=0, sticky="nsew")
@@ -372,6 +621,7 @@ class ShelfAssistant(tk.Tk):
             panel.grid(row=1, column=0, sticky="ew")
             panel.columnconfigure(1, weight=1)
             controls = []
+            self._profile_path_entries[label] = {}
             path_vars = self._profile_path_vars[label]
             self._file_row(panel, 0, "文件 A（源数据）", path_vars["source"], self._choose_source, "source", label, controls)
             self._file_row(panel, 1, "文件 B（目标文件）", path_vars["target"], self._choose_target, "target", label, controls)
@@ -386,57 +636,123 @@ class ShelfAssistant(tk.Tk):
         ]
         self.file_controls = []
 
-        self.req05_panel = ttk.Frame(outer)
+        self.req05_panel = ttk.LabelFrame(outer, text="支线 05 常量列")
         req05 = self._profile_req05_vars["支线 05"]
-        self.req05_controls = []
-        for column, (label_text, key) in enumerate((
-            ("Shipping Template ID", "shipping_template_id"),
-            ("Fulfillment Center ID", "fulfillment_center_id"),
-            ("Action Type", "action_type"),
-        )):
-            group = ttk.Frame(self.req05_panel)
-            group.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 8, 8 if column < 2 else 0))
-            self.req05_panel.columnconfigure(column, weight=1)
-            ttk.Label(group, text=label_text, style="Hint.TLabel").pack(anchor="w")
-            entry = ttk.Entry(group, textvariable=req05[key], width=8, foreground="#252b32")
-            entry.pack(fill="x", pady=(3, 0))
-            self.req05_controls.append(entry)
+        self.req05_labels, self.req05_controls = self._build_constant_grid(
+            self.req05_panel,
+            (
+                ("shipping_template_id", "Shipping Template ID"),
+                ("fulfillment_center_id", "Fulfillment Center ID"),
+                ("action_type", "Action Type"),
+            ),
+            req05,
+            passthrough_mousewheel=True,
+        )
 
+        self.req04_constants_panel = ttk.LabelFrame(outer, text="支线 04 常量列")
+        self.req04_constant_labels, self.req04_constant_controls = self._build_constant_grid(
+            self.req04_constants_panel,
+            tuple((key, label_text) for key, (_column, label_text) in REQ04_UNIT_FIELDS.items()),
+            self._req04_unit_vars,
+            passthrough_mousewheel=True,
+            tooltips={
+                key: f"{label_text}\nExcel 列：{column}\n留空则不写入该列"
+                for key, (column, label_text) in REQ04_UNIT_FIELDS.items()
+            },
+        )
+
+        self.mainline_constants_panel = ttk.LabelFrame(outer, text="主线 01 常量列")
+        self.mainline_constants_canvas = tk.Canvas(
+            self.mainline_constants_panel,
+            highlightthickness=0,
+            bg=PALETTE["canvas"],
+        )
+        constants_scrollbar = ttk.Scrollbar(
+            self.mainline_constants_panel,
+            orient="vertical",
+            command=self.mainline_constants_canvas.yview,
+        )
+        self.mainline_constants_canvas.configure(yscrollcommand=constants_scrollbar.set)
+        constants_scrollbar.pack(side="right", fill="y")
+        self.mainline_constants_canvas.pack(side="left", fill="both", expand=True)
+        self.mainline_constants_inner = ttk.Frame(self.mainline_constants_canvas)
+        self._mainline_constants_window = self.mainline_constants_canvas.create_window(
+            (0, 0), window=self.mainline_constants_inner, anchor="nw"
+        )
+        self.mainline_constants_inner.bind(
+            "<Configure>",
+            lambda _event: self.mainline_constants_canvas.configure(
+                scrollregion=self.mainline_constants_canvas.bbox("all")
+            ),
+        )
+        self.mainline_constants_canvas.bind(
+            "<Configure>",
+            lambda event: self.mainline_constants_canvas.itemconfigure(
+                self._mainline_constants_window, width=event.width
+            ),
+        )
+        self.mainline_constant_labels, self.mainline_constant_controls = self._build_constant_grid(
+            self.mainline_constants_inner,
+            tuple((key, label_text) for key, (_column, label_text) in MAINLINE_CONSTANT_FIELDS.items()),
+            self._mainline_constant_vars,
+            bind_mousewheel=True,
+            tooltips={
+                key: f"{MAINLINE_CONSTANT_HELP[key]}\nExcel 列：{column}\n留空则不写入该列"
+                for key, (column, _label_text) in MAINLINE_CONSTANT_FIELDS.items()
+            },
+        )
         self.row_mode_heading = ttk.Label(outer, text="导出范围", style="Section.TLabel")
         self.row_mode_heading.pack(anchor="w", pady=(18, 4))
-        options = ttk.Frame(outer)
-        options.pack(fill="x")
+        self.row_mode_options = ttk.Frame(outer)
+        self.row_mode_options.pack(fill="x")
         self.row_mode_buttons = []
         for value, label in (
             ("Visible", "仅可见行（跳过隐藏行）"),
             ("All", "全部数据行（包含隐藏行）"),
         ):
-            button = ttk.Radiobutton(options, text=label, variable=self.row_mode_var, value=value)
+            button = ttk.Radiobutton(self.row_mode_options, text=label, variable=self.row_mode_var,
+                                     value=value, cursor="hand2")
             button.pack(side="left", padx=(0, 24))
             self.row_mode_buttons.append(button)
 
-        bottom = ttk.Frame(outer)
-        bottom.pack(fill="x", pady=(18, 0))
-        self.run_button = ttk.Button(bottom, text="开始填充", style="Run.TButton", command=self.run_mapping)
+        self.bottom_bar = ttk.Frame(outer)
+        self.bottom_bar.pack(fill="x", pady=(18, 0))
+        self.run_button = ttk.Button(self.bottom_bar, text="开始填充", style="Run.TButton",
+                                     command=self.run_mapping, cursor="hand2")
         self.run_button.pack(side="right")
-        self.status_label = ttk.Label(bottom, textvariable=self.status_var, style="Hint.TLabel")
+        self.status_label = ttk.Label(self.bottom_bar, textvariable=self.status_var, style="Hint.TLabel")
         self.status_label.pack(side="left")
         self.progress = ttk.Progressbar(outer, mode="indeterminate", maximum=100)
         self.progress.pack(fill="x", pady=(10, 10))
-        log_toolbar = ttk.Frame(outer)
-        log_toolbar.pack(fill="x", pady=(0, 6))
-        ttk.Label(log_toolbar, text="处理记录", style="Section.TLabel").pack(side="left")
-        self.open_output_button = ttk.Button(log_toolbar, text="打开输出位置", command=self._open_output_location,
-                                             state="disabled")
+        self.log_toolbar = ttk.Frame(outer)
+        self.log_toolbar.pack(fill="x", pady=(0, 6))
+        self.mainline_constants_view_button = ttk.Button(
+            self.log_toolbar, text="常量列", command=lambda: self._show_active_detail("constants"), cursor="hand2"
+        )
+        self.mainline_log_view_button = ttk.Button(
+            self.log_toolbar, text="处理记录", command=lambda: self._show_active_detail("log"), cursor="hand2"
+        )
+        self.mainline_constants_count_label = ttk.Label(
+            self.log_toolbar, textvariable=self.mainline_constants_count_var, style="Hint.TLabel"
+        )
+        self.open_output_button = ttk.Button(self.log_toolbar, text="打开输出位置", command=self._open_output_location,
+                                             state="disabled", cursor="hand2")
         self.open_output_button.pack(side="right")
-        ttk.Label(outer, textvariable=self.summary_var, style="Hint.TLabel").pack(anchor="w", pady=(0, 8))
-        log_frame = ttk.Frame(outer)
-        log_frame.pack(fill="both", expand=True)
-        self.log = tk.Text(log_frame, height=5, width=1, state="disabled", bg="#ffffff", fg="#394552",
-                           font=("Microsoft YaHei UI", 10), relief="flat", wrap="word",
+        self.summary_label = ttk.Label(outer, textvariable=self.summary_var, style="Hint.TLabel")
+        self.summary_label.pack(anchor="w", pady=(0, 8))
+        self.log_frame = ttk.Frame(outer)
+        self.log_frame.pack(fill="both", expand=True)
+        self.log = tk.Text(self.log_frame, height=5, width=1, state="disabled", bg=PALETTE["surface"], fg="#394552",
+                           font=TYPO["body"], relief="flat", wrap="word", cursor="xterm",
                            padx=12, pady=10, spacing1=3, spacing3=3,
-                           highlightthickness=1, highlightbackground="#dce2e9")
-        scrollbar = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
+                           highlightthickness=1, highlightbackground=PALETTE["border_soft"])
+        self.log.tag_configure("timestamp", foreground="#8a96a3")
+        self.log.tag_configure("muted", foreground=PALETTE["muted"])
+        self.log.tag_configure("warning", foreground=PALETTE["warning"])
+        self.log.tag_configure("error", foreground=PALETTE["error"])
+        self.log.tag_configure("success", foreground=PALETTE["success"])
+        self.log.bind("<Control-c>", self._copy_log_selection)
+        scrollbar = ttk.Scrollbar(self.log_frame, orient="vertical", command=self.log.yview)
         self.log.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.log.pack(side="left", fill="both", expand=True)
@@ -446,11 +762,14 @@ class ShelfAssistant(tk.Tk):
         label_options = {"textvariable": label} if isinstance(label, tk.Variable) else {"text": label}
         ttk.Label(parent, **label_options).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=6)
         entry = ttk.Entry(parent, textvariable=variable, width=12,
-                          font=("Microsoft YaHei UI", 10), foreground="#252b32")
+                          font=TYPO["body"], foreground=PALETTE["text"])
         entry.grid(row=row, column=1, sticky="ew", pady=6)
         entry.xview_moveto(1)
-        button = ttk.Button(parent, text="浏览...", command=command)
+        button = ttk.Button(parent, text="浏览...", command=command, cursor="hand2")
         button.grid(row=row, column=2, padx=(10, 0), pady=6)
+        self._profile_path_entries[profile_label][kind] = entry
+        if kind == "output":
+            entry.bind("<Double-Button-1>", self._open_output_from_entry)
         if windnd is not None:
             try:
                 windnd.hook_dropfiles(
@@ -467,6 +786,137 @@ class ShelfAssistant(tk.Tk):
                 pass
         controls.extend((entry, button))
 
+    def _scroll_mainline_constants(self, event):
+        if event.delta:
+            self.mainline_constants_canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        return "break"
+
+    def _pass_constant_mousewheel(self, _event):
+        return None
+
+    def _show_field_tip(self, event, text):
+        self._hide_field_tip()
+        tip = tk.Toplevel(self)
+        tip.transient(self)
+        tip.wm_overrideredirect(True)
+        tip.configure(bg=PALETTE["heading"])
+        tk.Label(
+            tip,
+            text=text,
+            justify="left",
+            bg=PALETTE["heading"],
+            fg=PALETTE["surface"],
+            font=TYPO["body"],
+            padx=10,
+            pady=7,
+        ).pack()
+        tip.geometry(f"+{event.x_root + 12}+{event.y_root + 16}")
+        tip.lift()
+        self._field_tip = tip
+
+    def _hide_field_tip(self, _event=None):
+        if self._field_tip is not None:
+            try:
+                self._field_tip.destroy()
+            except tk.TclError:
+                pass
+            self._field_tip = None
+
+    def _run_from_shortcut(self, _event=None):
+        if not self.running:
+            self.run_mapping()
+        return "break"
+
+    def _copy_log_selection(self, _event=None):
+        try:
+            selected = self.log.get("sel.first", "sel.last")
+        except tk.TclError:
+            return "break"
+        self.clipboard_clear()
+        self.clipboard_append(selected)
+        return "break"
+
+    def _set_mainline_detail_layout(self, show_constants):
+        compact_widgets = (
+            self.pages,
+            self.row_mode_heading,
+            self.row_mode_options,
+            self.bottom_bar,
+            self.progress,
+            self.summary_label,
+        )
+        if show_constants:
+            for widget in compact_widgets:
+                widget.pack_forget()
+            return
+        if not self.row_mode_heading.winfo_manager():
+            self.pages.pack(fill="x", before=self.log_toolbar)
+            self.row_mode_heading.pack(anchor="w", pady=(18, 4), before=self.log_toolbar)
+            self.row_mode_options.pack(fill="x", before=self.log_toolbar)
+            self.bottom_bar.pack(fill="x", pady=(18, 0), before=self.log_toolbar)
+            self.progress.pack(fill="x", pady=(10, 10), before=self.log_toolbar)
+        if not self.summary_label.winfo_manager():
+            self.summary_label.pack(anchor="w", pady=(0, 8), before=self.log_frame)
+
+    def _show_mainline_detail(self, mode, persist=True):
+        if mode not in {"constants", "log"}:
+            mode = "log"
+        if persist:
+            self._mainline_detail_mode_pref = mode
+        self._mainline_detail_mode = mode
+        if not hasattr(self, "log_frame"):
+            return
+        show_constants = self._active_profile_label == PROFILE_KEYS["Mainline"] and mode == "constants"
+        self._set_mainline_detail_layout(show_constants)
+        if show_constants:
+            self.mainline_constants_panel.place(in_=self.log_frame, x=0, y=0, relwidth=1, relheight=1)
+            self.mainline_constants_panel.lift()
+        else:
+            self.mainline_constants_panel.place_forget()
+        self._update_mainline_constants_count()
+
+    def _show_req05_detail(self, mode, persist=True):
+        if mode not in {"constants", "log"}:
+            mode = "log"
+        if persist:
+            self._req05_detail_mode_pref = mode
+        self._req05_detail_mode = mode
+        if not hasattr(self, "log_frame"):
+            return
+        show_constants = self._active_profile_label == "支线 05" and mode == "constants"
+        self._set_mainline_detail_layout(show_constants)
+        if show_constants:
+            self.req05_panel.place(in_=self.log_frame, x=0, y=0, relwidth=1, relheight=1)
+            self.req05_panel.lift()
+        else:
+            self.req05_panel.place_forget()
+        self._update_req05_constants_count()
+
+    def _show_req04_detail(self, mode, persist=True):
+        if mode not in {"constants", "log"}:
+            mode = "log"
+        if persist:
+            self._req04_detail_mode_pref = mode
+        self._req04_detail_mode = mode
+        if not hasattr(self, "log_frame"):
+            return
+        show_constants = self._active_profile_label == "支线 04" and mode == "constants"
+        self._set_mainline_detail_layout(show_constants)
+        if show_constants:
+            self.req04_constants_panel.place(in_=self.log_frame, x=0, y=0, relwidth=1, relheight=1)
+            self.req04_constants_panel.lift()
+        else:
+            self.req04_constants_panel.place_forget()
+        self._update_req04_constants_count()
+
+    def _show_active_detail(self, mode, persist=True):
+        if self._active_profile_label == "主线 01":
+            self._show_mainline_detail(mode, persist=persist)
+        elif self._active_profile_label == "支线 04":
+            self._show_req04_detail(mode, persist=persist)
+        elif self._active_profile_label == "支线 05":
+            self._show_req05_detail(mode, persist=persist)
+
     def _show_profile_page(self, label):
         if self.running and label != self._active_profile_label:
             return False
@@ -478,11 +928,41 @@ class ShelfAssistant(tk.Tk):
         if hasattr(self, "_profile_pages"):
             self._profile_pages[label].tkraise()
             self.file_controls = self._profile_file_controls[label]
+        is_mainline = label == PROFILE_KEYS["Mainline"]
+        is_req04 = label == PROFILE_KEYS["Req04"]
+        is_req05 = label == PROFILE_KEYS["Req05"]
+        if hasattr(self, "mainline_constants_panel") and not is_mainline:
+            self._show_mainline_detail("log", persist=False)
         if hasattr(self, "req05_panel"):
-            if label == "支线 05":
-                self.req05_panel.pack(fill="x", pady=(12, 0), before=self.row_mode_heading)
-            else:
-                self.req05_panel.pack_forget()
+            if not is_req05:
+                self._show_req05_detail("log", persist=False)
+            self.req05_panel.place_forget()
+        if hasattr(self, "req04_constants_panel"):
+            if not is_req04:
+                self._show_req04_detail("log", persist=False)
+            self.req04_constants_panel.place_forget()
+        if hasattr(self, "mainline_constants_panel"):
+            self.mainline_constants_panel.pack_forget()
+            for button in (self.mainline_constants_view_button, self.mainline_log_view_button):
+                button.pack_forget()
+            self.mainline_constants_count_label.pack_forget()
+            for button in (self.mainline_constants_view_button, self.mainline_log_view_button):
+                if is_mainline or is_req04 or is_req05:
+                    button.pack(side="left", padx=(10, 0))
+            if is_mainline or is_req04 or is_req05:
+                count_var = (
+                    self.mainline_constants_count_var if is_mainline else
+                    self.req04_constants_count_var if is_req04 else
+                    self.req05_constants_count_var
+                )
+                self.mainline_constants_count_label.configure(textvariable=count_var)
+                self.mainline_constants_count_label.pack(side="left", padx=(10, 0))
+            if is_mainline:
+                self._show_mainline_detail(self._mainline_detail_mode_pref, persist=False)
+            elif is_req04:
+                self._show_req04_detail(self._req04_detail_mode_pref, persist=False)
+            elif is_req05:
+                self._show_req05_detail(self._req05_detail_mode_pref, persist=False)
         if hasattr(self, "open_output_button"):
             self.last_output = self._profile_last_outputs[label]
             state = "normal" if self.last_output is not None else "disabled"
@@ -605,6 +1085,18 @@ class ShelfAssistant(tk.Tk):
         except OSError as exc:
             messagebox.showerror("无法打开输出位置", str(exc), parent=self)
 
+    def _open_output_from_entry(self, _event=None):
+        if self.running:
+            return "break"
+        try:
+            candidate = Path(self.output_var.get().strip()).resolve()
+        except (OSError, ValueError):
+            return "break"
+        if candidate.is_file():
+            self.last_output = candidate
+            self._open_output_location()
+        return "break"
+
     def _choose_source(self):
         path = filedialog.askopenfilename(
             title="选择文件 A",
@@ -696,8 +1188,20 @@ class ShelfAssistant(tk.Tk):
             self._show_profile_page(label)
 
     def _write_log(self, text):
+        if text.startswith(("错误：", "失败阶段：")):
+            message_tag = "error"
+        elif text.startswith("警告："):
+            message_tag = "warning"
+        elif text.startswith("跳过："):
+            message_tag = "muted"
+        elif text.startswith(("映射完成", "处理完成", "输出文件：")):
+            message_tag = "success"
+        else:
+            message_tag = None
         self.log.configure(state="normal")
-        self.log.insert("end", f"{datetime.now():%H:%M:%S}  {text}\n")
+        self.log.insert("end", f"{datetime.now():%H:%M:%S}  ", "timestamp")
+        self.log.insert("end", text, message_tag or ())
+        self.log.insert("end", "\n")
         self.log.see("end")
         self.log.configure(state="disabled")
 
@@ -706,6 +1210,9 @@ class ShelfAssistant(tk.Tk):
             return
         if self._active_profile_label == "支线 05":
             for variable in self._profile_req05_vars["支线 05"].values():
+                variable.set(variable.get().strip())
+        elif self._active_profile_label == "主线 01":
+            for variable in self._mainline_constant_vars.values():
                 variable.set(variable.get().strip())
         self._save_paths()
         source = Path(self.source_var.get().strip())
@@ -727,14 +1234,6 @@ class ShelfAssistant(tk.Tk):
         if self._active_profile_label == "支线 05":
             if target.suffix.lower() != ".xlsx" or effective_output.suffix.lower() != ".xlsx":
                 messagebox.showwarning("输出格式不支持", "支线 05 的文件 B 和输出必须使用 .xlsx 格式。")
-                return
-            req05_values = [
-                self.shipping_template_var.get().strip(),
-                self.fulfillment_center_var.get().strip(),
-                self.action_type_var.get().strip(),
-            ]
-            if not all(req05_values):
-                messagebox.showwarning("缺少支线 05 参数", "请填写 Shipping Template ID、Fulfillment Center ID 和 Action Type。")
                 return
         if effective_output.resolve() in (target.resolve(), source.resolve()):
             messagebox.showwarning("输出路径无效", "输出文件不能覆盖文件 A 或文件 B。")
@@ -762,6 +1261,12 @@ class ShelfAssistant(tk.Tk):
             control.configure(state="disabled")
         for control in self.req05_controls:
             control.configure(state="disabled")
+        for control in self.req04_constant_controls:
+            control.configure(state="disabled")
+        for control in self.mainline_constant_controls:
+            control.configure(state="disabled")
+        for control in (self.mainline_constants_view_button, self.mainline_log_view_button):
+            control.configure(state="disabled")
         self.profile_combo.configure(state="disabled")
         row_mode = self.row_mode_var.get()
         for button in self.row_mode_buttons:
@@ -783,6 +1288,17 @@ class ShelfAssistant(tk.Tk):
                 "fulfillment_center_id": self.fulfillment_center_var.get().strip(),
                 "action_type": self.action_type_var.get().strip(),
             })
+        elif profile == "Req04":
+            worker_kwargs["req04_unit_constants"] = {
+                key: variable.get().strip()
+                for key, variable in self._req04_unit_vars.items()
+            }
+        elif profile == "Mainline":
+            worker_kwargs["mainline_constants"] = {
+                key: variable.get().strip()
+                for key, variable in self._mainline_constant_vars.items()
+            }
+        self._show_active_detail("log", persist=False)
         threading.Thread(
             target=self._run_worker,
             args=(source, target, output, row_mode, profile, output_mode),
@@ -792,7 +1308,8 @@ class ShelfAssistant(tk.Tk):
 
     def _run_worker(self, source, target, output, row_mode="Visible", profile="Mainline",
                     output_mode="Replace", output_exists=True, shipping_template_id="",
-                    fulfillment_center_id="", action_type=""):
+                    fulfillment_center_id="", action_type="", mainline_constants=None,
+                    req04_unit_constants=None):
         command = [
             "powershell.exe",
             "-NoProfile",
@@ -819,6 +1336,12 @@ class ShelfAssistant(tk.Tk):
                 "-FulfillmentCenterId", fulfillment_center_id,
                 "-ActionType", action_type,
             ])
+        elif profile == "Req04" and req04_unit_constants:
+            constants_json = json.dumps(req04_unit_constants, ensure_ascii=False).encode("utf-8")
+            command.extend(["-Req04UnitConstantsBase64", base64.b64encode(constants_json).decode("ascii")])
+        elif profile == "Mainline" and mainline_constants:
+            constants_json = json.dumps(mainline_constants, ensure_ascii=False).encode("utf-8")
+            command.extend(["-MainlineConstantsBase64", base64.b64encode(constants_json).decode("ascii")])
         try:
             completed = subprocess.run(
                 command,
@@ -852,6 +1375,12 @@ class ShelfAssistant(tk.Tk):
         for control in self.all_file_controls:
             control.configure(state="normal")
         for control in self.req05_controls:
+            control.configure(state="normal")
+        for control in self.req04_constant_controls:
+            control.configure(state="normal")
+        for control in self.mainline_constant_controls:
+            control.configure(state="normal")
+        for control in (self.mainline_constants_view_button, self.mainline_log_view_button):
             control.configure(state="normal")
         self.profile_combo.configure(state="readonly")
         self._update_row_mode_controls()

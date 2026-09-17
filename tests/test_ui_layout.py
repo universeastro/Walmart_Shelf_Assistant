@@ -1,3 +1,5 @@
+import base64
+import json
 import sys
 import tempfile
 import tkinter as tk
@@ -15,12 +17,28 @@ class UILayoutTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.window = ShelfAssistant(settings_path=Path(self.temp.name) / "settings.json")
-        self.addCleanup(self.window.destroy)
+        self.addCleanup(self._close_window)
+        # Layout checks need a mapped window, but it does not need to interrupt
+        # the desktop while the test suite is running.
+        self.window.geometry("+4000+4000")
         self.window.update()
 
+    def _close_window(self):
+        try:
+            exists = self.window.winfo_exists()
+        except tk.TclError:
+            return
+        if exists:
+            # Test cases deliberately exercise internal close-state guards. Use
+            # Tk's implementation here so a failed assertion cannot strand a
+            # visible root window by leaving _closing set to True.
+            tk.Tk.destroy(self.window)
+
     def test_controls_fit_at_supported_sizes(self):
-        for profile in ("主线 01", "支线 02", "支线 03", "支线 04"):
+        for profile in ("主线 01", "支线 02", "支线 03", "支线 04", "支线 05"):
             self.window.profile_var.set(profile)
+            if profile in {"支线 04", "支线 05"}:
+                self.window.mainline_log_view_button.invoke()
             for size in ("720x620", "880x680", "1100x800"):
                 with self.subTest(profile=profile, size=size):
                     self.window.geometry(size)
@@ -47,6 +65,58 @@ class UILayoutTests(unittest.TestCase):
             self.assertEqual(actual["family"].lower(), "microsoft yahei ui")
             self.assertEqual(actual["size"], 10)
 
+    def test_constant_views_share_mainline_two_column_grid(self):
+        layouts = (
+            (
+                self.window.mainline_constants_inner,
+                self.window.mainline_constant_labels,
+                self.window.mainline_constant_controls,
+            ),
+            (
+                self.window.req04_constants_panel,
+                self.window.req04_constant_labels,
+                self.window.req04_constant_controls,
+            ),
+            (
+                self.window.req05_panel,
+                self.window.req05_labels,
+                self.window.req05_controls,
+            ),
+        )
+        expected_height = self.window.mainline_constant_controls[0].winfo_reqheight()
+        for parent, labels, controls in layouts:
+            with self.subTest(parent=str(parent)):
+                self.assertEqual(parent.columnconfigure(1)["weight"], 1)
+                self.assertEqual(parent.columnconfigure(3)["weight"], 1)
+                self.assertEqual(len(labels), len(controls))
+                for index, (label, control) in enumerate(zip(labels, controls)):
+                    row, side = divmod(index, 2)
+                    self.assertEqual(int(label.grid_info()["row"]), row)
+                    self.assertEqual(int(label.grid_info()["column"]), side * 2)
+                    self.assertEqual(int(control.grid_info()["row"]), row)
+                    self.assertEqual(int(control.grid_info()["column"]), side * 2 + 1)
+                    self.assertEqual(str(control["style"]), "Constant.TEntry")
+                    self.assertEqual(control.winfo_reqheight(), expected_height)
+
+    def test_req04_and_req05_constant_grids_fit_minimum_window(self):
+        for profile, labels, controls in (
+            ("支线 04", self.window.req04_constant_labels, self.window.req04_constant_controls),
+            ("支线 05", self.window.req05_labels, self.window.req05_controls),
+        ):
+            with self.subTest(profile=profile):
+                self.window.profile_var.set(profile)
+                self.window.mainline_constants_view_button.invoke()
+                self.window.geometry("720x620")
+                self.window.update()
+                for widget in labels + controls:
+                    self.assertTrue(widget.winfo_viewable())
+                    left = widget.winfo_rootx() - self.window.winfo_rootx()
+                    top = widget.winfo_rooty() - self.window.winfo_rooty()
+                    self.assertGreaterEqual(left, 0)
+                    self.assertGreaterEqual(top, 0)
+                    self.assertLessEqual(left + widget.winfo_width(), self.window.winfo_width())
+                    self.assertLessEqual(top + widget.winfo_height(), self.window.winfo_height())
+
     def test_busy_controls_and_failure_recovery(self):
         for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
             path = Path(self.temp.name) / name
@@ -68,8 +138,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertIn("readonly", self.window.profile_combo.state())
 
     def test_worker_finish_is_ignored_after_window_close(self):
-        self.window._closing = True
-        with patch.object(self.window, "after") as after:
+        with patch.object(self.window, "_closing", True), patch.object(self.window, "after") as after:
             self.window._schedule_finish({"success": True}, 0, "Replace", False)
         after.assert_not_called()
 
@@ -240,6 +309,82 @@ class UILayoutTests(unittest.TestCase):
             self.assertEqual(entry.bind("<Enter>"), "")
         self.assertFalse(hasattr(self.window, "_schedule_path_tip"))
 
+    def test_missing_paths_use_existing_entries_as_indicators(self):
+        entries = self.window._profile_path_entries["主线 01"]
+        self.assertTrue(all(str(entry["style"]) == "Missing.TEntry" for entry in entries.values()))
+        for name, variable in (
+            ("a.xls", self.window.source_var),
+            ("b.xlsx", self.window.target_var),
+            ("out.xlsx", self.window.output_var),
+        ):
+            variable.set(str(Path(self.temp.name) / name))
+        self.window.update_idletasks()
+        self.assertEqual(self.window.status_var.get(), "就绪")
+        self.assertTrue(all(str(entry["style"]) == "TEntry" for entry in entries.values()))
+        self.window.target_var.set("")
+        self.window.update_idletasks()
+        self.assertIn("请选择", self.window.status_var.get())
+        self.assertEqual(str(entries["target"]["style"]), "Missing.TEntry")
+
+    def test_constant_help_and_wheel_bindings_are_scoped(self):
+        for label in self.window.mainline_constant_labels + self.window.req04_constant_labels:
+            self.assertNotEqual(label.bind("<Enter>"), "")
+            self.assertNotEqual(label.bind("<Leave>"), "")
+        for entry in self.window.req04_constant_controls + self.window.req05_controls:
+            self.assertNotEqual(entry.bind("<MouseWheel>"), "")
+        self.assertIsNone(self.window._pass_constant_mousewheel(SimpleNamespace(delta=120)))
+
+        self.window._show_field_tip(SimpleNamespace(x_root=20, y_root=30), "品牌名称\nExcel 列：I\n留空则不写入该列")
+        self.window.update_idletasks()
+        self.assertIsNotNone(self.window._field_tip)
+        tip_label = self.window._field_tip.winfo_children()[0]
+        self.assertIn("Excel 列：I", tip_label.cget("text"))
+        self.window._hide_field_tip()
+        self.assertIsNone(self.window._field_tip)
+
+    def test_control_return_runs_from_constant_view_and_respects_running_guard(self):
+        self.assertNotEqual(self.window.bind("<Control-Return>"), "")
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update_idletasks()
+        self.assertFalse(self.window.run_button.winfo_viewable())
+        for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
+            path = Path(self.temp.name) / name
+            path.touch()
+            variable.set(str(path))
+        self.window.output_var.set(str(Path(self.temp.name) / "out.xlsx"))
+        with patch("app.threading.Thread") as worker, patch.object(self.window.progress, "start"):
+            self.assertEqual(self.window._run_from_shortcut(), "break")
+        worker.return_value.start.assert_called_once()
+        self.assertTrue(self.window.running)
+        self.assertFalse(self.window.mainline_constants_panel.winfo_ismapped())
+        with patch.object(self.window, "run_mapping") as run:
+            self.window._run_from_shortcut()
+        run.assert_not_called()
+        with patch("app.messagebox.showerror"):
+            self.window._finish({"success": False, "message": "test cleanup"}, 1)
+
+    def test_log_messages_keep_text_and_receive_semantic_tags(self):
+        for text in ("警告：检查数据", "错误：处理失败", "映射完成。"):
+            self.window._write_log(text)
+        actual = self.window.log.get("1.0", "end")
+        self.assertIn("警告：检查数据", actual)
+        self.assertIn("错误：处理失败", actual)
+        self.assertIn("映射完成。", actual)
+        self.assertEqual(str(self.window.log["state"]), "disabled")
+        for tag in ("timestamp", "warning", "error", "success"):
+            self.assertTrue(self.window.log.tag_ranges(tag), tag)
+
+    def test_output_entry_double_click_opens_existing_location(self):
+        output = Path(self.temp.name) / "result.xlsx"
+        output.touch()
+        self.window.output_var.set(str(output))
+        output_entry = self.window._profile_path_entries["主线 01"]["output"]
+        self.assertNotEqual(output_entry.bind("<Double-Button-1>"), "")
+        with patch("app.os.startfile", create=True) as open_folder:
+            self.assertEqual(self.window._open_output_from_entry(), "break")
+        open_folder.assert_called_once_with(str(output.parent))
+        self.assertEqual(self.window.last_output, output.resolve())
+
     def test_drop_parses_windows_paths_and_rejects_multiple_files(self):
         paths = self.window._parse_drop_paths("{C:/folder with spaces/a.xls} C:/b.xlsx")
         self.assertEqual(paths, [Path("C:/folder with spaces/a.xls"), Path("C:/b.xlsx")])
@@ -407,6 +552,15 @@ class UILayoutTests(unittest.TestCase):
 
     def test_req04_allows_row_mode_selection_and_uses_target_extension(self):
         self.window.profile_var.set("支线 04")
+        self.window.update_idletasks()
+        self.assertFalse(self.window.req04_constants_panel.winfo_ismapped())
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update_idletasks()
+        self.assertTrue(self.window.req04_constants_panel.winfo_ismapped())
+        self.assertTrue(all(control.winfo_viewable() for control in self.window.req04_constant_controls))
+        self.assertTrue(self.window.mainline_constants_count_label.winfo_viewable())
+        self.assertEqual(self.window.req04_constants_count_var.get(), "已填 0/4")
+        self.window.mainline_log_view_button.invoke()
         self.assertEqual(self.window.row_mode_var.get(), "Visible")
         for button in self.window.row_mode_buttons:
             self.assertNotIn("disabled", button.state())
@@ -432,8 +586,18 @@ class UILayoutTests(unittest.TestCase):
         args = worker.call_args.kwargs["args"]
         self.assertEqual(args[3], "All")
         self.assertEqual(args[4], "Req04")
+        self.assertTrue(all("disabled" in control.state() for control in self.window.req04_constant_controls))
+        self.assertTrue(all(
+            "disabled" in control.state()
+            for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
+        ))
         with patch("app.messagebox.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
+        self.assertTrue(all("disabled" not in control.state() for control in self.window.req04_constant_controls))
+        self.assertTrue(all(
+            "disabled" not in control.state()
+            for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
+        ))
 
     def test_req04_rejects_output_extension_mismatch_before_starting(self):
         self.window.profile_var.set("支线 04")
@@ -475,29 +639,94 @@ class UILayoutTests(unittest.TestCase):
             self.window.completion_dialog = None
         self.assertIn("警告：SKU X: bad number", self.window.log.get("1.0", "end"))
 
-    def test_req05_requires_parameters_and_passes_trimmed_worker_contract(self):
+    def test_req04_constants_are_counted_and_passed_as_json(self):
+        self.window.profile_var.set("支线 04")
+        self.window._req04_unit_vars["AssembledProductDepthUnit"].set(" in ")
+        self.window._req04_unit_vars["AssembledProductWeightUnit"].set(" lb ")
+        self.window.update_idletasks()
+        self.assertEqual(self.window.req04_constants_count_var.get(), "已填 2/4")
+        self.assertFalse(self.window.req04_constants_panel.winfo_ismapped())
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update_idletasks()
+        self.assertTrue(self.window.req04_constants_panel.winfo_ismapped())
+        self.window.mainline_log_view_button.invoke()
+        self.window.update_idletasks()
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
+
+        completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
+        constants = {"AssembledProductDepthUnit": "in", "AssembledProductWeightUnit": "lb"}
+        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+            self.window._run_worker(
+                Path("a.xls"), Path("b.xlsx"), Path("out.xlsx"), "Visible", "Req04", "Replace",
+                req04_unit_constants=constants,
+            )
+        command = run.call_args.args[0]
+        encoded = command[command.index("-Req04UnitConstantsBase64") + 1]
+        payload = json.loads(base64.b64decode(encoded).decode("utf-8"))
+        self.assertEqual(payload, constants)
+
+    def test_req05_allows_empty_parameters_and_passes_trimmed_worker_contract(self):
         self.window.profile_var.set("支线 05")
+        self.window.update_idletasks()
+        self.assertFalse(self.window.req05_panel.winfo_ismapped())
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update_idletasks()
+        self.assertTrue(self.window.req05_panel.winfo_ismapped())
+        self.assertTrue(all(control.winfo_viewable() for control in self.window.req05_controls))
+        self.assertTrue(self.window.mainline_constants_view_button.winfo_ismapped())
+        self.assertTrue(self.window.mainline_constants_count_label.winfo_viewable())
+        self.assertEqual(self.window.req05_constants_count_var.get(), "已填 0/3")
         for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
             path = Path(self.temp.name) / name
             path.touch()
             variable.set(str(path))
         self.window.output_var.set(str(Path(self.temp.name) / "out.xlsx"))
 
-        with patch("app.messagebox.showwarning") as warning, patch("app.threading.Thread") as worker:
+        self.window._refresh_ready_status()
+        self.assertEqual(self.window.status_var.get(), "就绪")
+        with patch("app.messagebox.showwarning") as warning, patch("app.threading.Thread") as worker, patch.object(
+            self.window.progress, "start"
+        ):
             self.window.run_mapping()
-        warning.assert_called_once()
-        worker.assert_not_called()
+        warning.assert_not_called()
+        worker.assert_called_once()
+        empty_kwargs = worker.call_args.kwargs["kwargs"]
+        self.assertEqual(empty_kwargs["shipping_template_id"], "")
+        self.assertEqual(empty_kwargs["fulfillment_center_id"], "")
+        self.assertEqual(empty_kwargs["action_type"], "")
+        with patch("app.messagebox.showerror"):
+            self.window._finish({"success": False, "message": "test cleanup"}, 1)
 
         self.window.shipping_template_var.set("  ship-1  ")
         self.window.fulfillment_center_var.set(" center-2 ")
         self.window.action_type_var.set(" Add ")
+        self.window.update_idletasks()
+        self.assertEqual(self.window.req05_constants_count_var.get(), "已填 3/3")
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update_idletasks()
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "TButton")
+        self.window.mainline_log_view_button.invoke()
+        self.window.update_idletasks()
+        self.assertFalse(self.window.req05_panel.winfo_ismapped())
+        self.assertTrue(self.window.pages.winfo_ismapped())
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update_idletasks()
         with patch("app.threading.Thread") as worker, patch.object(self.window.progress, "start"):
             self.window.run_mapping()
         kwargs = worker.call_args.kwargs["kwargs"]
         self.assertEqual(kwargs["shipping_template_id"], "ship-1")
         self.assertEqual(kwargs["fulfillment_center_id"], "center-2")
         self.assertEqual(kwargs["action_type"], "Add")
+        self.assertEqual(self.window._req05_detail_mode_pref, "constants")
+        self.assertEqual(self.window._req05_detail_mode, "log")
+        self.assertFalse(self.window.req05_panel.winfo_ismapped())
         self.assertTrue(all("disabled" in control.state() for control in self.window.req05_controls))
+        self.assertTrue(all(
+            "disabled" in control.state()
+            for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
+        ))
         with patch("app.messagebox.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
 
@@ -513,6 +742,77 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(command[command.index("-ShippingTemplateId") + 1], "ship")
         self.assertEqual(command[command.index("-FulfillmentCenterId") + 1], "center")
         self.assertEqual(command[command.index("-ActionType") + 1], "Add")
+
+    def test_mainline_constants_are_scoped_counted_and_passed_as_json(self):
+        self.window.mainline_constant_vars["BrandName"].set("  Brand X  ")
+        self.window.mainline_constant_vars["InventoryQuantity"].set(" 12 ")
+        self.window.update_idletasks()
+        self.assertEqual(self.window.mainline_constants_count_var.get(), "已填 2/22")
+        self.assertFalse(self.window.mainline_constants_panel.winfo_ismapped())
+        self.assertTrue(self.window.mainline_constants_view_button.winfo_ismapped())
+        self.assertTrue(self.window.mainline_constants_count_label.winfo_ismapped())
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update_idletasks()
+        self.assertTrue(self.window.mainline_constants_panel.winfo_ismapped())
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "TButton")
+
+        for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
+            path = Path(self.temp.name) / name
+            path.touch()
+            variable.set(str(path))
+        self.window.output_var.set(str(Path(self.temp.name) / "out.xlsx"))
+        with patch("app.threading.Thread") as worker, patch.object(self.window.progress, "start"):
+            self.window.run_mapping()
+        constants = worker.call_args.kwargs["kwargs"]["mainline_constants"]
+        self.assertEqual(constants["BrandName"], "Brand X")
+        self.assertEqual(constants["InventoryQuantity"], "12")
+        self.assertTrue(all("disabled" in control.state() for control in self.window.mainline_constant_controls))
+        self.assertFalse(self.window.mainline_constants_panel.winfo_ismapped())
+        self.assertTrue(all(
+            "disabled" in control.state()
+            for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
+        ))
+        with patch("app.messagebox.showerror"):
+            self.window._finish({"success": False, "message": "test cleanup"}, 1)
+        settings = json.loads((Path(self.temp.name) / "settings.json").read_text(encoding="utf-8"))
+        self.assertNotIn("req05_detail_mode", settings["profiles"]["Req05"])
+        self.assertEqual(self.window._mainline_detail_mode_pref, "constants")
+        self.assertEqual(self.window._mainline_detail_mode, "log")
+        settings = json.loads((Path(self.temp.name) / "settings.json").read_text(encoding="utf-8"))
+        self.assertNotIn("mainline_detail_mode", settings["profiles"]["Mainline"])
+        self.assertTrue(all(
+            "disabled" not in control.state()
+            for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
+        ))
+
+        self.window.profile_var.set("支线 02")
+        self.window.update_idletasks()
+        self.assertFalse(self.window.mainline_constants_panel.winfo_ismapped())
+        self.assertFalse(self.window.mainline_constants_view_button.winfo_ismapped())
+
+    def test_mainline_constants_view_uses_most_of_the_minimum_window(self):
+        self.window.geometry("720x620")
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+        visible_ratio = (
+            self.window.mainline_constants_canvas.winfo_height()
+            / self.window.mainline_constants_inner.winfo_reqheight()
+        )
+        self.assertGreaterEqual(visible_ratio, 8 / 11)
+
+    def test_mainline_worker_adds_constant_json_parameter(self):
+        completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
+        constants = {"BrandName": "Brand X", "InventoryQuantity": "12"}
+        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+            self.window._run_worker(
+                Path("a.xls"), Path("b.xlsx"), Path("out.xlsx"), "Visible", "Mainline", "Replace",
+                mainline_constants=constants,
+            )
+        command = run.call_args.args[0]
+        encoded = command[command.index("-MainlineConstantsBase64") + 1]
+        payload = json.loads(base64.b64decode(encoded).decode("utf-8"))
+        self.assertEqual(payload, constants)
 
 
 if __name__ == "__main__":

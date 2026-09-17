@@ -13,6 +13,8 @@
     [string]$RowMode = 'Visible',
     [ValidateSet('Replace', 'AppendExisting')]
     [string]$OutputMode = 'Replace',
+    [string]$MainlineConstantsBase64 = '',
+    [string]$Req04UnitConstantsBase64 = '',
     [string]$ShippingTemplateId = '',
     [string]$FulfillmentCenterId = '',
     [string]$ActionType = ''
@@ -205,6 +207,37 @@ function Find-Req05SourceColumn($Worksheet) {
     } finally {
         [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
     }
+}
+
+function Find-Req05SourceSheet($Workbook) {
+    $named = $null
+    try { $named = $Workbook.Worksheets.Item('Sheet0') } catch {}
+    if ($null -ne $named) { return $named }
+
+    $worksheetNames = New-Object System.Collections.Generic.List[string]
+    $candidateNames = New-Object System.Collections.Generic.List[string]
+    for ($index = 1; $index -le $Workbook.Worksheets.Count; $index++) {
+        $worksheet = $Workbook.Worksheets.Item($index)
+        try {
+            $name = [string]$worksheet.Name
+            $worksheetNames.Add($name)
+            if ($null -ne (Find-Req05SourceColumn $worksheet)) {
+                $candidateNames.Add($name)
+            }
+        } finally {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
+        }
+    }
+
+    $actual = ($worksheetNames | ForEach-Object { '“' + $_ + '”' }) -join '、'
+    if ($candidateNames.Count -eq 0) {
+        throw ('支线 Req05 文件 A 未找到包含“自定义SKU”或“自定义”表头的源工作表。实际工作表：{0}' -f $actual)
+    }
+    if ($candidateNames.Count -gt 1) {
+        $candidates = ($candidateNames | ForEach-Object { '“' + $_ + '”' }) -join '、'
+        throw ('支线 Req05 文件 A 有多个源工作表包含“自定义SKU”或“自定义”表头，无法安全选择：{0}' -f $candidates)
+    }
+    return $Workbook.Worksheets.Item($candidateNames[0])
 }
 
 function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
@@ -554,6 +587,31 @@ function Find-TargetColumn($TargetColumns, [string[]]$LeafNames, [string[]]$Path
     return $null
 }
 
+function Find-MainlineConstantTargetColumn($TargetColumns, [string]$LeafName, [string]$Path = '', [int]$Occurrence = 1, [string]$FallbackLetter = '') {
+    $wantedLeaf = Normalize-Text $LeafName
+    $wantedPath = Normalize-Text $Path
+    $candidates = @($TargetColumns.GetEnumerator() |
+        Where-Object {
+            $_.Value.Leaf -eq $wantedLeaf -and
+            (-not $wantedPath -or (
+                (Normalize-Text $_.Value.Path) -like "*$wantedPath*" -or
+                (($wantedPath -split ' > ' | Where-Object { $_ }) | ForEach-Object {
+                    (Normalize-Text $_.Value.Path) -like "*$_*"
+                } | Where-Object { $_ }).Count -gt 0
+            ))
+        } |
+        Sort-Object { [int]$_.Value.Column })
+    if ($Occurrence -lt 1 -or $Occurrence -gt $candidates.Count) {
+        if ($FallbackLetter) {
+            $fallbackNumber = Get-ColumnNumber $FallbackLetter
+            $fallback = $TargetColumns[$fallbackNumber]
+            if ($null -ne $fallback -and $fallback.Leaf -eq $wantedLeaf) { return $fallback }
+        }
+        return $null
+    }
+    return $candidates[$Occurrence - 1].Value
+}
+
 function Get-LastRecordRow($Worksheet, [int]$DataStart) {
     $used = $Worksheet.UsedRange
     $constants = $null
@@ -670,6 +728,29 @@ function Convert-Req04Value([object]$Value) {
     if (-not $text) {
         return [pscustomobject]@{ Value = ''; Converted = $true }
     }
+    $number = [double]0
+    if ([double]::TryParse(
+        $text,
+        [Globalization.NumberStyles]::Float,
+        [Globalization.CultureInfo]::InvariantCulture,
+        [ref]$number
+    ) -and -not [double]::IsNaN($number) -and -not [double]::IsInfinity($number)) {
+        return [pscustomobject]@{ Value = $number; Converted = $true }
+    }
+    return [pscustomobject]@{ Value = $Value; Converted = $false }
+}
+
+function Convert-MainlineConstantValue([object]$Value, [string]$ValueType) {
+    if ($null -eq $Value) { return [pscustomobject]@{ Value = ''; Converted = $true } }
+    $text = [string]$Value
+    if ($ValueType -eq 'Text') {
+        return [pscustomobject]@{ Value = $text; Converted = $true }
+    }
+    if ($Value -isnot [string]) {
+        return [pscustomobject]@{ Value = $Value; Converted = $true }
+    }
+    $text = $text.Trim()
+    if (-not $text) { return [pscustomobject]@{ Value = ''; Converted = $true } }
     $number = [double]0
     if ([double]::TryParse(
         $text,
@@ -856,6 +937,8 @@ $sourceUnitsUsed = $null
 $sourcePriceUsed = $null
 $workingTargetPath = $null
 $applicationOptimized = $false
+$mainlineConstantInput = @{}
+$req04UnitInput = @{}
 $stage = '检查输出路径'
 $result = [ordered]@{
     success = $false
@@ -879,6 +962,36 @@ $result = [ordered]@{
 }
 
 try {
+    if ($Profile -eq 'Mainline' -and $MainlineConstantsBase64) {
+        try {
+            $jsonBytes = [Convert]::FromBase64String($MainlineConstantsBase64)
+            $mainlineConstantsJson = [Text.Encoding]::UTF8.GetString($jsonBytes)
+            $parsedConstants = $mainlineConstantsJson | ConvertFrom-Json
+        }
+        catch { throw '主线 01 常量列参数不是有效的 JSON。' }
+        if ($null -ne $parsedConstants) {
+            foreach ($property in $parsedConstants.PSObject.Properties) {
+                if ($null -ne $property.Value) {
+                    $mainlineConstantInput[$property.Name] = [string]$property.Value
+                }
+            }
+        }
+    }
+    if ($Profile -eq 'Req04' -and $Req04UnitConstantsBase64) {
+        try {
+            $jsonBytes = [Convert]::FromBase64String($Req04UnitConstantsBase64)
+            $req04UnitsJson = [Text.Encoding]::UTF8.GetString($jsonBytes)
+            $parsedReq04Units = $req04UnitsJson | ConvertFrom-Json
+        }
+        catch { throw '支线 04 Unit 常量列参数不是有效的 JSON。' }
+        if ($null -ne $parsedReq04Units) {
+            foreach ($property in $parsedReq04Units.PSObject.Properties) {
+                if ($null -ne $property.Value) {
+                    $req04UnitInput[$property.Name] = [string]$property.Value
+                }
+            }
+        }
+    }
     if ($Profile -ne 'Req02' -and $WriteMode -ne 'Append') {
         throw 'WriteMode Replace 仅适用于支线 Req02。'
     }
@@ -894,9 +1007,6 @@ try {
         $ShippingTemplateId = $ShippingTemplateId.Trim()
         $FulfillmentCenterId = $FulfillmentCenterId.Trim()
         $ActionType = $ActionType.Trim()
-        if (-not $ShippingTemplateId -or -not $FulfillmentCenterId -or -not $ActionType) {
-            throw '支线 Req05 的 Shipping Template ID、Fulfillment Center ID、Action Type 均为必填项。'
-        }
     }
     if ($Profile -eq 'Req04' -and [System.IO.Path]::GetExtension($resolvedOutput) -ine [System.IO.Path]::GetExtension($TargetPath)) {
         throw "支线 Req04 的输出扩展名必须跟随文件 B：$([System.IO.Path]::GetExtension($TargetPath))。"
@@ -939,10 +1049,58 @@ try {
     $targetWs = Find-TargetSheet $targetWb $Profile
     $result.targetSheet = $targetWs.Name
     $targetInfo = Find-TargetColumns $targetWs $Profile
+    $constantMappings = New-Object System.Collections.Generic.List[object]
+    if ($Profile -eq 'Mainline') {
+        $constantDefinitions = @(
+            @{ Key = 'SpecProductType'; Leaf = 'Spec Product Type'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'E' },
+            @{ Key = 'ProductIdType'; Leaf = 'Product ID Type'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'F' },
+            @{ Key = 'BrandName'; Leaf = 'Brand Name'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'I' },
+            @{ Key = 'CountryOfOrigin'; Leaf = 'Country of Origin - Substantial Transformation'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'L' },
+            @{ Key = 'Condition'; Leaf = 'Condition'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'M' },
+            @{ Key = 'FulfillmentCenterId'; Leaf = 'Fulfillment Center ID'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'N' },
+            @{ Key = 'InventoryQuantity'; Leaf = 'Inventory Quantity'; Path = ''; Occurrence = 1; ValueType = 'Number'; Requested = 'O' },
+            @{ Key = 'CountPerPack'; Leaf = 'Count Per Pack'; Path = ''; Occurrence = 1; ValueType = 'Number'; Requested = 'X' },
+            @{ Key = 'MultipackQuantity'; Leaf = 'Multipack Quantity'; Path = ''; Occurrence = 1; ValueType = 'Number'; Requested = 'Y' },
+            @{ Key = 'Prop65WarningRequired'; Leaf = 'Is Prop 65 Warning Required'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'Z' },
+            @{ Key = 'HasWrittenWarranty'; Leaf = 'Has Written Warranty'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'AB' },
+            @{ Key = 'Unit'; Leaf = 'Unit'; Path = 'Net Content (netContent) > Unit'; Occurrence = 1; ValueType = 'Text'; Requested = 'AC' },
+            @{ Key = 'Measure'; Leaf = 'Measure'; Path = 'Measure'; Occurrence = 1; ValueType = 'Number'; Requested = 'AD' },
+            @{ Key = 'AdditionalFeatures'; Leaf = 'Additional Features (+)'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'AE' },
+            @{ Key = 'Prop65WarningText'; Leaf = 'California Prop 65 Warning Text'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'AV' },
+            @{ Key = 'WarrantyText'; Leaf = 'Warranty Text'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'BS'; HorizontalAlignment = 5 },
+            @{ Key = 'VariantAttributeName1'; Leaf = 'Variant Attribute Names (+)'; Path = 'Variant Attribute Names (+)'; Occurrence = 1; ValueType = 'Text'; Requested = 'BV' },
+            @{ Key = 'VariantAttributeName2'; Leaf = 'Variant Attribute Names (+)'; Path = 'Variant Attribute Names (+)'; Occurrence = 2; ValueType = 'Text'; Requested = 'BW' },
+            @{ Key = 'SwatchVariantAttribute'; Leaf = 'Swatch Variant Attribute'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'BY' },
+            @{ Key = 'FulfillmentLagTime'; Leaf = 'Fulfillment Lag Time'; Path = ''; Occurrence = 1; ValueType = 'Number'; Requested = 'CG' },
+            @{ Key = 'ShipsInOriginalPackaging'; Leaf = 'Ships in Original Packaging'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'CH' },
+            @{ Key = 'MustShipAlone'; Leaf = 'Must ship alone?'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'CI' }
+        )
+        foreach ($definition in $constantDefinitions) {
+            $targetColumn = Find-MainlineConstantTargetColumn $targetInfo.Columns $definition.Leaf $definition.Path $definition.Occurrence $definition.Requested
+            if ($null -eq $targetColumn) {
+                $missing = "主线常量列未找到：$($definition.Requested) / $($definition.Leaf)"
+                $result.skipped += $missing
+                $result.warnings += "$missing，已跳过该列。"
+                continue
+            }
+            $constantMappings.Add([pscustomobject]@{ Definition = $definition; Target = $targetColumn })
+            if ($mainlineConstantInput.ContainsKey($definition.Key) -and
+                -not [string]::IsNullOrWhiteSpace([string]$mainlineConstantInput[$definition.Key])) {
+                $result.mappings += [ordered]@{
+                    source = 'GUI 主线常量'
+                    sourceColumn = ''
+                    sourceMethod = 'parameter'
+                    targetColumn = $targetColumn.Letter
+                    targetField = $targetColumn.Leaf
+                    targetPath = $targetColumn.Path
+                    targetMethod = 'header-path-occurrence'
+                }
+            }
+        }
+    }
     if ($Profile -ne 'Req04') {
         if ($Profile -eq 'Req05') {
-            try { $sourceWs = $sourceWb.Worksheets.Item('Sheet0') }
-            catch { throw '支线 Req05 文件 A 缺少名为“Sheet0”的源工作表。' }
+            $sourceWs = Find-Req05SourceSheet $sourceWb
         } else {
             $sourceWs = $sourceWb.Worksheets.Item(1)
         }
@@ -1082,6 +1240,46 @@ try {
             }
         }
 
+        # Keep constants separate from resolvedMappings. They participate in
+        # write-region protection, but not append detection or source lookup.
+        $req04UnitDefinitions = @(
+            @{ Key = 'AssembledProductDepthUnit'; Label = '组装后深度单位'; Targets = @('Unit'); Hints = @('Assembled Product Depth', 'assembledProductLength'); Fallback = 'AO' },
+            @{ Key = 'AssembledProductHeightUnit'; Label = '组装后高度单位'; Targets = @('Unit'); Hints = @('Assembled Product Height', 'assembledProductHeight'); Fallback = 'AQ' },
+            @{ Key = 'AssembledProductWeightUnit'; Label = '组装后重量单位'; Targets = @('Unit'); Hints = @('Assembled Product Weight', 'assembledProductWeight'); Fallback = 'AS' },
+            @{ Key = 'AssembledProductWidthUnit'; Label = '组装后宽度单位'; Targets = @('Unit'); Hints = @('Assembled Product Width', 'assembledProductWidth'); Fallback = 'AU' }
+        )
+        $req04UnitMappings = New-Object System.Collections.Generic.List[object]
+        $req04UnitTargetColumns = @{}
+        foreach ($definition in $req04UnitDefinitions) {
+            if (-not $req04UnitInput.ContainsKey($definition.Key) -or
+                [string]::IsNullOrWhiteSpace([string]$req04UnitInput[$definition.Key])) {
+                continue
+            }
+            $targetColumn = Find-TargetColumn $targetInfo.Columns $definition.Targets $definition.Hints $definition.Fallback
+            if ($null -eq $targetColumn) { throw "目标 Unit 字段未找到：$($definition.Label)。" }
+            if (@('AC', 'AD', 'AE') -contains $targetColumn.Letter) {
+                throw "支线 04 Unit 常量列 $($definition.Label) 被解析到受保护列 $($targetColumn.Letter)，已停止写入。"
+            }
+            if ($req04UnitTargetColumns.ContainsKey([int]$targetColumn.Column)) {
+                throw "支线 04 Unit 常量列解析到重复目标列 $($targetColumn.Letter)，已停止写入。"
+            }
+            $req04UnitTargetColumns[[int]$targetColumn.Column] = $true
+            $req04UnitMappings.Add([pscustomobject]@{ Definition = $definition; Target = $targetColumn })
+            $targetMethod = if ($targetColumn.Method) { $targetColumn.Method } else { 'header' }
+            if ($targetMethod -eq 'fallback-column') {
+                $result.warnings += "支线 04 Unit 常量列 $($definition.Label) 未按表头路径定位，已退回列 $($definition.Fallback)。"
+            }
+            $result.mappings += [ordered]@{
+                source = "GUI 支线 04 常量.$($definition.Label)"
+                sourceColumn = ''
+                sourceMethod = 'parameter'
+                targetColumn = $targetColumn.Letter
+                targetField = $targetColumn.Leaf
+                targetPath = $targetColumn.Path
+                targetMethod = $targetMethod
+            }
+        }
+
         $hiddenSkipped = 0
         $unitData = Get-Req04SourceRows $sourceUnitsWs $unitColumns @('Weight', 'Length', 'Width', 'Height') $RowMode ([ref]$hiddenSkipped)
         $priceData = Get-Req04SourceRows $sourcePriceWs $priceColumns @('SellingPrice', 'MSRP') $RowMode ([ref]$hiddenSkipped)
@@ -1130,6 +1328,7 @@ try {
         $writeStart = if ($result.existingLastRow -gt 0) { $result.existingLastRow + 4 } else { $targetInfo.DataStart }
         $result.writeStartRow = $writeStart
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
+        Assert-WriteRegion $targetWs $req04UnitMappings $writeStart $dataRows.Count
         $stage = '写入支线 04 数据'
         if ($dataRows.Count -gt 0) {
             foreach ($mapping in $resolvedMappings) {
@@ -1156,6 +1355,18 @@ try {
                     # rather than as a custom 0.00 format.
                     $range.NumberFormat = '0.00_);[红色](0.00)'
                 }
+                finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
+            }
+            foreach ($mapping in $req04UnitMappings) {
+                $rawValue = [string]$req04UnitInput[$mapping.Definition.Key]
+                $block = New-Object 'object[,]' $dataRows.Count, 1
+                for ($index = 0; $index -lt $dataRows.Count; $index++) {
+                    $block[($index), 0] = $rawValue
+                }
+                $letter = $mapping.Target.Letter
+                $endRow = $writeStart + $dataRows.Count - 1
+                $range = $targetWs.Range("${letter}${writeStart}:${letter}${endRow}")
+                try { $range.Value2 = $block }
                 finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
             }
             $result.rowsWritten = $dataRows.Count
@@ -1331,6 +1542,38 @@ try {
             }
         }
         $result.rowsWritten = $dataRows.Count
+        if ($Profile -eq 'Mainline' -and $dataRows.Count -gt 0 -and $constantMappings.Count -gt 0) {
+            $writeEnd = $writeStart + $dataRows.Count - 1
+            $activeConstantMappings = @($constantMappings | Where-Object {
+                $key = $_.Definition.Key
+                $mainlineConstantInput.ContainsKey($key) -and
+                    -not [string]::IsNullOrWhiteSpace([string]$mainlineConstantInput[$key])
+            })
+            if ($activeConstantMappings.Count -gt 0) {
+                Assert-WriteRegion $targetWs $activeConstantMappings $writeStart $dataRows.Count
+            }
+            foreach ($mapping in $activeConstantMappings) {
+                $key = $mapping.Definition.Key
+                $rawValue = $mainlineConstantInput[$key]
+                $block = New-Object 'object[,]' $dataRows.Count, 1
+                $converted = Convert-MainlineConstantValue $rawValue $mapping.Definition.ValueType
+                if (-not $converted.Converted -and $mapping.Definition.ValueType -eq 'Number') {
+                    $result.warnings += "主线常量列 $($mapping.Definition.Requested) 的值 [$rawValue] 无法转换为数值，已按文本写入。"
+                }
+                for ($index = 0; $index -lt $dataRows.Count; $index++) {
+                    $block[($index), 0] = $converted.Value
+                }
+                $letter = $mapping.Target.Letter
+                $range = $targetWs.Range("${letter}${writeStart}:${letter}${writeEnd}")
+                try {
+                    $range.Value2 = $block
+                    if ($mapping.Definition.ContainsKey('HorizontalAlignment')) {
+                        $range.HorizontalAlignment = [int]$mapping.Definition.HorizontalAlignment
+                    }
+                }
+                finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
+            }
+        }
     }
 
     }

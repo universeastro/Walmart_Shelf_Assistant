@@ -81,7 +81,10 @@ class PathSettingsTests(unittest.TestCase):
                 expected = dict(paths, **{key: ""})
                 self.assertEqual({name: var.get() for name, var in window._path_vars.items()}, expected)
                 window.destroy()
-                self.assertEqual(self.saved_profile(), {**expected, "row_mode": "Visible"})
+                self.assertEqual(
+                    self.saved_profile(),
+                    {**expected, "row_mode": "Visible"},
+                )
 
     def test_directory_is_not_restored_as_input(self):
         self.seed(json.dumps({"source": self.temporary.name}))
@@ -235,6 +238,9 @@ class PathSettingsTests(unittest.TestCase):
         for key, value in req04.items():
             window._path_vars[key].set(value)
         window.row_mode_var.set("All")
+        window._req04_unit_vars["AssembledProductDepthUnit"].set("in")
+        window._req04_unit_vars["AssembledProductWeightUnit"].set("lb")
+        window._show_req04_detail("log")
         window._update_row_mode_controls()
         self.assertEqual(window.row_mode_var.get(), "All")
         window.destroy()
@@ -243,6 +249,28 @@ class PathSettingsTests(unittest.TestCase):
         self.assertEqual(restored.profile_var.get(), "支线 04")
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req04)
         self.assertEqual(restored.row_mode_var.get(), "All")
+        self.assertEqual(restored._req04_unit_vars["AssembledProductDepthUnit"].get(), "in")
+        self.assertEqual(restored._req04_unit_vars["AssembledProductWeightUnit"].get(), "lb")
+        self.assertEqual(restored.req04_constants_count_var.get(), "已填 2/4")
+        self.assertEqual(restored._req04_detail_mode_pref, "log")
+
+    def test_req04_restarts_in_log_and_ignores_saved_detail_mode(self):
+        window = self.open_app()
+        self.switch(window, "支线 04")
+        window._req04_unit_vars["AssembledProductDepthUnit"].set("in")
+        window._show_req04_detail("constants")
+        self.assertEqual(window._req04_detail_mode, "constants")
+        window.destroy()
+
+        data = json.loads(self.settings.read_text(encoding="utf-8"))
+        self.assertNotIn("req04_detail_mode", data["profiles"]["Req04"])
+        data["profiles"]["Req04"]["req04_detail_mode"] = "constants"
+        self.seed(json.dumps(data))
+        restored = self.open_app()
+        self.assertEqual(restored._req04_unit_vars["AssembledProductDepthUnit"].get(), "in")
+        self.assertEqual(restored._req04_detail_mode_pref, "log")
+        self.assertEqual(restored._req04_detail_mode, "log")
+        self.assertFalse(restored.req04_constants_panel.winfo_ismapped())
 
     def test_req05_parameters_are_independent_and_persisted(self):
         source = Path(self.temporary.name) / "req05-source.xls"
@@ -259,6 +287,7 @@ class PathSettingsTests(unittest.TestCase):
         window.shipping_template_var.set("shipping-1")
         window.fulfillment_center_var.set("center-2")
         window.action_type_var.set("Add")
+        window._show_req05_detail("constants")
         window.destroy()
 
         restored = self.open_app()
@@ -266,8 +295,72 @@ class PathSettingsTests(unittest.TestCase):
         self.assertEqual(restored.shipping_template_var.get(), "shipping-1")
         self.assertEqual(restored.fulfillment_center_var.get(), "center-2")
         self.assertEqual(restored.action_type_var.get(), "Add")
+        self.assertEqual(restored.req05_constants_count_var.get(), "已填 3/3")
+        self.assertEqual(restored._req05_detail_mode_pref, "log")
+        self.assertEqual(restored._req05_detail_mode, "log")
+        self.assertFalse(restored.req05_panel.winfo_ismapped())
         self.switch(restored, "主线 01")
         self.assertEqual(restored.shipping_template_var.get(), "")
+
+    def test_req05_restarts_in_log_and_ignores_saved_detail_mode(self):
+        window = self.open_app()
+        self.switch(window, "支线 05")
+        window.shipping_template_var.set("shipping-1")
+        window._show_req05_detail("constants")
+        self.assertEqual(window._req05_detail_mode, "constants")
+        window.destroy()
+
+        data = json.loads(self.settings.read_text(encoding="utf-8"))
+        self.assertNotIn("req05_detail_mode", data["profiles"]["Req05"])
+        data["profiles"]["Req05"]["req05_detail_mode"] = "constants"
+        self.seed(json.dumps(data))
+        restored = self.open_app()
+        self.assertEqual(restored.shipping_template_var.get(), "shipping-1")
+        self.assertEqual(restored._req05_detail_mode_pref, "log")
+        self.assertEqual(restored._req05_detail_mode, "log")
+        self.assertFalse(restored.req05_panel.winfo_ismapped())
+
+    def test_mainline_constant_values_are_persisted_and_type_checked(self):
+        window = self.open_app()
+        window.mainline_constant_vars["BrandName"].set("Brand X")
+        window.mainline_constant_vars["InventoryQuantity"].set("12")
+        window.destroy()
+
+        restored = self.open_app()
+        self.assertEqual(restored.mainline_constant_vars["BrandName"].get(), "Brand X")
+        self.assertEqual(restored.mainline_constant_vars["InventoryQuantity"].get(), "12")
+        self.assertEqual(restored.mainline_constants_count_var.get(), "已填 2/22")
+
+        data = json.loads(self.settings.read_text(encoding="utf-8"))
+        data["profiles"]["Mainline"]["mainline_constants"]["BrandName"] = 123
+        self.seed(json.dumps(data))
+        invalid = self.open_app()
+        self.assertEqual(invalid.mainline_constant_vars["BrandName"].get(), "")
+        self.assertEqual(invalid.mainline_constant_vars["InventoryQuantity"].get(), "12")
+
+    def test_mainline_restarts_in_log_and_ignores_saved_detail_mode(self):
+        window = self.open_app()
+        self.assertEqual(window._mainline_detail_mode_pref, "log")
+        self.assertEqual(window._mainline_detail_mode, "log")
+        window.mainline_constant_vars["BrandName"].set("Brand X")
+        window._show_mainline_detail("constants")
+        window.destroy()
+
+        data = json.loads(self.settings.read_text(encoding="utf-8"))
+        self.assertNotIn("mainline_detail_mode", data["profiles"]["Mainline"])
+        data["profiles"]["Mainline"]["mainline_detail_mode"] = "constants"
+        self.seed(json.dumps(data))
+        restored = self.open_app()
+        self.assertEqual(restored.mainline_constant_vars["BrandName"].get(), "Brand X")
+        self.assertEqual(restored._mainline_detail_mode_pref, "log")
+        self.assertEqual(restored._mainline_detail_mode, "log")
+        self.assertFalse(restored.mainline_constants_panel.winfo_ismapped())
+
+    def test_detail_view_selection_alone_does_not_write_settings(self):
+        window = self.open_app()
+        window._show_mainline_detail("constants")
+        window.destroy()
+        self.assertFalse(self.settings.exists())
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ function Assert-Req05Failure([string]$sourcePath, [string]$targetPath, [string]$
     Assert-True (-not (Test-Path -LiteralPath $out)) "$label 失败后留下了输出。"
     if ($expectedMessage) {
         $failure = $raw | ConvertFrom-Json
-        Assert-True ([string]$failure.message -eq $expectedMessage) "$label 错误提示不可读或不符合契约: $($failure.message)"
+        Assert-True ([string]$failure.message -like "*$expectedMessage*") "$label 错误提示不可读或不符合契约: $($failure.message)"
     }
 }
 function Get-CellFormatSignature($cell) {
@@ -236,18 +236,45 @@ try {
     $badOutput = Join-Path $temp 'bad.xls'
     $bad = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $SourcePath -TargetPath $TargetPath -OutputPath $badOutput -Profile Req05 -ShippingTemplateId x -FulfillmentCenterId y -ActionType z | Select-Object -Last 1
     Assert-True ($LASTEXITCODE -ne 0 -and -not (Test-Path $badOutput)) 'Req05 未拒绝 .xls 输出。'
-    $missing = Join-Path $temp 'missing.xlsx'
-    $nullRun = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $SourcePath -TargetPath $TargetPath -OutputPath $missing -Profile Req05 | Select-Object -Last 1
-    Assert-True ($LASTEXITCODE -ne 0 -and -not (Test-Path $missing)) 'Req05 未拒绝缺少 GUI 参数。'
+    $emptyOutput = Join-Path $temp 'empty-constants.xlsx'
+    $emptyRaw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $SourcePath -TargetPath $TargetPath -OutputPath $emptyOutput -Profile Req05 | Select-Object -Last 1
+    Assert-True ($LASTEXITCODE -eq 0) "Req05 空常量运行失败: $emptyRaw"
+    $emptyRun = $emptyRaw | ConvertFrom-Json
+    Assert-True ($emptyRun.rowsRead -eq 306 -and $emptyRun.rowsWritten -eq 306) 'Req05 空常量摘要不符合 306 行。'
+    Assert-True (Test-Path -LiteralPath $emptyOutput) 'Req05 空常量未生成输出。'
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false; $excel.DisplayAlerts = $false
+    $actual = $excel.Workbooks.Open((Resolve-Path $emptyOutput).Path, 0, $true)
+    $actualWs = $actual.Worksheets.Item('Precise Delivery')
+    foreach ($row in @(7, 240, 312)) {
+        $skuCell = $actualWs.Cells.Item($row, 4)
+        try { Assert-True (-not [string]::IsNullOrWhiteSpace([string]$skuCell.Value2)) "空常量运行 SKU 为空: D$row" }
+        finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($skuCell) }
+        foreach ($column in 5..7) {
+            $constantCell = $actualWs.Cells.Item($row, $column)
+            try {
+                Assert-True ([string]$constantCell.Value2 -eq '') "空常量未写为空值: R$row C$column"
+                Assert-True ([string]$constantCell.NumberFormat -eq '@') "空常量未保持文本格式: R$row C$column"
+            } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($constantCell) }
+        }
+    }
+    $actual.Close($false)
+    foreach ($object in @($actualWs, $actual)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) }
+    $actualWs = $null; $actual = $null
+    $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
 
     $duplicateSource = Join-Path $temp 'duplicate-source.xls'
-    $missingSheetSource = Join-Path $temp 'missing-sheet-source.xls'
+    $renamedSheetSource = Join-Path $temp 'renamed-sheet-source.xls'
+    $zeroCandidateSource = Join-Path $temp 'zero-candidate-source.xls'
+    $ambiguousSource = Join-Path $temp 'ambiguous-source.xls'
     $formulaTarget = Join-Path $temp 'formula-target.xlsx'
     $mergedTarget = Join-Path $temp 'merged-target.xlsx'
     $protectedTarget = Join-Path $temp 'protected-target.xlsx'
     $wrongTarget = Join-Path $temp 'wrong-target.xlsx'
     Copy-Item -LiteralPath $SourcePath -Destination $duplicateSource
-    Copy-Item -LiteralPath $SourcePath -Destination $missingSheetSource
+    foreach ($copy in @($renamedSheetSource, $zeroCandidateSource, $ambiguousSource)) {
+        Copy-Item -LiteralPath $SourcePath -Destination $copy
+    }
     foreach ($copy in @($formulaTarget, $mergedTarget, $protectedTarget, $wrongTarget)) {
         Copy-Item -LiteralPath $TargetPath -Destination $copy
     }
@@ -263,20 +290,33 @@ try {
     $sheet = $book.Worksheets.Item('Precise Delivery'); [void]$sheet.Protect(); [void]$book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
     $book = $excel.Workbooks.Open($wrongTarget, 0, $false)
     $sheet = $book.Worksheets.Item('Precise Delivery'); $sheet.Name = 'Wrong Sheet'; [void]$book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
-    $book = $excel.Workbooks.Open($missingSheetSource, 0, $false)
-    $sheet = $book.Worksheets.Item('Sheet0'); $sheet.Name = 'Wrong Source Sheet'; [void]$book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
+    $book = $excel.Workbooks.Open($renamedSheetSource, 0, $false)
+    $sheet = $book.Worksheets.Item('Sheet0'); $sheet.Name = 'Renamed Source'; [void]$book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
+    $book = $excel.Workbooks.Open($zeroCandidateSource, 0, $false)
+    $sheet = $book.Worksheets.Item('Sheet0'); $sheet.Name = 'No SKU Source'; $cell = $sheet.Cells.Item(1, 4); $cell.Value2 = 'Not SKU'; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell); [void]$book.Save(); $book.Close($false); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
+    $book = $excel.Workbooks.Open($ambiguousSource, 0, $false)
+    $sheet = $book.Worksheets.Item('Sheet0'); $sheet.Name = 'Candidate A'
+    $secondSheet = $book.Worksheets.Add(); $secondSheet.Name = 'Candidate B'; $cell = $secondSheet.Cells.Item(1, 4); $cell.Value2 = '自定义SKU'; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell); [void]$book.Save(); $book.Close($false); foreach ($object in @($secondSheet, $sheet, $book)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) }
     $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel); $excel = $null
+
+    $renamedOutput = Join-Path $temp 'renamed-sheet-out.xlsx'
+    $renamedRaw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $renamedSheetSource -TargetPath $TargetPath -OutputPath $renamedOutput -Profile Req05 -ShippingTemplateId x -FulfillmentCenterId y -ActionType z | Select-Object -Last 1
+    Assert-True ($LASTEXITCODE -eq 0) "唯一表头候选工作表未被识别: $renamedRaw"
+    $renamedRun = $renamedRaw | ConvertFrom-Json
+    Assert-True ($renamedRun.rowsRead -eq 306 -and $renamedRun.rowsWritten -eq 306) '唯一表头候选工作表写入摘要不符合 306 行。'
+    Assert-True (Test-Path -LiteralPath $renamedOutput) '唯一表头候选工作表未生成输出。'
 
     Assert-Req05Failure $duplicateSource $TargetPath (Join-Path $temp 'duplicate-out.xlsx') '重复源表头'
     Assert-Req05Failure $SourcePath $formulaTarget (Join-Path $temp 'formula-out.xlsx') '公式冲突'
     Assert-Req05Failure $SourcePath $mergedTarget (Join-Path $temp 'merged-out.xlsx') '合并冲突'
     Assert-Req05Failure $SourcePath $protectedTarget (Join-Path $temp 'protected-out.xlsx') '保护冲突'
     Assert-Req05Failure $SourcePath $wrongTarget (Join-Path $temp 'wrong-out.xlsx') '错误 profile 模板'
-    Assert-Req05Failure $missingSheetSource $TargetPath (Join-Path $temp 'missing-sheet-out.xlsx') '缺少 Sheet0 源工作表' '支线 Req05 文件 A 缺少名为“Sheet0”的源工作表。'
+    Assert-Req05Failure $zeroCandidateSource $TargetPath (Join-Path $temp 'zero-candidate-out.xlsx') '零个源工作表候选' '未找到包含“自定义SKU”或“自定义”表头的源工作表'
+    Assert-Req05Failure $ambiguousSource $TargetPath (Join-Path $temp 'ambiguous-out.xlsx') '多个源工作表候选' '有多个源工作表包含“自定义SKU”或“自定义”表头'
     Assert-True (@(Get-ChildItem -LiteralPath $temp -Filter '.walmart_shelf_assistant_*').Count -eq 0) '失败路径留下了映射器临时文件。'
     Assert-True ((Get-Md5Shared $SourcePath) -eq $sourceHash) '文件 A 原始哈希变化。'
     Assert-True ((Get-Md5Shared $TargetPath) -eq $targetHash) '文件 B 原始哈希变化。'
-    Write-Output "PASS: Req05 visible=306 all=372 cells=$checked normalized-cells=$formatChecked isolated-defect=true format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true"
+    Write-Output "PASS: Req05 visible=306 all=372 empty-constants=306 renamed-sheet=true sheet-ambiguity=true cells=$checked normalized-cells=$formatChecked isolated-defect=true format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true"
 }
 finally {
     foreach ($book in @($actual, $oracle, $target)) { if ($book) { try { $book.Close($false) } catch {} } }
