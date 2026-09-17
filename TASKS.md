@@ -30,6 +30,13 @@
 > 常量值继续持久化，视图选择仅在当前 App 进程内保留。
 > `T78` 已修复支线 05 对固定 `Sheet0` 的不必要依赖：优先 `Sheet0`，缺失时按 SKU 表头选择唯一工作表；
 > 用户真实 `0915选品.xlsx` 的 `Sheet1` 已完成 1970 个可见 SKU 的临时输出验证。
+> `T81`（Codex，2026-09-17）已重新构建并交付最新版：便携包 32 个文件 / 28,981,482 字节，
+> 安装到本机并更新桌面快捷方式；**未触碰仓库内任何产品代码**。
+> `T82`（Claude，2026-09-17）已独立复核 `T81`：三处 EXE / 四处 mapper 的 SHA-256 与文件计数
+> **逐项复现**，另自写脚本重跑启动冒烟（干净退出、零残留）；**未发现产品缺陷**。
+> ⚠ 该交付版内的 `excel_mapper.ps1` 与 `T79`/`T80` 的冻结基线**逐字节相同**
+> （SHA-256 `0FF40E1D…AD24` ↔ md5 `91a3c428…`），故 `T79`/`T80` 的产品侧结论对本交付版直接成立。
+> 逐条证据见 `HANDOFF.md` 末节 `T82`。
 > （集成分支 `main`；C06/C07/C08 已由用户裁决；C09 十条至此全部定稿，见 `PROJECT.md` 对应节）。
 > Req05 实现分支为 `feature/req05-parallel`，已合并并推送。T40–T55 用于 Req05；T01–T39 为既有阶段记录，编号不复用。
 
@@ -108,6 +115,8 @@
 | T77 | Codex | **已完成，已由 T79/T80 独立复核** | `app.py`、`tests/test_path_settings.py`、`tests/test_ui_layout.py`、`README.md`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md`、构建与安装产物 | C10 取代旧默认态与视图持久化条款：主线 01、支线 04、支线 05 每次启动统一显示“处理记录”；视图选择不再写入 settings，旧 `*_detail_mode` 键忽略，常量值仍恢复；当前会话内三套选择继续独立。T79/T80 的 `probe_c10_startup_view.py` 均为 16/16。 |
 | T79 | Claude | **已完成** | 只读实现与回归；`tests/`（新增 6 个独立探针）、`TASKS.md`、`PROJECT.md`、`HANDOFF.md` | 审查 Codex T75–T78 交付并清除全部遗留红项（2026-09-17）。**冻结基线**：`app.py` md5 `0aa7bf6c…`、`excel_mapper.ps1` md5 `91a3c428…`（最后一次写入 2026-09-16 21:37，复核前已静止 11.5h）。**结果**：① 四模块 `Ran 82 tests … OK`，套件跑完**零残留进程**；② `probe_warranty_alignment.py` **18/18**；③ `probe_req05_sheet_fallback.py` **15/15**（含 Codex 未覆盖的 `Sheet0` 优先场景）；④ `probe_c10_startup_view.py` **16/16**（另静态证明 `*_detail_mode` 从不读、从不写）；⑤ `probe_profile_equivalence.py` **27/27**（五个方案逐格 0 差异 + OOXML 部件集合相等 + 摘要逐值相等）；⑥ `probe_performance_3000.py` **12/12**（主线 28.39s / 支线04 15.94s / 支线05 10.19s，均 < 40s）；⑦ `probe_b01_letter_guard.py` **11/11**（字母错位防护 + C06-05）；⑧ 标准 1 正确性 306×22 = **6732 格 0 差异**；⑨ 标准 5/优化02 标准 6 `compare_ooxml.py` **EXIT=0**（部件 59/59、sqref 覆盖不缩小、公式无增删改）。**未发现产品缺陷，未改动任何产品代码。** 另记 3 处**非阻断**发现：「逐字节等价」按字面不可达（见顶部注记）、`excel_mapper.ps1:148` 的 `Set-CellValue` 为**死代码**且默认参数 `= 5` 有误导性、TASKS.md 的 T66/T67/T69/T71/T74 旧默认视图表述与 T78 重复登记；其中任务归属与重复登记已由 T80 收口。详见 `HANDOFF.md` 末节 T79 |
 | T80 | Codex | **已完成** | 只读实现与回归；`TASKS.md`、`PROJECT.md`、`HANDOFF.md` | 独立复现 T79 并收口文档（2026-09-17）：四模块 82/82、主线 12/12、Req05 专项通过；六个探针依次为 18/18、15/15、16/16、27/27、11/11、12/12。3000 行映射耗时为主线 22.27s / 支线04 12.89s / 支线05 9.53s，均 < 40s。测试结束后无 Excel/Python 残留；未关闭用户已运行的 App。未发现产品缺陷，未改产品代码。同步消除两个过期“待复核”标题，并将 T77/T78 归回正确任务表。 |
+| T81 | Codex | **已完成，已由 T82 独立复核** | `dist/`、`D:\沃尔玛上架助手APP打包\WalmartShelfAssistant\`、本机安装目录、桌面快捷方式、`TASKS.md`、`HANDOFF.md` | 2026-09-17 重新构建并交付最新版：便携包 32 个文件、28,981,482 字节；安装到 `%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`，桌面快捷方式已更新。构建/便携/安装三处 EXE SHA-256 均为 `6989A40D…E2B6`，源码/三处 mapper SHA-256 均为 `0FF40E1D…AD24`；安装版启动响应正常，冒烟结束后无残留进程。⚠ 本行主题为打包交付，与「优化 01」无关；因仓库无打包/交付专节且该表自 T76 起已充当「当前工作」表，故未移动此行。 |
+| T82 | Claude | **已完成** | 只读复核产物与文档；`TASKS.md`、`HANDOFF.md`、`.gitignore` | 独立复核 `T81`（2026-09-17）。**静止判定**：开工时仓库静止 10 分 48 秒；产品代码两次复核均与 `T79`/`T80` 基线一致（`app.py` `0aa7bf6c…`、mapper `91a3c428…`），故 `T79`/`T80` 的产品侧结论对本交付版直接成立。**复核结果**：① 三处 EXE SHA-256 `6989A40D…E2B6` 全中；② 四处 mapper SHA-256 `0FF40E1D…AD24` 全中（含 `_internal\`）；③ 三处均 32 文件 / 28,981,482 字节；④ 自写 PowerShell 冒烟重跑安装版——`Responding=True`、`CloseMainWindow()` 后 15 s 内干净退出（code 0）、零残留进程。**未发现产品缺陷，未改产品代码。** ⚠ 另记一处**我自己的**脚本假绿：首版按 `<目录>/excel_mapper.ps1` 取文件（实际在 `_internal\`），导致「四处一致」由 `len(set)==1` 误判为 True；改 `rglob` 后才是真证据。**未覆盖**：T81 的「隐藏」启动本身、PyInstaller 构建过程本身。同时把 `.claude/settings.json` 加入 `.gitignore`（本机 Claude Code 权限配置，同类的 `settings.local.json` 早被 `*.local.json` 挡掉，仅此名未带 `.local` 后缀）。 |
 
 > 与既有阶段的区别：优化 01 **不新增支线**、不改 `-Profile` 取值；界面侧扩展主线 01 的参数并新增视图切换，
 > 支线 05 复用同一套视图切换（C08），写入侧仍**只**扩展主线 01 的常量列。
