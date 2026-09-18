@@ -83,7 +83,7 @@ class PathSettingsBoundaryTests(unittest.TestCase):
         window.source_var.set(str(Path(self.temporary.name) / "missing.xls"))
         window.output_var.set("out.xlsx")
 
-        with patch("app.messagebox.showwarning") as warning:
+        with patch("app.MessageDialog.showwarning") as warning:
             window.run_mapping()
             warning.assert_called_once()
 

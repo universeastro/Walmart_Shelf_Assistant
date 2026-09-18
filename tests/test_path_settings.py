@@ -105,7 +105,7 @@ class PathSettingsTests(unittest.TestCase):
         self.seed('{"source": "old.xls"}')
         window = self.open_app()
         window.source_var.set("new.xls")
-        with patch("app.os.replace", side_effect=PermissionError("locked")), patch("app.messagebox.showwarning") as warning:
+        with patch("app.os.replace", side_effect=PermissionError("locked")), patch("app.MessageDialog.showwarning") as warning:
             window._save_paths()
             warning.assert_called_once()
         self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8")), {"source": "old.xls"})

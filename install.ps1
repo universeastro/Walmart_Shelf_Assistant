@@ -32,6 +32,9 @@ if (-not (Test-Path (Join-Path $source $exeName))) {
 if (-not (Test-Path (Join-Path $source "_internal\excel_mapper.ps1"))) {
     throw "excel_mapper.ps1 is missing from the build - rerun build.ps1"
 }
+if (-not (Test-Path (Join-Path $source "_internal\assets\app_icon.ico"))) {
+    throw "assets\app_icon.ico is missing from the build - rerun build.ps1"
+}
 
 Write-Host "==> Installing to $target"
 if (Test-Path $target) {
@@ -51,7 +54,7 @@ $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($link)
 $shortcut.TargetPath = $exe
 $shortcut.WorkingDirectory = $target
-$shortcut.IconLocation = "$exe,0"
+$shortcut.IconLocation = "$(Join-Path $target '_internal\assets\app_icon.ico'),0"
 $shortcut.Description = "沃尔玛上架助手 - 把文件 A 的商品信息填入文件 B 的沃尔玛上架模板"
 $shortcut.Save()
 

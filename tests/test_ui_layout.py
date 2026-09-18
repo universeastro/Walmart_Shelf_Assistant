@@ -129,7 +129,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertTrue(self.window.running)
         for control in self.window.all_file_controls + self.window.row_mode_buttons + [self.window.run_button, self.window.profile_combo]:
             self.assertIn("disabled", control.state())
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test failure"}, 1)
         self.assertFalse(self.window.running)
         self.assertEqual(float(self.window.progress["value"]), 0)
@@ -179,7 +179,7 @@ class UILayoutTests(unittest.TestCase):
         ) as worker, patch.object(self.window.progress, "start"):
             self.window.run_mapping()
         self.assertEqual(worker.call_args.kwargs["args"][-1], "AppendExisting")
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
 
     def test_cancel_existing_output_choice_does_not_start(self):
@@ -236,7 +236,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertNotIn("disabled", self.window.open_output_button.state())
         self.assertIn("3", self.window.summary_var.get())
         output.unlink()
-        with patch("app.os.startfile", create=True) as open_folder, patch("app.messagebox.showwarning") as warning:
+        with patch("app.os.startfile", create=True) as open_folder, patch("app.MessageDialog.showwarning") as warning:
             self.window._open_output_location()
             warning.assert_called_once()
             open_folder.assert_not_called()
@@ -287,7 +287,7 @@ class UILayoutTests(unittest.TestCase):
 
         self.assertIn("将生成", self.window.output_label_var.get())
         self.assertFalse(worker.call_args.kwargs["kwargs"]["output_exists"])
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1, "Replace", False)
 
     def test_output_action_is_scoped_to_profile_page(self):
@@ -360,7 +360,7 @@ class UILayoutTests(unittest.TestCase):
         with patch.object(self.window, "run_mapping") as run:
             self.window._run_from_shortcut()
         run.assert_not_called()
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
 
     def test_log_messages_keep_text_and_receive_semantic_tags(self):
@@ -388,7 +388,7 @@ class UILayoutTests(unittest.TestCase):
     def test_drop_parses_windows_paths_and_rejects_multiple_files(self):
         paths = self.window._parse_drop_paths("{C:/folder with spaces/a.xls} C:/b.xlsx")
         self.assertEqual(paths, [Path("C:/folder with spaces/a.xls"), Path("C:/b.xlsx")])
-        with patch("app.messagebox.showwarning") as warning:
+        with patch("app.MessageDialog.showwarning") as warning:
             result = self.window._handle_drop(SimpleNamespace(data="a.xls b.xlsx"), self.window.source_var, "source")
         self.assertEqual(result, "break")
         warning.assert_called_once()
@@ -397,7 +397,7 @@ class UILayoutTests(unittest.TestCase):
         target = Path(self.temp.name) / "02" / "B模板.xls"
         target.parent.mkdir()
         target.touch()
-        with patch("app.messagebox.showwarning") as warning, patch("app.messagebox.askyesno", return_value=True) as confirm:
+        with patch("app.MessageDialog.showwarning") as warning, patch("app.messagebox.askyesno", return_value=True) as confirm:
             self.window._handle_drop_paths([str(target)], self.window.target_var, "target")
             self.assertEqual(self.window.target_var.get(), str(target))
             self.assertEqual(self.window.profile_var.get(), "支线 02")
@@ -407,7 +407,7 @@ class UILayoutTests(unittest.TestCase):
 
     def test_drop_is_ignored_while_running(self):
         self.window.running = True
-        with patch("app.messagebox.showwarning") as warning:
+        with patch("app.MessageDialog.showwarning") as warning:
             self.window._handle_drop(SimpleNamespace(data="C:/new.xls"), self.window.source_var, "source")
         self.assertEqual(self.window.source_var.get(), "")
         warning.assert_not_called()
@@ -465,7 +465,7 @@ class UILayoutTests(unittest.TestCase):
         args = worker.call_args.kwargs["args"]
         self.assertEqual(args[3], "All")
         self.assertEqual(args[4], "Req02")
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
 
     def test_rejecting_target_page_switch_keeps_current_page(self):
@@ -533,7 +533,7 @@ class UILayoutTests(unittest.TestCase):
             variable.set(str(path))
         self.window.output_var.set(str(Path(self.temp.name) / "bad-output.xlsx"))
 
-        with patch("app.messagebox.showwarning") as warning, patch("app.threading.Thread") as worker:
+        with patch("app.MessageDialog.showwarning") as warning, patch("app.threading.Thread") as worker:
             self.window.run_mapping()
 
         warning.assert_called_once()
@@ -544,7 +544,7 @@ class UILayoutTests(unittest.TestCase):
     def test_req03_rejects_non_xls_output_drop(self):
         self.window.profile_var.set("支线 03")
         output = Path(self.temp.name) / "bad-output.xlsm"
-        with patch("app.messagebox.showwarning") as warning:
+        with patch("app.MessageDialog.showwarning") as warning:
             result = self.window._handle_drop_paths(str(output), self.window.output_var, "output")
         self.assertEqual(result, "break")
         self.assertEqual(self.window.output_var.get(), "")
@@ -591,7 +591,7 @@ class UILayoutTests(unittest.TestCase):
             "disabled" in control.state()
             for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
         ))
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
         self.assertTrue(all("disabled" not in control.state() for control in self.window.req04_constant_controls))
         self.assertTrue(all(
@@ -607,7 +607,7 @@ class UILayoutTests(unittest.TestCase):
             variable.set(str(path))
         self.window.output_var.set(str(Path(self.temp.name) / "bad-output.xls"))
 
-        with patch("app.messagebox.showwarning") as warning, patch("app.threading.Thread") as worker:
+        with patch("app.MessageDialog.showwarning") as warning, patch("app.threading.Thread") as worker:
             self.window.run_mapping()
 
         warning.assert_called_once()
@@ -684,7 +684,7 @@ class UILayoutTests(unittest.TestCase):
 
         self.window._refresh_ready_status()
         self.assertEqual(self.window.status_var.get(), "就绪")
-        with patch("app.messagebox.showwarning") as warning, patch("app.threading.Thread") as worker, patch.object(
+        with patch("app.MessageDialog.showwarning") as warning, patch("app.threading.Thread") as worker, patch.object(
             self.window.progress, "start"
         ):
             self.window.run_mapping()
@@ -694,7 +694,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(empty_kwargs["shipping_template_id"], "")
         self.assertEqual(empty_kwargs["fulfillment_center_id"], "")
         self.assertEqual(empty_kwargs["action_type"], "")
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
 
         self.window.shipping_template_var.set("  ship-1  ")
@@ -727,7 +727,7 @@ class UILayoutTests(unittest.TestCase):
             "disabled" in control.state()
             for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
         ))
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
 
     def test_req05_worker_adds_explicit_parameters(self):
@@ -773,7 +773,7 @@ class UILayoutTests(unittest.TestCase):
             "disabled" in control.state()
             for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
         ))
-        with patch("app.messagebox.showerror"):
+        with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
         settings = json.loads((Path(self.temp.name) / "settings.json").read_text(encoding="utf-8"))
         self.assertNotIn("req05_detail_mode", settings["profiles"]["Req05"])

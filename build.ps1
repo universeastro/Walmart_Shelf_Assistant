@@ -25,8 +25,10 @@ Remove-Item -Force WalmartShelfAssistant.spec -ErrorAction SilentlyContinue
 Write-Host "==> Building"
 py -m PyInstaller --noconfirm --clean --windowed `
     --name WalmartShelfAssistant `
+    --icon "assets\app_icon.ico" `
     --hidden-import windnd `
     --add-data "excel_mapper.ps1;." `
+    --add-data "assets\app_icon.ico;assets" `
     app.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
 
@@ -37,6 +39,9 @@ if (-not (Test-Path $exe)) { throw "Build reported success but $exe is missing" 
 # will launch fine and then fail at "开始填充" with a missing-script error.
 $mapper = Join-Path $PSScriptRoot "dist\WalmartShelfAssistant\_internal\excel_mapper.ps1"
 if (-not (Test-Path $mapper)) { throw "excel_mapper.ps1 was not bundled into _internal\" }
+
+$icon = Join-Path $PSScriptRoot "dist\WalmartShelfAssistant\_internal\assets\app_icon.ico"
+if (-not (Test-Path $icon)) { throw "assets\app_icon.ico was not bundled into _internal\assets\" }
 
 Write-Host ""
 Write-Host "==> Done"

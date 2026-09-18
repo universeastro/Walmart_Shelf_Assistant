@@ -255,7 +255,7 @@ class UIIntegrationTests(unittest.TestCase):
         self.window.output_var.set(str(Path(self.temporary.name) / "o.xlsx"))
 
         with patch.object(self.window.progress, "start") as spinner, patch(
-            "app.messagebox.showwarning"
+            "app.MessageDialog.showwarning"
         ):
             self.window.run_mapping()
             spinner.assert_not_called()

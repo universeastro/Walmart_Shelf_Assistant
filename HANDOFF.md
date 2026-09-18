@@ -4789,3 +4789,80 @@ EXE 重跑了一遍，未沿用它的脚本：
 **`T81` 的全部可核声明均已独立复现，未发现产品缺陷；本轮未改动任何产品代码。**
 交付版内含的映射代码与 `T79`/`T80` 已复核的基线**逐字节相同**，
 因此该交付版继承 `T79`/`T80` 的全部产品侧结论。
+
+---
+
+## 2026-09-18 应用图标接线 + 自定义提示弹窗 `MessageDialog`（Claude 独立复核；本轮无任务号）
+
+> 用户指令原文：「**git存档并推送github**」。本条即该指令的复核与存档记录。
+> **未改动任何产品代码**（`app.py` / `excel_mapper.ps1` 逐字节未变），只新增本记录。
+>
+> ⚠ **治理缺口（如实记录，勿当成已收口）**：本轮改动的文件在 `TASKS.md` 中**没有对应任务行**，
+> Codex 也未更新 `HANDOFF.md`（其最后一次写入是 09-17 10:30 的 `T82` 节）。
+> 我**未擅自占用编号**，`T83` 及以后留空——请 Codex 补建任务并回填编号与「允许修改模块」。
+
+### 0. 静止判定与冻结基线
+
+- 开工 **2026-09-18 17:42:18**；仓库最后一次写入为 `app.py` **17:28:54**，
+  已静止 **13 分 24 秒**，越过「几分钟内即可能仍在写」的判据 → 对着静止靶复核。
+- 校验开始前记录基线 md5，**提交前逐字节复核，十一个文件全部一致**（无并发写入）：
+
+| 文件 | md5 |
+|---|---|
+| `app.py` | `c47f587f2858a18b5cc2340a0bc90d57` |
+| `build.ps1` | `dda8859f0ce2d84f63f7452330b375d9` |
+| `install.ps1` | `96dd44dd5bfc468e9d73443f3ce5dd45` |
+| `tests/smoke_completion_dialog.py` | `36e1e61be7873242b5e53eb832dfa71c` |
+| `tests/test_message_dialog.py` | `7f87c5bfce35b0ecd084be29d1d1470d` |
+| `tests/verify_app_icons.py` | `54ab568d29e3b4048ee8fe7d5a724306` |
+| `assets/app_icon.ico` | `137d0bba71dab65bfb3df777411a1233` |
+
+- `excel_mapper.ps1` md5 `91a3c428c91677a4090705457af7aaff` —— 与 `T79`/`T80`/`T82`
+  的冻结基线**逐字节相同**，本轮**未触碰映射语义**（`git diff HEAD -- excel_mapper.ps1` 为空）。
+
+### 1. 本轮改了什么（读 `git diff`，非通读全文）
+
+1. **窗口图标**：`app.py` 新增 `APP_ICON = APP_DIR / "assets" / "app_icon.ico"`，
+   在 `ShelfAssistant.__init__` 内 `iconbitmap(bitmap=…, default=…)`，失败仅吞 `TclError`；
+   `__init__` 开头 `withdraw()`、控件就绪后 `deiconify()`（避免白框一闪与图标后置）。
+   `build.ps1` 增加 `--icon`（EXE 图标）与 `--add-data "assets\app_icon.ico;assets"`（运行时资源），
+   并在构建后断言 `_internal\assets\app_icon.ico` 存在；
+   `install.ps1` 把桌面快捷方式 `IconLocation` 从 `"$exe,0"` 改为 `_internal\assets\app_icon.ico,0`，
+   并在安装前断言该文件存在。
+2. **自定义提示弹窗**：新增 `class MessageDialog(CompletionDialog)`（`showwarning` / `showerror`），
+   `app.py` 中 **16 处** `messagebox.showwarning|showerror` 全部改调它（实测 `MessageDialog.show*` 16 次、
+   `messagebox.show*` 0 次），其中**原先没有 `parent` 的 8 处**补上了 `parent=self`。
+   仍保留的原生对话框只有 `messagebox.askyesno`（第 1212 行「切换方案」确认，本轮未改）。
+
+### 2. 独立复跑结果（全部由我重跑，未沿用 Codex 自测结论）
+
+| 项目 | 命令 | 结果 |
+|---|---|---|
+| 新增弹窗用例 | `py -m unittest tests.test_message_dialog -v` | **Ran 1 test … OK**：真实窗口 + `GetWindowRect` 量居中；父窗口移动后仍居中；`<Configure>` 绑定复原；`grab` 已释放 |
+| 四模块 + 新用例 | `py -m unittest tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration tests.test_message_dialog` | **Ran 83 tests in 133.166s … OK**（`T79` 基线 82，本轮 +1） |
+| 弹窗冒烟 | `py tests/smoke_completion_dialog.py` | **PASS**（6 组：可见性、居中 `dx=-1 dy=0`、Esc/Return 关闭、不堆叠、`<Configure>` 不泄漏、真实 `_finish` 复用守卫） |
+| 映射回归（372 行真实规模） | `powershell -NoProfile -File tests/verify_multirow.ps1 -Rows 372` | **EXIT=0**：`rowsRead=372 rowsWritten=372`，12 条映射 **4464 格全中** |
+| EXE 图标 | `py tests/verify_app_icons.py dist\…\WalmartShelfAssistant.exe --runs 3` | **3/3 PASS**：132 / 112 / 132 个采样，16 px RGB 误差 ≤8、32 px 误差 0 |
+| 图标资源一致性 | 三处 `md5sum` | 源码 / `dist\_internal\assets\` / **已安装目录** `_internal\assets\` 均为 `137d0bba…` |
+| 快捷方式实况 | 读桌面 `.lnk`（`WScript.Shell`） | `Icon` 已指向 `…\WalmartShelfAssistant\_internal\assets\app_icon.ico,0`，`IconFileExists: True` |
+
+### 3. 本轮**未覆盖**（如实记录，勿当成已测）
+
+- ⚠ **`dist\` 里的 EXE 早于本轮最后改动**：EXE 构建于 **08:25**，而 `app.py` 最后写入 **17:28**，
+  故**该 EXE 不含 `MessageDialog`**。上表的图标证据只证明**那次构建**里图标路径解析正确
+  （`_MEIPASS` 下的 `assets\app_icon.ico`），**当前源码在冻结形态下的图标与弹窗均未验证**。
+  已安装版本（08:21 装入）同样不含本轮弹窗改动，用户当前用不到 `MessageDialog`。
+  若要真正交付，需重新 `build.ps1`（并**经用户同意后**再 `install.ps1`）。
+- 未核 PyInstaller **构建过程本身**（是否干净环境、有无夹带不该带的东西）。
+- `MessageDialog` 只有自动化证据，**无人工点击验证**；
+  多显示器 / 非 100% DPI 缩放下的居中未测——`_center()` 走 `GetWindowRect` 物理像素路径，
+  混合 DPI 是已知易错区。
+- `install.ps1` 新增的失败分支（缺图标即 `throw`）**未构造负向用例**。
+- 未验证 `.ico` 内含的尺寸集合是否覆盖 Windows 各 DPI 档（只测了 16 / 32 px）。
+
+### 4. 结论
+
+**未发现产品缺陷。** 83 项 Python 用例、弹窗冒烟、372 行映射回归与 EXE 图标采样全部通过；
+`excel_mapper.ps1` 与本轮无关且与冻结基线逐字节相同，映射侧既有结论不变。
+需要跟进的是两件事，均非产品缺陷：**交付形态过期**（`dist\` 与已安装版本不含 `MessageDialog`）
+与**任务登记缺口**（见开头治理缺口）。

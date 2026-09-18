@@ -20,6 +20,7 @@ except ImportError:
 
 APP_DIR = Path(__file__).resolve().parent
 MAPPER = APP_DIR / "excel_mapper.ps1"
+APP_ICON = APP_DIR / "assets" / "app_icon.ico"
 SETTINGS_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".config") / "WalmartShelfAssistant" / "settings.json"
 PROFILE_LABELS = {"主线 01": "Mainline", "支线 02": "Req02", "支线 03": "Req03", "支线 04": "Req04", "支线 05": "Req05"}
 PROFILE_KEYS = {value: label for label, value in PROFILE_LABELS.items()}
@@ -114,16 +115,18 @@ MAINLINE_CONSTANT_HELP = {
 
 
 class CompletionDialog(tk.Toplevel):
-    def __init__(self, parent, message):
+    def __init__(self, parent, message, *, title="处理完成", icon=None):
         super().__init__(parent)
         self.withdraw()
-        self.title("处理完成")
+        self.title(title)
         self.transient(parent)
         self.resizable(False, False)
         self.parent = parent
         self._pending = None
         body = ttk.Frame(self, padding=24)
         body.pack(fill="both", expand=True)
+        if icon:
+            ttk.Label(body, text=icon, font=("Segoe UI", 24)).pack(pady=(0, 8))
         ttk.Label(body, text=message, wraplength=320).pack(pady=(0, 22))
         self.confirm = ttk.Button(body, text="确定", command=self.destroy)
         self.confirm.pack(anchor="e")
@@ -171,6 +174,33 @@ class CompletionDialog(tk.Toplevel):
             self._pending = None
         self.parent.unbind("<Configure>", self._parent_binding)
         super().destroy()
+
+
+class MessageDialog(CompletionDialog):
+    """Modal warning/error that remains centred on its owning app window."""
+
+    @classmethod
+    def _show(cls, title, message, *, parent, icon):
+        previous_focus = parent.focus_get()
+        previous_grab = parent.grab_current()
+        dialog = cls(parent, message, title=title, icon=icon)
+        dialog.wait_visibility()
+        dialog.grab_set()
+        parent.wait_window(dialog)
+        if parent.winfo_exists():
+            if previous_grab is not None and previous_grab.winfo_exists():
+                previous_grab.grab_set()
+            if previous_focus is not None and previous_focus.winfo_exists():
+                previous_focus.focus_set()
+        return "ok"
+
+    @classmethod
+    def showwarning(cls, title, message, *, parent):
+        return cls._show(title, message, parent=parent, icon="⚠")
+
+    @classmethod
+    def showerror(cls, title, message, *, parent):
+        return cls._show(title, message, parent=parent, icon="✖")
 
 
 class OutputModeDialog(tk.Toplevel):
@@ -222,7 +252,14 @@ class OutputModeDialog(tk.Toplevel):
 class ShelfAssistant(tk.Tk):
     def __init__(self, settings_path=None):
         super().__init__()
+        # Keep the taskbar window hidden until its icon and controls are ready.
+        self.withdraw()
         self.title("沃尔玛上架助手")
+        if APP_ICON.is_file():
+            try:
+                self.iconbitmap(bitmap=str(APP_ICON), default=str(APP_ICON))
+            except tk.TclError:
+                pass
         self.geometry("900x760")
         self.minsize(720, 620)
         self.configure(bg=PALETTE["canvas"])
@@ -295,6 +332,7 @@ class ShelfAssistant(tk.Tk):
         self.bind("<Control-Return>", self._run_from_shortcut)
         self.profile_var.trace_add("write", self._on_profile_var_changed)
         self._refresh_ready_status()
+        self.deiconify()
         self._profile_path_entries[self._active_profile_label]["source"].focus_set()
 
     def _activate_profile_vars(self, label):
@@ -482,7 +520,7 @@ class ShelfAssistant(tk.Tk):
             os.replace(temporary, self.settings_path)
             self._paths_dirty = False
         except OSError as exc:
-            messagebox.showwarning("路径保存失败", f"无法保存上次使用的路径：{exc}", parent=self)
+            MessageDialog.showwarning("路径保存失败", f"无法保存上次使用的路径：{exc}", parent=self)
         finally:
             if temporary is not None:
                 try:
@@ -1028,23 +1066,23 @@ class ShelfAssistant(tk.Tk):
             return "break"
         paths = self._parse_drop_paths(data)
         if len(paths) != 1:
-            messagebox.showwarning("无法导入", "请每次只拖入一个 Excel 文件。", parent=self)
+            MessageDialog.showwarning("无法导入", "请每次只拖入一个 Excel 文件。", parent=self)
             return "break"
         path = paths[0]
         if path.suffix.lower() not in {".xls", ".xlsx", ".xlsm"}:
-            messagebox.showwarning("文件类型不支持", "请选择 .xls、.xlsx 或 .xlsm 文件。", parent=self)
+            MessageDialog.showwarning("文件类型不支持", "请选择 .xls、.xlsx 或 .xlsm 文件。", parent=self)
             return "break"
         if kind != "output" and not path.is_file():
-            messagebox.showwarning("文件不存在", "拖入的 Excel 文件不存在。", parent=self)
+            MessageDialog.showwarning("文件不存在", "拖入的 Excel 文件不存在。", parent=self)
             return "break"
         profile_label = profile_label or self._active_profile_label
         if kind == "output" and profile_label == "支线 03" and path.suffix.lower() != ".xls":
-            messagebox.showwarning("输出格式不支持", "支线 03 的输出文件必须使用 .xls 格式。", parent=self)
+            MessageDialog.showwarning("输出格式不支持", "支线 03 的输出文件必须使用 .xls 格式。", parent=self)
             return "break"
         if kind == "output" and profile_label in {"支线 04", "支线 05"}:
             target = self._profile_path_vars[profile_label]["target"].get().strip()
             if target and path.suffix.lower() != Path(target).suffix.lower():
-                messagebox.showwarning("输出格式不支持", f"{profile_label} 的输出扩展名必须跟随文件 B。", parent=self)
+                MessageDialog.showwarning("输出格式不支持", f"{profile_label} 的输出扩展名必须跟随文件 B。", parent=self)
                 return "break"
         if kind == "target":
             profile_label = self._resolve_target_profile(path, profile_label)
@@ -1079,11 +1117,11 @@ class ShelfAssistant(tk.Tk):
             return
         try:
             if not self.last_output.is_file():
-                messagebox.showwarning("输出文件不存在", "输出文件已移动或删除。", parent=self)
+                MessageDialog.showwarning("输出文件不存在", "输出文件已移动或删除。", parent=self)
                 return
             os.startfile(str(self.last_output.parent))
         except OSError as exc:
-            messagebox.showerror("无法打开输出位置", str(exc), parent=self)
+            MessageDialog.showerror("无法打开输出位置", str(exc), parent=self)
 
     def _open_output_from_entry(self, _event=None):
         if self.running:
@@ -1219,27 +1257,27 @@ class ShelfAssistant(tk.Tk):
         target = Path(self.target_var.get().strip())
         output = Path(self.output_var.get().strip())
         if not source.is_file() or not target.is_file():
-            messagebox.showwarning("缺少文件", "请选择有效的文件 A 和文件 B。")
+            MessageDialog.showwarning("缺少文件", "请选择有效的文件 A 和文件 B。", parent=self)
             return
         if not self.output_var.get().strip():
-            messagebox.showwarning("缺少输出路径", "请选择输出文件路径。")
+            MessageDialog.showwarning("缺少输出路径", "请选择输出文件路径。", parent=self)
             return
         effective_output = self._effective_output_path(output, target)
         if self._active_profile_label == "支线 03" and effective_output.suffix.lower() != ".xls":
-            messagebox.showwarning("输出格式不支持", "支线 03 的输出文件必须使用 .xls 格式。")
+            MessageDialog.showwarning("输出格式不支持", "支线 03 的输出文件必须使用 .xls 格式。", parent=self)
             return
         if self._active_profile_label == "支线 04" and effective_output.suffix.lower() != target.suffix.lower():
-            messagebox.showwarning("输出格式不支持", "支线 04 的输出扩展名必须跟随文件 B。")
+            MessageDialog.showwarning("输出格式不支持", "支线 04 的输出扩展名必须跟随文件 B。", parent=self)
             return
         if self._active_profile_label == "支线 05":
             if target.suffix.lower() != ".xlsx" or effective_output.suffix.lower() != ".xlsx":
-                messagebox.showwarning("输出格式不支持", "支线 05 的文件 B 和输出必须使用 .xlsx 格式。")
+                MessageDialog.showwarning("输出格式不支持", "支线 05 的文件 B 和输出必须使用 .xlsx 格式。", parent=self)
                 return
         if effective_output.resolve() in (target.resolve(), source.resolve()):
-            messagebox.showwarning("输出路径无效", "输出文件不能覆盖文件 A 或文件 B。")
+            MessageDialog.showwarning("输出路径无效", "输出文件不能覆盖文件 A 或文件 B。", parent=self)
             return
         if effective_output.exists() and not effective_output.is_file():
-            messagebox.showwarning("输出路径无效", "输出路径必须是 Excel 文件，不能是文件夹。")
+            MessageDialog.showwarning("输出路径无效", "输出路径必须是 Excel 文件，不能是文件夹。", parent=self)
             return
         output_exists = effective_output.is_file()
         output_mode = "Replace"
@@ -1422,7 +1460,7 @@ class ShelfAssistant(tk.Tk):
             if payload.get("errorLine"):
                 self._write_log(f"脚本行号：{payload['errorLine']}；类型：{payload.get('errorType', '')}")
             self._write_log("错误：" + message)
-            messagebox.showerror("处理失败", message)
+            MessageDialog.showerror("处理失败", message, parent=self)
 
 
 if __name__ == "__main__":

@@ -69,11 +69,17 @@ print(f"   offset from parent centre: dx={dx} dy={dy}")
 check(abs(dx) <= 40 and abs(dy) <= 40, "dialog is centred on the parent window")
 
 print("== 3. Escape / Return 关闭 ==")
+# Synthetic key events require keyboard focus, even if another desktop app
+# was active when this test started.
+dlg.confirm.focus_force()
+root.update()
 dlg.event_generate("<Escape>")
 root.update()
 check(dlg.winfo_exists() == 0, "Escape destroys the dialog")
 
 dlg = app.CompletionDialog(root, "第二次。")
+root.update()
+dlg.confirm.focus_force()
 root.update()
 dlg.event_generate("<Return>")
 root.update()
