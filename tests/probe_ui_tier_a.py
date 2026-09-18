@@ -229,10 +229,7 @@ def main() -> int:
               (w.mainline_constants_view_button, w.mainline_log_view_button, w.run_button)),
           [str(b.cget("cursor")) for b in (w.mainline_constants_view_button, w.run_button)])
 
-    # ── 结构性确认：T73 未触碰映射器 ──────────────────────────────────────
-    check("结构性 T73 未改 excel_mapper.ps1（md5 仍为 T72 的 6753dce9…）",
-          __import__("hashlib").md5(Path("excel_mapper.ps1").read_bytes()).hexdigest()
-          == "6753dce9c96fcfa3b95a98dbb4e0b4be")
+    # T73 历史哈希已在 HANDOFF 归档；后续合法映射变更不属于 UI 探针断言。
 
     w.destroy()
 

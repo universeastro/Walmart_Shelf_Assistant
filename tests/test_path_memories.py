@@ -53,7 +53,10 @@ class PathMemoryTests(unittest.TestCase):
         w.destroy()
         restored = self.open_app()
         self.assertEqual(restored._active_path_memory, "第四批")
-        self.assertEqual(restored._path_memories, expected)
+        self.assertEqual(set(restored._path_memories), set(expected))
+        for name, profiles in expected.items():
+            for profile, paths in profiles.items():
+                self.assertEqual({key: restored._path_memories[name][profile][key] for key in PATH_KEYS}, paths)
         self.assertEqual(restored._snapshot_paths(), expected["第四批"])
         # A missing input is retained in named memories for later repair.
         self.assertTrue(restored.source_var.get())
@@ -92,7 +95,7 @@ class PathMemoryTests(unittest.TestCase):
         self.assertEqual(len(w._path_memories), 1)
         self.assertTrue(all(not value for paths in w._snapshot_paths().values() for value in paths.values()))
 
-    def test_switch_does_not_change_constants_or_row_modes_and_clears_results(self):
+    def test_blank_memory_clears_constants_but_not_row_modes_and_clears_results(self):
         w = self.window
         self.fill("first")
         w.row_mode_var.set("All")
@@ -105,6 +108,8 @@ class PathMemoryTests(unittest.TestCase):
         self.assertTrue(all(value is None for value in w._profile_last_outputs.values()))
         self.assertEqual(w.summary_var.get(), "尚无处理结果")
         self.assertEqual(w.row_mode_var.get(), "All")
+        self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "")
+        w._switch_path_memory("默认路径")
         self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "Keep brand")
 
     def test_failed_save_rolls_back_switch_add_rename_and_delete(self):
@@ -127,7 +132,78 @@ class PathMemoryTests(unittest.TestCase):
                 self.assertTrue(w._paths_dirty)
         self.assertEqual(list(self.settings.parent.glob("*.tmp")), [])
         self.assertTrue(w._switch_path_memory("默认路径"))
-        self.assertEqual(w._path_memories["second"], expected)
+        for profile, paths in expected.items():
+            self.assertEqual({key: w._path_memories["second"][profile][key] for key in PATH_KEYS}, paths)
+
+    def test_constants_are_independent_for_all_groups_and_survive_restart(self):
+        w = self.window
+        self.fill("first")
+        for _, _, variables in w._memory_constant_groups():
+            for key, variable in variables.items():
+                variable.set("first-" + key)
+        first = w._snapshot_memory()
+        self.assertTrue(w._add_path_memory("second"))
+        self.assertEqual(w._snapshot_memory(), first)
+        self.fill("second")
+        for _, _, variables in w._memory_constant_groups():
+            for key, variable in variables.items():
+                variable.set("second-" + key)
+        second = w._snapshot_memory()
+        w._switch_path_memory("默认路径")
+        self.assertEqual(w._snapshot_memory(), first)
+        self.assertEqual(w.mainline_constants_count_var.get(), "已填 22/22")
+        self.assertEqual(w.req04_constants_count_var.get(), "已填 4/4")
+        self.assertEqual(w.req05_constants_count_var.get(), "已填 3/3")
+        w.destroy()
+        restored = self.open_app()
+        self.assertEqual(restored._snapshot_memory(), first)
+        restored._switch_path_memory("second")
+        self.assertEqual(restored._snapshot_memory(), second)
+        restored._rename_path_memory("renamed")
+        self.assertEqual(restored._snapshot_memory(), second)
+        restored._delete_path_memory()
+        self.assertEqual(restored._snapshot_memory(), first)
+
+    def test_old_memories_inherit_shared_constants_once_and_empty_is_preserved(self):
+        self.settings.write_text(json.dumps({
+            "profiles": {"Mainline": {"mainline_constants": {"BrandName": "legacy"}},
+                         "Req04": {"req04_unit_constants": {"AssembledProductDepthUnit": "in"}},
+                         "Req05": {"req05": {"shipping_template_id": "123"}}},
+            "path_memories": {"old-a": {}, "old-b": {}, "empty": {
+                "Mainline": {"mainline_constants": {}},
+                "Req04": {"req04_unit_constants": {"AssembledProductDepthUnit": 12}},
+                "Req05": {"req05": None}}},
+            "active_path_memory": "old-a",
+        }), encoding="utf-8")
+        w = self.open_app()
+        self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "legacy")
+        self.assertEqual(w._req04_unit_vars["AssembledProductDepthUnit"].get(), "in")
+        self.assertEqual(w._profile_req05_vars["支线 05"]["shipping_template_id"].get(), "123")
+        w.mainline_constant_vars["BrandName"].set("edited")
+        w._switch_path_memory("old-b")
+        self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "legacy")
+        w._switch_path_memory("empty")
+        for _, _, variables in w._memory_constant_groups():
+            self.assertTrue(all(variable.get() == "" for variable in variables.values()))
+        w.destroy()
+        restored = self.open_app()
+        self.assertEqual(restored.mainline_constant_vars["BrandName"].get(), "")
+        restored._switch_path_memory("old-a")
+        self.assertEqual(restored.mainline_constant_vars["BrandName"].get(), "edited")
+
+    def test_failed_switch_restores_unsaved_constants(self):
+        w = self.window
+        w._add_path_memory("second", blank=True)
+        for _, _, variables in w._memory_constant_groups():
+            for variable in variables.values():
+                variable.set("unsaved")
+        expected = w._snapshot_memory()
+        with patch("app.os.replace", side_effect=PermissionError("locked")), patch("app.MessageDialog.showwarning"):
+            self.assertFalse(w._switch_path_memory("默认路径"))
+        self.assertEqual(w._snapshot_memory(), expected)
+        w._switch_path_memory("默认路径")
+        w._switch_path_memory("second")
+        self.assertEqual(w._snapshot_memory(), expected)
 
     def test_invalid_names_and_running_guards(self):
         w = self.window

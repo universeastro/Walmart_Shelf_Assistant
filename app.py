@@ -314,7 +314,7 @@ class ShelfAssistant(tk.Tk):
         self._memory_customized = False
         self._load_paths()
         if not self._path_memories:
-            self._path_memories = {self._active_path_memory: self._snapshot_paths()}
+            self._path_memories = {self._active_path_memory: self._snapshot_memory()}
         self.memory_var = tk.StringVar(value=self._active_path_memory)
         self._mainline_detail_mode = self._mainline_detail_mode_pref
         self._req04_detail_mode = self._req04_detail_mode_pref
@@ -450,6 +450,23 @@ class ShelfAssistant(tk.Tk):
             for label, profile in PROFILE_LABELS.items()
         }
 
+    def _memory_constant_groups(self):
+        return (
+            ("Mainline", "mainline_constants", self._mainline_constant_vars),
+            ("Req04", "req04_unit_constants", self._req04_unit_vars),
+            ("Req05", "req05", self._profile_req05_vars["支线 05"]),
+        )
+
+    def _snapshot_memory(self, *, blank=False):
+        snapshot = self._snapshot_paths()
+        if blank:
+            snapshot = {profile: dict.fromkeys(PATH_KEYS, "") for profile in PROFILE_KEYS}
+        for profile, group, variables in self._memory_constant_groups():
+            snapshot[profile][group] = {
+                key: "" if blank else variable.get() for key, variable in variables.items()
+            }
+        return snapshot
+
     def _load_path_memories(self, settings):
         memories = settings.get("path_memories")
         if not isinstance(memories, dict):
@@ -466,6 +483,24 @@ class ShelfAssistant(tk.Tk):
                     for key in PATH_KEYS
                 }
             self._path_memories[name] = paths
+            # Older memories only held paths. Seed each from the previously
+            # shared constants once; an explicitly empty group stays empty.
+            legacy_profiles = settings.get("profiles")
+            legacy_profiles = legacy_profiles if isinstance(legacy_profiles, dict) else {}
+            for profile, group, variables in self._memory_constant_groups():
+                values = profiles.get(profile)
+                values = values if isinstance(values, dict) else {}
+                if group in values:
+                    constants = values[group]
+                else:
+                    legacy = legacy_profiles.get(profile)
+                    constants = legacy.get(group) if isinstance(legacy, dict) else None
+                    self._paths_dirty = True
+                constants = constants if isinstance(constants, dict) else {}
+                paths[profile][group] = {
+                    key: constants[key] if isinstance(constants.get(key), str) else ""
+                    for key in variables
+                }
         if self._path_memories:
             active = settings.get("active_path_memory")
             self._active_path_memory = active if isinstance(active, str) and active in self._path_memories else next(iter(self._path_memories))
@@ -475,6 +510,10 @@ class ShelfAssistant(tk.Tk):
         for profile, label in PROFILE_KEYS.items():
             for key, variable in self._profile_path_vars[label].items():
                 variable.set(paths.get(profile, {}).get(key, ""))
+        for profile, group, variables in self._memory_constant_groups():
+            constants = paths.get(profile, {}).get(group, {})
+            for key, variable in variables.items():
+                variable.set(constants.get(key, ""))
 
     def _refresh_memory_controls(self):
         self.memory_var.set(self._active_path_memory)
@@ -491,7 +530,7 @@ class ShelfAssistant(tk.Tk):
         old_memories = self._path_memories
         old_active = self._active_path_memory
         old_customized = self._memory_customized
-        old_paths = self._snapshot_paths()
+        old_paths = self._snapshot_memory()
         self._path_memories = memories
         self._active_path_memory = active
         self._memory_customized = True
@@ -504,7 +543,7 @@ class ShelfAssistant(tk.Tk):
             self._apply_memory_paths(old_paths)
             self._refresh_memory_controls()
             return False
-        if old_paths != self._snapshot_paths():
+        if old_paths != self._snapshot_memory():
             self._profile_last_outputs = {label: None for label in PROFILE_LABELS}
             self.last_output = None
             self.open_output_button.configure(state="disabled")
@@ -522,7 +561,7 @@ class ShelfAssistant(tk.Tk):
 
     def _current_path_memories(self):
         memories = copy.deepcopy(self._path_memories)
-        memories[self._active_path_memory] = self._snapshot_paths()
+        memories[self._active_path_memory] = self._snapshot_memory()
         return memories
 
     def _switch_path_memory(self, name):
@@ -547,8 +586,7 @@ class ShelfAssistant(tk.Tk):
         if name is None:
             return False
         memories = self._current_path_memories()
-        memories[name] = ({profile: dict.fromkeys(PATH_KEYS, "") for profile in PROFILE_KEYS}
-                          if blank else self._snapshot_paths())
+        memories[name] = self._snapshot_memory(blank=blank)
         return self._commit_path_memories(memories, name)
 
     def _rename_path_memory(self, name):
@@ -569,13 +607,13 @@ class ShelfAssistant(tk.Tk):
         memories = self._current_path_memories()
         del memories[self._active_path_memory]
         if not memories:
-            memories = {"默认路径": {profile: dict.fromkeys(PATH_KEYS, "") for profile in PROFILE_KEYS}}
+            memories = {"默认路径": self._snapshot_memory(blank=True)}
         return self._commit_path_memories(memories, next(iter(memories)))
 
     def _prompt_add_path_memory(self, blank=False):
         if self.running:
             return
-        name = simpledialog.askstring("新增路径记忆", "为所有方案的这套路径命名：", parent=self)
+        name = simpledialog.askstring("新增路径记忆", "为所有方案的这套路径和常量命名：", parent=self)
         if name is not None:
             self._add_path_memory(name, blank=blank)
 
@@ -676,7 +714,7 @@ class ShelfAssistant(tk.Tk):
                 },
             }
             if self._memory_customized:
-                self._path_memories[self._active_path_memory] = self._snapshot_paths()
+                self._path_memories[self._active_path_memory] = self._snapshot_memory()
                 settings["path_memories"] = self._path_memories
                 settings["active_path_memory"] = self._active_path_memory
             # Replace only after the complete JSON has been written successfully.
@@ -817,8 +855,8 @@ class ShelfAssistant(tk.Tk):
         self.memory_combo.bind("<<ComboboxSelected>>", lambda _event: self._switch_path_memory(self.memory_var.get()))
         self.memory_button = ttk.Menubutton(memory_bar, text="路径记忆管理")
         memory_menu = tk.Menu(self.memory_button, tearoff=False)
-        memory_menu.add_command(label="新增：复制当前全部路径", command=self._prompt_add_path_memory)
-        memory_menu.add_command(label="新增：空白路径", command=lambda: self._prompt_add_path_memory(blank=True))
+        memory_menu.add_command(label="新增：复制当前路径和常量", command=self._prompt_add_path_memory)
+        memory_menu.add_command(label="新增：空白路径和常量", command=lambda: self._prompt_add_path_memory(blank=True))
         memory_menu.add_separator()
         memory_menu.add_command(label="重命名当前记忆", command=self._prompt_rename_path_memory)
         memory_menu.add_command(label="删除当前记忆", command=self._prompt_delete_path_memory)

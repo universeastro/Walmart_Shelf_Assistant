@@ -1,5 +1,14 @@
 # 交接记录
 
+## 2026-09-18 T84：路径记忆同时保存常量（Codex）
+
+- 用户要求每套记忆保存独立的路径和常量、切换时一起恢复。已实现 Mainline 22 项、Req04 4 项、Req05 3 项；导出范围仍按方案保存。
+- 新建副本复制全部路径和常量；空白记忆两者清空。旧路径记忆从顶层 `profiles` 的共享常量各自迁移一份，之后独立保存。显式空组/空值不回退到旧共享值；非字符串值被拒绝。
+- 切换写盘失败时恢复路径和常量，保留未保存的编辑；只改常量的记忆切换也会清除旧结果摘要。常量计数由原有变量回调刷新。
+- 验证：`py -m unittest tests.test_path_memories tests.test_path_settings tests.verify_path_settings tests.test_ui_layout`，87/87，82.113 秒；AGENTS 指定 `verify_mapping.ps1` 使用 A_sample/文件01模板，12/12，退出码 0。映射器未修改。
+- `build.ps1` 成功；dist EXE SHA-256 `72AD3A1272BEBDF02F230718BD0B09E8944F9622B6D46D32B2D9B714F15356F7`。源码 app.py SHA-256 `FD915B16E22736B8FAA92E45A605B43FBA4800C9DC48D28040AAB071DB48D3DD`。
+- 本轮未更新已安装目录、桌面快捷方式和外部便携包；未提交/推送。尚未经过 Claude 独立复核；本轮未重跑 GUI→Excel 集成及打包版交互测试。
+
 ## 2026-09-15 Codex 对 T41 裁决归属的更正（已被后续用户裁决取代）
 
 > 历史记录：本节早于用户随后明确关闭 C05-02–C05-05 的裁决。以下“不能按用户裁决处理”的判断不再作为当前契约依据；保留原文仅为审计轨迹。
@@ -4961,3 +4970,136 @@ EXE 重跑了一遍，未沿用它的脚本：
 交付版内含的 `excel_mapper.ps1` 与 `T79`/`T80`/`T82` 冻结基线**逐字节相同**，
 故映射侧既有结论对本次交付继续成立。
 遗留项**全部是文档登记问题**，不含产品问题。
+
+
+## 2026-09-18 T85：执行 Claude T83 审查跟进（Codex）
+
+- 本轮依据用户“claude工作完成，请审查项目文档，并根据文档需求执行”处理最新审查遗留。阅读共享文档、工作流、独立验证/代码审查/压测报告，并核对当前 T84 的源码差异。
+- T86/T87 补登图标/MessageDialog 与初版路径记忆的模块范围和历史复核来源；未编造未归档的原始会话原话。PROJECT 新增 path_memories/active_path_memory 配置契约与失效路径兼容说明；AGENTS 更新五方案配置及两条类型校验路径；README 修正“记忆功能不变”和旧包体积。
+- 三份旧审查/压测文档增加历史版本边界说明；T58/T59 已完成的批量优化不再当作未完成需求。
+- 删除 tests/probe_ui_tier_a.py 中锁定 T72 历史 mapper MD5 的断言。该断言是历史提交证据，不是持续 UI 行为契约；不改成跟随当前哈希的自证断言。余下 38 项功能检查完整保留。
+- 实跑：`py -m unittest tests.test_path_memories tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration tests.test_message_dialog`：96/96，185.706 秒，退出码 0（含真实 GUI→Excel 集成）。
+- 实跑 AGENTS 指定 `verify_mapping.ps1 -SourcePath tests/fixtures/A_sample.xls -TargetPath 文件/01/B模板01.xlsx`：12/12，mismatch=0，退出码 0。
+- `py tests/probe_ui_tier_a.py`：38/38，退出码 0；`py tests/measure_ui_budget.py`：15 组通过，三尺寸日志高度 78/138/258，与既有基线一致；`git diff --check` 通过。
+- 本轮未修改 app.py、excel_mapper.ps1 或 T84 的测试实现；未发现新产品缺陷。T84 仍待 Claude 独立复核，本轮不以实现方复跑替代独立审查。
+- 交付状态仍为：源码/dist 含 T84，已安装目录/外部便携包为 T83；本轮未安装、发布、提交或推送。未覆盖冻结版整套记忆人工工作流、高 DPI、其他电脑/Excel 版本。原始口头需求逐字记录缺失仍如实保留。
+
+## 本轮写入结束 2026-09-18 T85
+
+
+---
+
+## 2026-09-18 复核 T84/T85 + 重新打包交付 + 本机安装（Claude，`T88`）
+
+> 用户指令原文：「**codex工作完成，审查项目文档，若没问题打包app到D:\沃尔玛上架助手APP打包，并在桌面安装最新app，git存档并推送至github**」，
+> 中途追加一句「**codex工作已完成**」。
+> 本条即该指令的执行记录。**未改动任何产品代码**（`app.py` / `excel_mapper.ps1` 逐字节未变），只追加本记录与 `TASKS.md` 的 `T88` 行及交付边界补充。
+
+### 0. 静止判定与冻结基线
+
+- 开工前 Codex 最后一笔写入为 **2026-09-18 19:40:07**（`HANDOFF.md`/`TASKS.md`）；
+  我在 **19:43:56** 复核哈希后未再变动，打包前、安装前、提交前各复核一次，**三次一致**：
+
+| 文件 | md5 |
+|---|---|
+| `app.py` | `ef9200252081372712d0d63d79c9dc5b` |
+| `tests/test_path_memories.py` | `1e9d748a8b016a5f6f37b48b6ba65860` |
+| `tests/probe_ui_tier_a.py` | `ac8cdda1b809a080e0522b8bbe1ae06c` |
+| `AGENTS.md` | `f688af09d5031817b0fc6a703467fd5b` |
+| `PROJECT.md` | `e4673cc8236a300ff1b8fc8c8d47b242` |
+| `README.md` | `3f2364ba710f40fbae13d4b0f3ccc370` |
+| `TASKS.md` | `1334c7b6db1a83b3c00b92d751451869` |
+| `HANDOFF.md` | `2161c1112aaba4b839226cacda4ae1e8` |
+| `docs/CODE_REVIEW.md` | `345c43f7ff7524a105b42833686bea6a` |
+| `docs/STRESS_TEST.md` | `d25aef454d74dd0d6bad118232740c71` |
+| `docs/VERIFICATION_REPORT.md` | `483f3ba559c5f76c18da826d396c91e4` |
+| `excel_mapper.ps1` | `91a3c428c91677a4090705457af7aaff`（= `T79`/`T80`/`T82` 冻结基线，**逐字节未动**） |
+
+### 1. 文档审查（`T85` 的收口是否成立）
+
+逐条核对 `T85` 对 `T83` 审查意见的回应，**均成立**，且与代码实际行为一致：
+
+| `T83` 提出的缺口 | `T85` 的处置 | 我的核对 |
+|---|---|---|
+| `AGENTS.md`「用户配置」节仍写「三个路径」 | 改为「五方案路径、导出范围、常量、最后方案及整套记忆」，并补两条加载路径说明 | ✅ 与 `_load_paths` 的 `if not self._path_memories:` 及 `_validated_path_value` 的清空行为**逐条吻合**（`app.py:363-372`、`391-393`） |
+| `README.md:113`「约 26 MB」 | 改为「约 29 MB，实际大小随构建变化」 | ✅ 实测 `29,006,394` 字节 = `27.66 MiB` / `29.01 MB` |
+| `README.md:39`「记忆功能不变」 | 改为「路径支持编辑、浏览及整套路径与常量记忆」 | ✅ 与 `T84` 的新语义一致 |
+| 新持久化键无契约 | `PROJECT.md` 新增「配置键与兼容行为」表 | ✅ `path_memories` / `active_path_memory` / `profiles`+`last_profile` 三行与 `_snapshot_memory`、`_load_path_memories` 的嵌套结构**完全对应** |
+| 两轮功能无任务行 | 补登 `T86`（图标 + `MessageDialog`）、`T87`（初版路径记忆） | ✅ 行的模块范围与提交 `96f55bb` / 本目录实际文件相符 |
+| `probe_ui_tier_a.py` 硬编码 T72 旧 md5，连续五轮红 | 删除该断言，改为注释说明 | ✅ 现为 **38/38**（不再自证当前哈希，做法正确） |
+
+**`T85` 明确声明「原始会话逐字原话未归档，本轮不编造原话或补称新的用户裁决」**——这是本仓库处理无凭据裁决的**正确做法**，
+`T84` 裁决缺 `C` 编号与原话一事**据此保持未收口**，不是疏漏，已如实标注。
+
+### 2. 独立验证（全部我自己复跑，未沿用任何既有结论）
+
+| 项目 | 命令 | 结果 |
+|---|---|---|
+| `T84` 声称的四模块 | `py -m unittest tests.test_path_memories tests.test_path_settings tests.verify_path_settings tests.test_ui_layout` | **87/87 OK**（98.634s）—— 与其声称的 87/87 一致（其耗时 82.113s） |
+| 六模块（含真实 GUI→Excel 集成） | `py -m unittest … 六个模块` | **第一次 96 跑：3 FAIL + 3 ERROR**；第二次 **96/96 OK**（123.115s）—— 详见 §4 |
+| 集成模块单跑 ×3 | `py -m unittest tests.verify_ui_integration` | **3 次全绿**（70.387s / 67.277s / 66.499s，各 8 项） |
+| UI 探针 | `py tests/probe_ui_tier_a.py` | **38/38**，EXIT=0 |
+| 垂直余量门 | `py tests/measure_ui_budget.py` | **EXIT=0**；三尺寸 `log` 78/138/258，与 `T73`/`T74` 基线逐格相同 |
+| 启动视图契约 | `py tests/probe_c10_startup_view.py` | **16/16** |
+| 映射回归（真实规模） | `powershell -File tests/verify_multirow.ps1 -Rows 372` | **EXIT=0**：`rowsRead=372 rowsWritten=372`，12 条映射 **4464 格全中** |
+| 交付版内 mapper | `md5sum dist\…\_internal\excel_mapper.ps1` | `91a3c428…`，**与源码相同**（故 `T79`–`T83` 映射结论对本交付版继续成立） |
+
+### 3. 交付与本机安装
+
+- `build.ps1` 全新构建，PyInstaller 退出码 **0**；产物 `dist\WalmartShelfAssistant\` **33 个文件 / 29,006,394 字节（27.66 MiB）**。
+- 新 EXE SHA-256 = `D73F2817155E1777F5563A7C0DBB0FB6CB600E8E35D0E5A5F95FA71029330D7C`（2,660,988 字节）。
+  ⚠ PyInstaller **非可复现构建**：同一源码两次构建的 EXE 哈希不同，故本值与 `T84` 记录的 `72AD3A12…` 不同属正常，**不可据此判断源码差异**（体积相同即旁证）。
+- 与上一版已交付包（`T83` 构建，33 文件 / 29,005,554 字节）逐文件比对：无增无减，
+  **仅 `WalmartShelfAssistant.exe`（2,660,148 → 2,660,988，+840）与 `_internal/base_library.zip`（同尺寸、内容不同）**。
+- 旧包备份为 `WalmartShelfAssistant_旧版备份_20260918_195654`，新包发布到
+  `D:\沃尔玛上架助手APP打包\WalmartShelfAssistant\`，发布后**逐文件哈希与 `dist\` 完全相同**。
+- `install.ps1` 退出码 **0**（安装前确认无运行中实例、无 Excel 进程）：装入
+  `%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`，**33 个文件与 `dist\` 逐文件哈希相同**，
+  已安装 EXE SHA-256 = `D73F2817…`。
+- 桌面快捷方式 `沃尔玛上架助手.lnk`（实际在 `D:\Users\xmzj\Desktop\`，桌面被重定向）：
+  `TargetPath` = 已安装 EXE、`IconLocation` = `…\_internal\assets\app_icon.ico,0`，**两者实测存在**。
+- **已安装 EXE 的图标/启动探针**：`py tests/verify_app_icons.py "%LOCALAPPDATA%\Programs\…\WalmartShelfAssistant.exe" --runs 2`
+  → **2/2 PASS**（124 / 126 个采样点与随包 `app_icon.ico` 逐像素吻合），退出后**残留进程 0**。
+- 至此 `dist\`、外部便携包、本机安装目录**三者同为本次构建**，`T84` 的「待独立复核」可关闭。
+
+### 4. ⚠ 一次联跑异常（如实记录，未定位根因）
+
+**现象**：六模块联跑的**第一次**出现 `FAILED (failures=3, errors=3)`，全部落在 `tests/verify_ui_integration.py` 的三条端到端用例：
+`test_end_to_end_through_the_gui`、`test_existing_output_can_continue_through_gui`、`test_req02_end_to_end_uses_append_profile`。
+
+- 3 个 FAIL 都是同一条断言：`AssertionError: False is not true : 未生成输出文件: …\tmpXXXX\out.xlsx`。
+- 3 个 ERROR 是随之而来的临时目录清理失败：`PermissionError [WinError 32]`，被 Excel 占用的文件是映射器的 GUID 临时副本
+  `.walmart_shelf_assistant_<guid>.xlsx`（`excel_mapper.ps1` 在输出目录先写临时副本、成功后再改名）。
+- **不是超时**：该用例等 `running` 变假最多 180 秒，并断言「映射未在 180 秒内结束」；该断言**未触发**，
+  且整套 96 项只跑了 132.095 秒 —— 说明映射子进程是**快速失败**，不是挂死。
+- **不是保存失败**：`run_mapping()` 里 `self._save_paths()` 的返回值**被忽略**（`app.py:1477`），保存失败不会中止运行。
+- **不是映射器缺陷**：`excel_mapper.ps1` 与 `T79`/`T80`/`T82` 冻结基线逐字节相同；同一工作区独立跑 `-Rows 372` 得 4464 格全中。
+- **未再现**：此后 4 次运行（六模块整套 ×1、集成模块单跑 ×3）**全部通过**，Excel 进程前后计数均为 0。
+  开工前该机器无任何 Excel 进程，两个 Python 侧前置模块（`test_path_settings`/`verify_path_settings`）不含 COM 调用。
+
+**结论**：判为**瞬时/环境层面（Excel COM 冷启动或子进程早期失败）**，**不归因于 `T84`**；
+但**根因未定位**，且该用例失败时**不打印映射器的 stderr**，事后无法从工件回溯，属**可诊断性缺口**。
+建议 `T85`/后续任务：把子进程输出在失败信息里一并报出，并考虑首次映射前预热 Excel。
+**在根因定位前，本条不宣称「六模块稳定全绿」——准确表述是「五次运行中四次全绿、一次在集成模块快速失败且未再现」。**
+
+### 5. 本轮**未覆盖**（如实记录，勿当成已测）
+
+- **未用肉眼确认冻结形态下的界面渲染**（顶部记忆栏、两个改过的菜单项文案、重命名/新增弹窗提示语）。
+- **未跑完整人工工作流**「新增空白记忆 → 填路径与常量 → 重启 → 恢复 → 填充」；自动化覆盖到单元与集成层，**不等于**该流程已人工走通。
+- **未核 `install.ps1` 在干净电脑上的首次安装**（本机是覆盖安装），未核其他 Excel/WPS 版本、高 DPI。
+- **未复跑映射 `12/12`**（`T84`/`T85` 的记录值）：`excel_mapper.ps1` 逐字节未变，故 `T79`–`T83` 的映射结论直接成立；
+  我复跑的是真实规模的 `-Rows 372`（4464 格）。**「12/12」这个具体脚本的退出码本轮未独立取得。**
+- **未重新生成** `WalmartShelfAssistant.rar`（11.7 MB，16:34）与 `打包.rar`（582 MB，08:58）——两个用户自建压缩包仍是旧内容。
+- **未核 PyInstaller 构建过程本身**是否在干净环境执行。
+- §4 那次异常的**根本原因未定位**；也未复现。
+- 文档侧**仍未收口**（非本轮职责，均已在 §1 标注）：`T84` 裁决缺 `C` 编号与裁决人/日期；
+  `README.md` 内被就地改写掉的旧口径（「常量列与导出范围不随路径记忆切换」）未在 `PROJECT.md` 保留原文加「已被 C-nn 取代」；
+  `T84` 的 HANDOFF 记录仍在文件**顶部**（自 `2026-09-16` 起本文件惯例是**追加到末尾**，`T85` 记录即追加在末尾），两套排序并存；
+  `docs/CODE_REVIEW.md` 顶部横幅在自身文件里写「见 `docs/CODE_REVIEW.md` 末节」属自指措辞；`TASKS.md` 的「> 当前阶段」块仍止于 `T82`。
+
+### 6. 结论
+
+**文档审查未发现事实性错误**（`T85` 对 `T83` 六条缺口的回应逐条成立、且与代码行为一致）；
+**打包、发布、本机安装、桌面快捷方式四项均已完成并经独立验证**；
+**未发现产品缺陷**，但 §4 记入一次**未定位根因、未再现**的集成失败，未按「全绿」表述。
+遗留项**全部是文档登记与可诊断性问题**，不含已确认的产品问题。
