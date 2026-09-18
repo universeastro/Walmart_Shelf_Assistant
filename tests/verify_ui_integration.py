@@ -107,11 +107,24 @@ class UIIntegrationTests(unittest.TestCase):
         self.window.target_var.set(str(TEMPLATE))
         self.window.output_var.set(str(output))
 
+        # Switch away and back through the real selector before invoking Excel.
+        # This also checks that the worker uses the restored paths, not a stale
+        # alias from the other memory.
+        self.window._add_path_memory("另一批", blank=True)
+        other_output = Path(self.temporary.name) / "other-output.xlsx"
+        self.window.output_var.set(str(other_output))
+        self.window.memory_var.set("默认路径")
+        self.window.memory_combo.event_generate("<<ComboboxSelected>>")
+        self.window.update()
+        self.assertEqual(self.window.output_var.get(), str(output))
+
         with patch("app.CompletionDialog"):
             self.window.run_mapping()
 
             # 起跑瞬间：控件应被锁住，避免用户中途改路径
             self.assertTrue(self.window.running, "run_mapping 应立即进入 running")
+            self.assertIn("disabled", self.window.memory_combo.state())
+            self.assertIn("disabled", self.window.memory_button.state())
             for control in self.window.file_controls + [self.window.run_button]:
                 self.assertIn("disabled", control.state())
 
@@ -124,6 +137,9 @@ class UIIntegrationTests(unittest.TestCase):
 
         # 输出文件真的存在且非空——这一条是 Mock 掉线程的测试永远给不出的
         self.assertTrue(output.is_file(), f"未生成输出文件: {output}")
+        self.assertFalse(other_output.exists(), "不应写入另一套记忆的输出路径")
+        self.assertNotIn("disabled", self.window.memory_combo.state())
+        self.assertNotIn("disabled", self.window.memory_button.state())
         self.assertGreater(output.stat().st_size, 0, "输出文件是空的")
 
         # 摘要数字必须与映射器实际返回的一致

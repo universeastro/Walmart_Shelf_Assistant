@@ -1,0 +1,199 @@
+import json
+from pathlib import Path
+import tempfile
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+from app import PATH_KEYS, PROFILE_LABELS, ShelfAssistant
+
+
+class PathMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.settings = Path(self.temp.name) / "settings.json"
+        self.window = self.open_app()
+
+    def open_app(self):
+        window = ShelfAssistant(settings_path=self.settings)
+        window.geometry("+4000+4000")
+        window.update()
+
+        def cleanup():
+            try:
+                tk.Tk.destroy(window)
+            except tk.TclError:
+                pass
+        self.addCleanup(cleanup)
+        return window
+
+    def fill(self, batch):
+        result = {}
+        for label, profile in PROFILE_LABELS.items():
+            result[profile] = {}
+            for key in PATH_KEYS:
+                value = str(Path(self.temp.name) / f"{batch}-{profile}-{key}.xlsx")
+                self.window._profile_path_vars[label][key].set(value)
+                result[profile][key] = value
+        return result
+
+    def test_four_memories_switch_all_five_profiles_and_restart(self):
+        w = self.window
+        expected = {"默认路径": self.fill("first")}
+        w.profile_var.set("支线 03")
+        for name in ("第二批", "第三批", "第四批"):
+            self.assertTrue(w._add_path_memory(name, blank=True))
+            self.assertTrue(all(not value for paths in w._snapshot_paths().values() for value in paths.values()))
+            expected[name] = self.fill(name)
+        for name, paths in expected.items():
+            self.assertTrue(w._switch_path_memory(name))
+            self.assertEqual(w._snapshot_paths(), paths)
+            self.assertEqual(w.profile_var.get(), "支线 03")
+        w.destroy()
+        restored = self.open_app()
+        self.assertEqual(restored._active_path_memory, "第四批")
+        self.assertEqual(restored._path_memories, expected)
+        self.assertEqual(restored._snapshot_paths(), expected["第四批"])
+        # A missing input is retained in named memories for later repair.
+        self.assertTrue(restored.source_var.get())
+        before = self.settings.read_bytes()
+        with patch("app.os.replace") as replace:
+            restored.destroy()
+        replace.assert_not_called()
+        self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_copy_is_independent_and_rename_delete_return_to_single(self):
+        w = self.window
+        original = self.fill("first")
+        self.assertFalse(w.memory_selector.winfo_ismapped())
+        self.assertTrue(w._add_path_memory("复制"))
+        self.assertEqual(w._snapshot_paths(), original)
+        w.update()
+        self.assertTrue(w.memory_selector.winfo_ismapped())
+        self.fill("changed")
+        self.assertTrue(w._rename_path_memory("新名称"))
+        self.assertTrue(w._delete_path_memory())
+        w.update()
+        self.assertEqual(w._snapshot_paths(), original)
+        self.assertEqual(list(w._path_memories), ["默认路径"])
+        self.assertFalse(w.memory_selector.winfo_ismapped())
+        w.destroy()
+        restored = self.open_app()
+        self.assertEqual(restored._snapshot_paths(), original)
+
+    def test_delete_last_clears_paths_without_deleting_files(self):
+        w = self.window
+        file = Path(self.temp.name) / "real.xlsx"
+        file.touch()
+        w.source_var.set(str(file))
+        self.assertTrue(w._delete_path_memory())
+        self.assertTrue(file.exists())
+        self.assertEqual(len(w._path_memories), 1)
+        self.assertTrue(all(not value for paths in w._snapshot_paths().values() for value in paths.values()))
+
+    def test_switch_does_not_change_constants_or_row_modes_and_clears_results(self):
+        w = self.window
+        self.fill("first")
+        w.row_mode_var.set("All")
+        w.mainline_constant_vars["BrandName"].set("Keep brand")
+        w.last_output = Path("previous.xlsx")
+        w._profile_last_outputs["主线 01"] = w.last_output
+        w.summary_var.set("Old result")
+        self.assertTrue(w._add_path_memory("空白", blank=True))
+        self.assertIsNone(w.last_output)
+        self.assertTrue(all(value is None for value in w._profile_last_outputs.values()))
+        self.assertEqual(w.summary_var.get(), "尚无处理结果")
+        self.assertEqual(w.row_mode_var.get(), "All")
+        self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "Keep brand")
+
+    def test_failed_save_rolls_back_switch_add_rename_and_delete(self):
+        w = self.window
+        self.fill("first")
+        w._add_path_memory("second", blank=True)
+        expected = self.fill("unsaved")
+        disk = self.settings.read_bytes()
+        actions = (lambda: w._switch_path_memory("默认路径"),
+                   lambda: w._add_path_memory("third"),
+                   lambda: w._rename_path_memory("renamed"),
+                   w._delete_path_memory)
+        with patch("app.os.replace", side_effect=PermissionError("locked")), patch("app.MessageDialog.showwarning"):
+            for action in actions:
+                self.assertFalse(action())
+                self.assertEqual(w._snapshot_paths(), expected)
+                self.assertEqual(w._active_path_memory, "second")
+                self.assertEqual(list(w._path_memories), ["默认路径", "second"])
+                self.assertEqual(self.settings.read_bytes(), disk)
+                self.assertTrue(w._paths_dirty)
+        self.assertEqual(list(self.settings.parent.glob("*.tmp")), [])
+        self.assertTrue(w._switch_path_memory("默认路径"))
+        self.assertEqual(w._path_memories["second"], expected)
+
+    def test_invalid_names_and_running_guards(self):
+        w = self.window
+        with patch("app.MessageDialog.showwarning"):
+            self.assertFalse(w._add_path_memory("  "))
+            self.assertFalse(w._add_path_memory("默认路径"))
+        self.assertTrue(w._add_path_memory("Batch"))
+        with patch("app.MessageDialog.showwarning"):
+            self.assertFalse(w._add_path_memory(" batch "))
+        w.running = True
+        w._refresh_memory_controls()
+        self.assertEqual(str(w.memory_combo.cget("state")), "disabled")
+        self.assertEqual(str(w.memory_button.cget("state")), "disabled")
+        self.assertFalse(w._switch_path_memory("默认路径"))
+        self.assertFalse(w._add_path_memory("third"))
+        self.assertFalse(w._rename_path_memory("renamed"))
+        self.assertFalse(w._delete_path_memory())
+        w.running = False
+        w._refresh_memory_controls()
+        self.assertEqual(str(w.memory_combo.cget("state")), "readonly")
+
+    def test_cancelled_prompts_do_not_change_configuration(self):
+        w = self.window
+        with patch("app.simpledialog.askstring", return_value=None), patch("app.messagebox.askyesno", return_value=False):
+            w._prompt_add_path_memory()
+            w._prompt_rename_path_memory()
+            w._prompt_delete_path_memory()
+        self.assertFalse(self.settings.exists())
+        self.assertEqual(list(w._path_memories), ["默认路径"])
+
+    def test_legacy_paths_migrate_into_first_memory(self):
+        w = self.window
+        expected = self.fill("legacy")
+        for paths in expected.values():
+            Path(paths["source"]).touch()
+            Path(paths["target"]).touch()
+        w.destroy()
+        self.assertNotIn("path_memories", json.loads(self.settings.read_text(encoding="utf-8")))
+        restored = self.open_app()
+        self.assertEqual(restored._snapshot_paths(), expected)
+        self.assertTrue(restored._add_path_memory("new", blank=True))
+        self.assertTrue(restored._switch_path_memory("默认路径"))
+        self.assertEqual(restored._snapshot_paths(), expected)
+
+    def test_malformed_memory_fields_are_type_checked(self):
+        self.settings.write_text(json.dumps({
+            "path_memories": {"bad": [], "valid": {"Mainline": {"source": 12, "target": [], "output": "keep.xlsx"}}},
+            "active_path_memory": [],
+        }), encoding="utf-8")
+        restored = self.open_app()
+        self.assertEqual(restored._active_path_memory, "valid")
+        self.assertEqual(restored.source_var.get(), "")
+        self.assertEqual(restored.target_var.get(), "")
+        self.assertEqual(restored.output_var.get(), "keep.xlsx")
+        self.assertEqual(restored._profile_path_vars["支线 05"]["output"].get(), "")
+
+    def test_memory_controls_fit_minimum_window(self):
+        w = self.window
+        w._add_path_memory("第二套")
+        w.geometry("720x620+4000+4000")
+        w.update()
+        for widget in (w.memory_combo, w.memory_button, w.run_button, w.log):
+            self.assertTrue(widget.winfo_viewable())
+            self.assertLessEqual(widget.winfo_rootx() - w.winfo_rootx() + widget.winfo_width(), w.winfo_width())
+            self.assertLessEqual(widget.winfo_rooty() - w.winfo_rooty() + widget.winfo_height(), w.winfo_height())
+
+
+if __name__ == "__main__":
+    unittest.main()

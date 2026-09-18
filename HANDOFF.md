@@ -4866,3 +4866,98 @@ EXE 重跑了一遍，未沿用它的脚本：
 `excel_mapper.ps1` 与本轮无关且与冻结基线逐字节相同，映射侧既有结论不变。
 需要跟进的是两件事，均非产品缺陷：**交付形态过期**（`dist\` 与已安装版本不含 `MessageDialog`）
 与**任务登记缺口**（见开头治理缺口）。
+
+---
+
+## 2026-09-18 重新打包交付 + 本机安装 + 独立复核（Claude，`T83`）
+
+> 用户指令原文：「**打包app到D:\沃尔玛上架助手APP打包，并在桌面安装app，存档git并推送github**」。
+> 本条即该指令的执行记录。**未改动任何产品代码**（`app.py` / `excel_mapper.ps1` 逐字节未变），只追加本记录与 `TASKS.md` 的 `T83` 行。
+>
+> ⚠ 本条交付的是**两轮此前无任务行的改动**：① 应用图标 + 自定义提示弹窗 `MessageDialog`（已由我在 17:50 提交为 `96f55bb`）；
+> ② 路径记忆管理（`app.py` + `tests/test_path_memories.py`）。**两轮在 `TASKS.md` 中仍无任务行，需 Codex 补建**，见 §5。
+
+### 0. 静止判定与冻结基线
+
+- 开工 **2026-09-18 18:25:02**；仓库最后一次写入为 `README.md` **18:07:43**，已静止 **17 分 19 秒**。
+- 打包前、安装前、提交前各复核一次哈希，**三次一致**：
+
+| 文件 | md5 |
+|---|---|
+| `app.py` | `5179e19c279d23de294f658ffa29acfc` |
+| `README.md` | `d2d8ed0fa872d0d04e153c3400ae7f59` |
+| `tests/test_path_memories.py` | `034e6dad3e4afb8d521114edecc8e3ee` |
+| `tests/verify_ui_integration.py` | `2e3018d958159cacf1252b56c3f2c981` |
+| `excel_mapper.ps1` | `91a3c428c91677a4090705457af7aaff`（= `T79`/`T80`/`T82` 冻结基线，**逐字节未动**） |
+
+### 1. 打包
+
+- `build.ps1` 全新构建，PyInstaller 退出码 **0**；产物 `dist\WalmartShelfAssistant\`
+  **33 个文件 / 29,005,554 字节（27.66 MiB）**。
+- 与上一版已交付包（`D:\沃尔玛上架助手APP打包\WalmartShelfAssistant`，33 文件 / 28,999,471 字节）
+  **逐文件 SHA-256 比对**：无增无减，**唯一差异是 `WalmartShelfAssistant.exe`**
+  `2,654,065 → 2,660,148`（**+6,083**，即两轮新代码的长度）。
+- 新 EXE SHA-256 = `9327E44EBF9F7BF37B278645BD987919C822467CD17BB87A7FDB428AD9E63445`。
+- 包内 `_internal\excel_mapper.ps1` md5 = `91a3c428…`（**与源码同**）；
+  `_internal\assets\app_icon.ico` md5 = `137d0bba…`（**与 `assets\` 同**）。
+- 交付动作：旧包先备份为 `WalmartShelfAssistant_旧版备份_20260918_182657`，
+  新包发布到 `D:\沃尔玛上架助手APP打包\WalmartShelfAssistant\`，
+  发布后**逐文件哈希与 `dist\` 完全相同**。
+
+### 2. 本机安装
+
+- 安装前**优雅关闭**用户已运行的实例（PID **16416**，2026-09-18 08:23:46 启动，已运行约 10 小时）：
+  发 `CloseMainWindow()` 后 **15 s 内干净退出**（该路径会触发 `destroy()` → `_save_paths()`，用户配置已正常落盘）。
+- `install.ps1` 退出码 **0**：装入 `%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`，
+  **33 个文件，与 `dist\` 逐文件哈希相同**。
+- 桌面快捷方式 `沃尔玛上架助手.lnk`（实际路径 `D:\Users\xmzj\Desktop\`，桌面被重定向）：
+  `TargetPath` = 已安装 EXE、`IconLocation` = `…\_internal\assets\app_icon.ico,0`，**两者均实际存在**。
+
+### 3. 独立验证（全部我自己复跑，未沿用任何既有结论）
+
+| 项目 | 命令 | 结果 |
+|---|---|---|
+| 六个 unittest 模块 | `py -m unittest tests.test_path_memories tests.test_ui_layout tests.test_path_settings tests.verify_path_settings tests.verify_ui_integration tests.test_message_dialog` | **Ran 93 tests in 152.428s … OK**（`T79` 基线 82；路径记忆 +10、弹窗 +1） |
+| 垂直余量门 | `py tests/measure_ui_budget.py` | **EXIT=0**；`720x620` log=78、`880x680` log=138、`1100x800` log=258，全部 `log+12 ratio+0.030` —— 与 `T73`/`T74` 基线**逐格相同**（新增记忆栏未吃垂直余量） |
+| 映射回归 | `powershell -File tests/verify_multirow.ps1 -Rows 372` | **EXIT=0**：`rowsRead=372 rowsWritten=372`，12 条映射 **4464 格全中** |
+| 新 EXE 图标/启动 | `py tests/verify_app_icons.py dist\…exe --runs 3` | **3/3 PASS**（94 / 108 / 108 采样） |
+| **已安装 EXE** 同脚本 | `… %LOCALAPPDATA%\Programs\…\exe --runs 2` | **2/2 PASS**（118 / 116 采样），退出后**残留进程 0** |
+| 冻结包内 Tk 依赖 | `pyi-archive_viewer -l -r` | 归档内**含** `tkinter.simpledialog`（路径记忆 `askstring` 的依据）、`tkinter.messagebox`、`tkinter.filedialog`、`tkinter.ttk` |
+| 启动视图契约 | `py tests/probe_c10_startup_view.py` | **16/16** |
+| Tier A 探针 | `py tests/probe_ui_tier_a.py` | **38/39** —— 唯一 FAIL 是**探针自身过期**，非产品缺陷（见 §4 末） |
+
+### 4. 本轮**未覆盖**（如实记录，勿当成已测）
+
+- **未用肉眼确认冻结形态下新 UI 的渲染**（顶部记忆栏、下拉列表、四个菜单项）。
+  只有①启动可见、②图标采样逐像素吻合、③退出干净、④归档内含依赖 四类证据——**都不是对界面外观的直接观察**。
+- **路径记忆未做端到端人工流程**：自动化覆盖到「真实 Excel 映射 + 记忆切换后写入的是正确那套输出」
+  （`tests/verify_ui_integration.py` 新增断言），但**没有**跑过「新增空白记忆 → 填路径 → 重启 → 恢复 → 填充」的完整真实工作流。
+- 未核 `install.ps1` 在**干净电脑**上的首次安装（本机是覆盖安装）。
+- 未重新生成 `WalmartShelfAssistant.rar` / `打包.rar`（用户自建的两个压缩包，仍是旧内容）。
+- 未核 PyInstaller **构建过程本身**是否在干净环境执行。
+- `tests/probe_ui_tier_a.py` **38/39 的 FAIL 是探针自己过期**：该脚本 `:233-235` 硬编码
+  `excel_mapper.ps1` 的 md5 = `6753dce9…`（**T72 时代**的值），现值为 `91a3c428…`（`T78` 起冻结）。
+  **已经红了五轮**，建议改读单一基线源或删掉该断言。
+
+### 5. 文档缺口（**承上一轮，仍未收口**）
+
+- **两轮改动在 `TASKS.md` 中仍无任务行**：① 应用图标 + `MessageDialog`；② 路径记忆管理。
+  违反仓库治理规则「实际改动的文件必须落在某个任务的『允许修改模块』内……不得留白」。
+  本条 `T83` 只登记**打包交付与复核**，**不代表**那两轮已登记——**需 Codex 补建**。
+- **「路径记忆管理」无需求来源**：`文件/优化/` 只有 01/02 两份 docx，而 `PROJECT.md` 明确它们分别承载
+  优化 01 / 优化 02 的契约；若需求来自会话口头指令，**原话须落盘**（本仓库已有先例：无凭据的用户裁决会被当无效处理）。
+- 新增持久化键 **`settings.path_memories` / `active_path_memory` 未进入 `PROJECT.md` 任何契约表**；
+  且本轮**反转了一条用户可见的既有行为**——「文件不可访问时是否自动清空路径」由「总是清空」变为「用过记忆后永不清空」，
+  属破坏性行为变更，理应有契约条目。
+- `AGENTS.md`「用户配置」节仍写「会把**三个路径**存到 settings.json」，与实际不符（五方案分组 + 常量 + 导出范围 + `path_memories`）；
+  该节「给改动者」第 2 条所讲的 `_load_paths` 类型检查，本轮已被包上 `if not self._path_memories:`，**条件变了未记**。
+- 两处 README 事实性陈旧，**我未改，留给 Codex/用户裁决**：
+  `README.md:39`「记忆功能不变」与本轮记忆大改直接冲突；`README.md:113`「约 26 MB」实测为 **27.66 MiB / 29.01 MB**。
+- `TASKS.md` 顶部「当前阶段」块停在 `T82`，未含本条；本轮未动该块（避免与 Codex 的写入互相覆盖）。
+
+### 6. 结论
+
+**打包、发布、本机安装、桌面快捷方式四项均已完成并经独立验证；未发现产品缺陷。**
+交付版内含的 `excel_mapper.ps1` 与 `T79`/`T80`/`T82` 冻结基线**逐字节相同**，
+故映射侧既有结论对本次交付继续成立。
+遗留项**全部是文档登记问题**，不含产品问题。
