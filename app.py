@@ -1604,6 +1604,22 @@ class ShelfAssistant(tk.Tk):
             constants_json = json.dumps(mainline_constants, ensure_ascii=False).encode("utf-8")
             command.extend(["-MainlineConstantsBase64", base64.b64encode(constants_json).decode("ascii")])
         try:
+            bracketed = next(
+                (path for path in (source, target, output) if "[" in str(path) or "]" in str(path)),
+                None,
+            )
+            if bracketed is not None:
+                self._schedule_finish({
+                    "success": False,
+                    "message": f"路径包含 Excel 不支持的方括号：{bracketed}\n请重命名文件或文件夹后重试。",
+                }, 1, output_mode, output_exists)
+                return
+            if not MAPPER.is_file():
+                self._schedule_finish({
+                    "success": False,
+                    "message": f"映射脚本不存在：{MAPPER}。请重新安装完整的应用程序。",
+                }, 1, output_mode, output_exists)
+                return
             completed = subprocess.run(
                 command,
                 capture_output=True,
@@ -1613,7 +1629,15 @@ class ShelfAssistant(tk.Tk):
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             raw = completed.stdout.strip().splitlines()
-            payload = json.loads(raw[-1]) if raw else {"success": False, "message": completed.stderr.strip()}
+            if raw:
+                try:
+                    payload = json.loads(raw[-1])
+                except json.JSONDecodeError:
+                    detail = completed.stderr.strip() or completed.stdout.strip()
+                    payload = {"success": False, "message": f"映射器未返回有效结果：{detail[-1000:]}"}
+            else:
+                detail = completed.stderr.strip() or "未收到映射器输出。"
+                payload = {"success": False, "message": detail[-1000:]}
             self._schedule_finish(payload, completed.returncode, output_mode, output_exists)
         except Exception as exc:  # pragma: no cover - UI error path
             self._schedule_finish({"success": False, "message": str(exc)}, 1, output_mode, output_exists)

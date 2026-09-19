@@ -56,9 +56,32 @@
 **建议方向**：把 3 处 `Resolve-Path X` 换成 `Resolve-Path -LiteralPath X`，
 或统一改用文件内已在使用的 `[System.IO.Path]::GetFullPath($X)`
 （`excel_mapper.ps1:1001`/`1020`/`1021` 已是这个写法，语义正确且不涉通配符）。
-**保持全文件一致**，不要只改其中一处。`1019` 行补 `-LiteralPath`。
+**保持全文件一致**，不要只改其中一处。
 建议同时在 `app.py` 侧对三个路径做前置校验，命中 `[`/`]` 时直接给出中文提示，
 不要等映射器抛参数绑定异常。
+
+> ⚠ **本节的原始建议有一条是错的（2026-09-19 复核后更正）。**
+> 原文写「`1019` 行补 `-LiteralPath`」——**`New-Item` 在 PowerShell 5.1 上根本没有
+> `-LiteralPath` 参数**（只有 `-Path`；`Test-Path`/`Copy-Item`/`Remove-Item`/`Resolve-Path` 才有）。
+> 照此改动会让**任何输出目录尚不存在的调用直接失败**，报
+> `ParameterBindingException: 找不到与参数名称"LiteralPath"匹配的参数`，且目录建不出来 ——
+> 与方括号无关的普通路径也一起被修坏。`1019` 行的正确写法是
+> `Test-Path -LiteralPath` + `New-Item -Path`（前者判断、后者创建）。
+> 判断某 cmdlet 是否支持该参数，先查 `(Get-Command <名>).Parameters.Keys`。
+
+**补充（2026-09-19 复核新发现）：`-LiteralPath` 只能修好输入侧，输出侧的方括号 Excel 自己拒收。**
+用输出目录干净、仅文件 A/B 路径含 `[1]` 的夹具实测 ⇒ 映射**完整成功**（`rowsRead=1`，输出文件生成）。
+但把方括号放在**输出路径**上 ⇒ 映射全部跑完（`rowsWritten=1`）后死在
+`excel_mapper.ps1:1590` 的 `$targetWb.SaveAs($resolvedOutput)`：
+
+```
+stage=保存输出文件  errorLine=1590  errorType=COMException
+message: 无法保存到 …\out[1]\o.xlsx。原始错误：无法访问该文件。请尝试以下方法:
+         • 确保文件名和文件夹路径不包含以下任何字符:<  >  ?  [  ]  :  | 或  *
+```
+
+这是 **Excel `Workbook.SaveAs` 自身的限制，映射器层面无解**。因此输出路径的方括号
+**必须**在 `app.py` 侧前置拦截并给出中文提示 —— 这条不是可选优化，是必需项。
 
 ### D2 —— 输出路径过长 ⇒ 报错完全不提长度（证据等级：**已复现**）
 
@@ -204,3 +227,26 @@ payload = json.loads(raw[-1]) if raw else {"success": False, "message": complete
 3. **D5**（报错可读性；与 `T88` §4 的可诊断性缺口同源）。
 4. **D2**（长度前置检查）。
 5. **D4**（清 `Zone.Identifier`，一行；但需那台电脑的结果确认是否命中）。
+
+## 8. 实现与独立复核状态（2026-09-19，`T90`）
+
+Codex 已按第 7 节顺序实现 D1–D5，**并经 Claude 独立复跑通过**。
+本轮改动的文件：`excel_mapper.ps1`、`app.py`。
+
+| 项 | 实现 | 复核证据 |
+|---|---|---|
+| D1 输入侧 | 3 处 `Resolve-Path` 改 `-LiteralPath` | 文件 A/B 路径含 `[1]` ⇒ `success:true`，输出生成 |
+| D1 输出侧 | `app.py` 前置拦截三个路径的 `[`/`]`，给中文提示 | 三个路径逐一注入方括号 ⇒ 均出「路径包含 Excel 不支持的方括号…请重命名」 |
+| D2 | 工作副本路径 > 259 字符时抛出带实际长度的中文错误 | 目录深 215 字符 ⇒ 报「路径长度 278」 |
+| D3 | `$stage = '准备输出副本'` 置于长度检查**之前** | 同上用例 ⇒ `stage=准备输出副本`（不再是「读取文件 A」） |
+| D4 | `Copy-Item` 后清工作副本的 `Zone.Identifier` 流 | 带标记模板 `True` → 执行后 `False`；仍可正常映射 |
+| D5 | `MAPPER.is_file()` 前置检查 + `JSONDecodeError` 回落 stderr 原文（截断 1000 字符） | 三个分支直接执行测试均通过 |
+
+**回归复跑（Claude 独立执行）**：六模块 **96/96 OK**；
+`verify_mapping.ps1` **match=12 mismatch=0**（`EXIT=0`）；
+`verify_multirow.ps1 -Rows 372` **4464 格全中**、`-Rows 5 -BlankAt 3` 通过；
+`verify_req05` / `verify_req02` / `verify_req03` / `verify_append` / `verify_autofilter`
+**五个分支脚本 `EXIT=0`**；校验前后 `app.py` / `excel_mapper.ps1` 哈希逐字节未变，残留 Excel 进程 0。
+
+**仍未确定**：那台异地电脑的实际报错文案始终没拿到（见 §5），
+所以**本次异地故障究竟是不是 D1 命中，仍无定论**。

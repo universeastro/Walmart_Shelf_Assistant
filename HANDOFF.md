@@ -5178,3 +5178,93 @@ D1 的复现输出（文件 B 路径为 `…\kitbr[1]\B模板01[1].xlsx`）：
 「用户看到一句无法理解的报错、无从下手」这一症状；
 但**本次异地故障的成因尚未确定**，需那台电脑的弹窗原文或诊断工具报告。
 **本轮未改产品代码**；修复建议已移交 `docs/FILL_ERROR_ANALYSIS.md`，由 Codex 执行。
+
+## 2026-09-19 T89 修复实现与独立复核（Codex 实现 / Claude 复核，`T90`）
+
+**范围**：Codex 按 `T89` 的 D1–D5 清单改 `excel_mapper.ps1` 与 `app.py`；Claude 独立复跑后归档。
+**校验通过，已提交**。开工基线（Claude 记录）：`app.py` md5 `59ef28eed82fe7ea39306ed5ab6c1ed6`、
+`excel_mapper.ps1` md5 `be84ababb66b5daed5b9abb9dbf81379`（14:57 写入），
+校验于 14:59–15:23 进行，**收工复核哈希逐字节未变**。
+
+### 1. ⚠ 首轮实现被驳回（如实记录）
+
+Codex 的**第一版**改动引入了**新的阻断回归**，Claude 复核后**拒绝提交**并退回：
+
+- 位置：`excel_mapper.ps1:1019`
+- 改动：`New-Item -ItemType Directory -Force -Path …` 被改成 `-LiteralPath …`
+- 事实：**`New-Item` 在 PowerShell 5.1 上根本没有 `-LiteralPath` 参数**（只有 `-Path`）。
+  该参数在 `Test-Path`/`Copy-Item`/`Remove-Item`/`Resolve-Path` 上存在，在 `New-Item` 上不存在。
+- 后果：**只要输出目录尚不存在就必然失败**，报
+  `ParameterBindingException: 找不到与参数名称"LiteralPath"匹配的参数。`，且目录建不出来。
+  **与方括号无关的普通路径一起被修坏** —— 即「用户填一个新文件夹名」这种最日常的用法。
+- 最小复现：逐字照搬该行 ⇒ `RESULT: THREW` / `dir created: False`；
+  改回 `-Path` ⇒ `RESULT: no error` / `dir created: True`。
+- 端到端复现：普通无方括号路径 + 输出目录不存在 ⇒ `stage=检查输出路径 errorLine=1019`。
+
+同一轮另有两处**只修了一半**，一并退回：
+
+| 项 | 问题 | 修正 |
+|---|---|---|
+| D1 输出侧 | `-LiteralPath` 只能修好输入侧；**输出路径含方括号时 Excel `SaveAs` 自己拒收** | `app.py` 侧前置拦截三个路径的 `[`/`]` |
+| D3 | 新加的长度检查落在 `$stage = '准备输出副本'` **之前**，仍报「读取文件 A」 | 把 `$stage` 赋值上移 |
+
+> ⚠ 值得记一笔：**D1 的「`1019` 行补 `-LiteralPath`」这条错误建议出自 `T89` 我自己的文档**。
+> Codex 是照我的建议改的，缺陷源头在我。`docs/FILL_ERROR_ANALYSIS.md` 已就地更正该条并说明原因。
+
+### 2. 第二轮实现 —— 复核通过
+
+`app.py` 与 `excel_mapper.ps1` 于 **14:57** 重新写入，Claude 复跑全部通过：
+
+| 项 | 复核证据 |
+|---|---|
+| D1 输入侧 | 文件 A / 文件 B 路径含 `[1]` ⇒ `success:true`，输出文件生成 |
+| D1 输出侧 | 三个路径逐一注入方括号 ⇒ 均出「路径包含 Excel 不支持的方括号…请重命名文件或文件夹后重试」 |
+| D2 | 输出目录深 215 字符 ⇒ 报「输出目录过深，无法创建工作副本（路径长度 278）。请换一个更短的目标文件夹。」 |
+| D3 | 同一用例 ⇒ `stage=准备输出副本`（不再是「读取文件 A」） |
+| D4 | 带 `Zone.Identifier` 的模板 `True` → 执行后 `False`；同模板仍可正常映射 |
+| D5 | 三分支直接执行测试全过：脚本缺失给中文提示、stdout 非 JSON 回落 stderr 原文、消息截断到 1000 字符 |
+
+**回归复跑（Claude 独立执行，非实现方自跑）**：
+
+- 六模块 **96/96 OK**（`test_path_settings` 18 / `test_ui_layout` 47 / `test_message_dialog` 1 /
+  `test_path_memories` 13 / `verify_path_settings` 9 / `verify_ui_integration` 8）。
+- `verify_mapping.ps1`（主线 01 契约）⇒ **match=12 mismatch=0**，`EXIT=0`。
+  （`T88` §5 曾记「未独立取得该脚本退出码」，本条已补齐。）
+- `verify_multirow.ps1 -Rows 372` ⇒ **4464 格全中**，`EXIT=0`；`-Rows 5 -BlankAt 3` ⇒ `EXIT=0`。
+- `verify_req05` / `verify_req02` / `verify_req03` / `verify_append` / `verify_autofilter`
+  ⇒ **五个分支脚本全部 `EXIT=0`**（其中 `verify_req05` 覆盖改动过的 `:1118` 分支）。
+- 收工复核：两文件哈希与开工基线逐字节一致；残留 Excel 进程 **0**。
+
+### 3. 本轮**未覆盖**（如实记录，勿当成已测）
+
+- **仍未取得那台异地电脑的实际报错文案。** 因此**本次异地故障究竟是不是 D1 命中，仍无定论**
+  —— `T89` 的 D1–D5 全部只是候选原因，实现与复核都不改变这一点。
+- **D4 未复现受保护视图拦截**（本机带 `Zone.Identifier` 的模板一直能映射成功），
+  清流动作只验证了原语与「不影响正常映射」，**未验证它真的解决过一台被 PV 拦住的机器**。
+- 未在 Windows 7 / 8.1 / 32 位系统、WPS 环境、高 DPI 下复跑。
+- 未跑完整人工工作流（新增记忆 → 填路径 → 重启 → 恢复 → 填充）。
+- 未重新生成 `WalmartShelfAssistant.rar` / `打包.rar`；`dist\` 与 `D:\沃尔玛上架助手APP打包`
+  仍是 `T88` 的构建，**未随本轮源码改动重建**。
+- PyInstaller 构建过程本身未复核。
+
+### 4. 文档侧：Codex 本轮**只交码、未补档**
+
+Codex 改了 `app.py` 与 `excel_mapper.ps1`，但 `TASKS.md` / `HANDOFF.md` **均未更新**
+（两份文件在被复核时仍停在 Claude 于 14:26 写入的版本，全文搜 `LiteralPath`/方括号/
+`Zone.Identifier` 只命中 Claude 自己的 `T89` 条目）。按治理规则「实际改动的文件必须落在
+某个任务的允许修改模块内，不得留白」，本轮由 Claude 补建 **`T90`** 并补齐本条记录。
+
+`T88` 列出的既有文档缺口，本轮复查**全部仍然存在**（非本轮职责，未动）：
+
+- `T84` 裁决仍缺 `C` 编号与裁决人/日期。
+- `README.md:84` 被就地改写掉的旧口径，仍未保留原文加「已被 C-nn 取代」。
+- `T84` 的 HANDOFF 记录仍在文件**顶部**（第 3 行），与本文件「追加到末尾」的惯例并存。
+- `docs/CODE_REVIEW.md` 顶部横幅仍写「见 `docs/CODE_REVIEW.md` 末节」（自指）。
+- `TASKS.md` 的「> 当前阶段」块仍停在 `T03` 阶段的措辞。
+
+### 5. 结论
+
+**`T89` 的 D1–D5 已实现且经独立复跑全部成立**，六模块与五个分支脚本回归全绿，
+两处文件哈希在整轮校验前后未变。**首轮实现曾因 `New-Item -LiteralPath` 引入阻断回归被驳回**，
+该事实已如实记录，勿按「一次通过」表述。
+**异地故障的成因仍未确定** —— 缺那台电脑的弹窗原文或诊断报告，下一轮若拿到即可定论。

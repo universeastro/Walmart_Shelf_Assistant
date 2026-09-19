@@ -1016,7 +1016,7 @@ try {
     }
     $result.output = $resolvedOutput
     $outputDirectory = [System.IO.Path]::GetDirectoryName($resolvedOutput)
-    if (-not (Test-Path $outputDirectory)) { New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null }
+    if (-not (Test-Path -LiteralPath $outputDirectory)) { New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null }
     if ([System.IO.Path]::GetFullPath($TargetPath) -eq $resolvedOutput) { throw '输出文件不能覆盖原始 B 模板，请选择新的输出文件名。' }
     if ([System.IO.Path]::GetFullPath($SourcePath) -eq $resolvedOutput) { throw '输出文件不能覆盖文件 A。' }
     if ($OutputMode -eq 'AppendExisting' -and -not (Test-Path -LiteralPath $resolvedOutput -PathType Leaf)) {
@@ -1037,12 +1037,17 @@ try {
     $excel.EnableEvents = $false
     $applicationOptimized = $true
     $stage = '读取文件 A'
-    $sourceWb = $excel.Workbooks.Open((Resolve-Path $SourcePath).Path, 0, $true)
+    $sourceWb = $excel.Workbooks.Open((Resolve-Path -LiteralPath $SourcePath).Path, 0, $true)
     # Work only on a private copy. Replace starts from B; AppendExisting starts
     # from the selected output so its current rows and workbook features survive.
-    $baseTargetPath = if ($OutputMode -eq 'AppendExisting') { $resolvedOutput } else { (Resolve-Path $TargetPath).Path }
+    $baseTargetPath = if ($OutputMode -eq 'AppendExisting') { $resolvedOutput } else { (Resolve-Path -LiteralPath $TargetPath).Path }
     $workingTargetPath = Join-Path $outputDirectory ('.walmart_shelf_assistant_' + [guid]::NewGuid().ToString('N') + [System.IO.Path]::GetExtension($baseTargetPath))
+    $stage = '准备输出副本'
+    if ($workingTargetPath.Length -gt 259) {
+        throw "输出目录过深，无法创建工作副本（路径长度 $($workingTargetPath.Length)）。请换一个更短的目标文件夹。"
+    }
     Copy-Item -LiteralPath $baseTargetPath -Destination $workingTargetPath -Force
+    Remove-Item -LiteralPath $workingTargetPath -Stream Zone.Identifier -ErrorAction SilentlyContinue
     $stage = if ($OutputMode -eq 'AppendExisting') { '读取现有输出副本' } else { '读取模板副本' }
     $targetWb = $excel.Workbooks.Open($workingTargetPath, 0, $false)
     $stage = '匹配并写入数据'
@@ -1110,7 +1115,7 @@ try {
     }
 
     if ($Profile -eq 'Req05') {
-        $req05TemplateWb = $excel.Workbooks.Open((Resolve-Path $TargetPath).Path, 0, $true)
+        $req05TemplateWb = $excel.Workbooks.Open((Resolve-Path -LiteralPath $TargetPath).Path, 0, $true)
         $req05TemplateWs = Find-TargetSheet $req05TemplateWb $Profile
         $sourceColumn = Find-Req05SourceColumn $sourceWs
         if ($null -eq $sourceColumn) { throw '文件 A 缺少“自定义SKU”或“自定义”字段。' }
