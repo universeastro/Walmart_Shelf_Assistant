@@ -1,14 +1,5 @@
 # 交接记录
 
-## 2026-09-18 T84：路径记忆同时保存常量（Codex）
-
-- 用户要求每套记忆保存独立的路径和常量、切换时一起恢复。已实现 Mainline 22 项、Req04 4 项、Req05 3 项；导出范围仍按方案保存。
-- 新建副本复制全部路径和常量；空白记忆两者清空。旧路径记忆从顶层 `profiles` 的共享常量各自迁移一份，之后独立保存。显式空组/空值不回退到旧共享值；非字符串值被拒绝。
-- 切换写盘失败时恢复路径和常量，保留未保存的编辑；只改常量的记忆切换也会清除旧结果摘要。常量计数由原有变量回调刷新。
-- 验证：`py -m unittest tests.test_path_memories tests.test_path_settings tests.verify_path_settings tests.test_ui_layout`，87/87，82.113 秒；AGENTS 指定 `verify_mapping.ps1` 使用 A_sample/文件01模板，12/12，退出码 0。映射器未修改。
-- `build.ps1` 成功；dist EXE SHA-256 `72AD3A1272BEBDF02F230718BD0B09E8944F9622B6D46D32B2D9B714F15356F7`。源码 app.py SHA-256 `FD915B16E22736B8FAA92E45A605B43FBA4800C9DC48D28040AAB071DB48D3DD`。
-- 本轮未更新已安装目录、桌面快捷方式和外部便携包；未提交/推送。尚未经过 Claude 独立复核；本轮未重跑 GUI→Excel 集成及打包版交互测试。
-
 ## 2026-09-15 Codex 对 T41 裁决归属的更正（已被后续用户裁决取代）
 
 > 历史记录：本节早于用户随后明确关闭 C05-02–C05-05 的裁决。以下“不能按用户裁决处理”的判断不再作为当前契约依据；保留原文仅为审计轨迹。
@@ -5104,6 +5095,16 @@ EXE 重跑了一遍，未沿用它的脚本：
 **未发现产品缺陷**，但 §4 记入一次**未定位根因、未再现**的集成失败，未按「全绿」表述。
 遗留项**全部是文档登记与可诊断性问题**，不含已确认的产品问题。
 
+## 2026-09-18 T84：路径记忆同时保存常量（Codex）
+
+- 用户要求每套记忆保存独立的路径和常量、切换时一起恢复。已实现 Mainline 22 项、Req04 4 项、Req05 3 项；导出范围仍按方案保存。
+- 新建副本复制全部路径和常量；空白记忆两者清空。旧路径记忆从顶层 `profiles` 的共享常量各自迁移一份，之后独立保存。显式空组/空值不回退到旧共享值；非字符串值被拒绝。
+- 切换写盘失败时恢复路径和常量，保留未保存的编辑；只改常量的记忆切换也会清除旧结果摘要。常量计数由原有变量回调刷新。
+- 验证：`py -m unittest tests.test_path_memories tests.test_path_settings tests.verify_path_settings tests.test_ui_layout`，87/87，82.113 秒；AGENTS 指定 `verify_mapping.ps1` 使用 A_sample/文件01模板，12/12，退出码 0。映射器未修改。
+- `build.ps1` 成功；dist EXE SHA-256 `72AD3A1272BEBDF02F230718BD0B09E8944F9622B6D46D32B2D9B714F15356F7`。源码 app.py SHA-256 `FD915B16E22736B8FAA92E45A605B43FBA4800C9DC48D28040AAB071DB48D3DD`。
+- 本轮未更新已安装目录、桌面快捷方式和外部便携包；未提交/推送。尚未经过 Claude 独立复核；本轮未重跑 GUI→Excel 集成及打包版交互测试。
+
+
 ## 2026-09-19 异地「开始填充」报错分析（Claude，`T89`）
 
 **背景**：用户报告打包后的 APP 复制到另一台电脑上**能正常启动**，但点击「开始填充」时报错。
@@ -5268,3 +5269,15 @@ Codex 改了 `app.py` 与 `excel_mapper.ps1`，但 `TASKS.md` / `HANDOFF.md` **�
 两处文件哈希在整轮校验前后未变。**首轮实现曾因 `New-Item -LiteralPath` 引入阻断回归被驳回**，
 该事实已如实记录，勿按「一次通过」表述。
 **异地故障的成因仍未确定** —— 缺那台电脑的弹窗原文或诊断报告，下一轮若拿到即可定论。
+
+## 2026-09-19 文档审查与本地构建（Codex，T91）
+
+- 用户指令：“claude工作完成，请审查项目文档，并执行”。本轮审查 T90 已提交状态，未重复实施 D1–D5，未修改产品代码。
+- 文档收口：T84 状态关闭；旧交付边界和阶段标为历史；C11 补登既有裁决及被取代的旧口径，日期依据 T84 记录，不冒充新取得的用户原话；T84 HANDOFF 移到 2026-09-18 记录之后；CODE_REVIEW 自指改为“本文件”。
+- 证据纠偏：FILL_ERROR_ANALYSIS 的本机成功不能完全排除异地副本损坏或未覆盖缺陷；D4 未复现，不统称 D1–D5 为必然失败。工作副本前缀实际为 25 字符，含扩展名的文件名长度为 61/62，并非比原名固定多 57 字符。补齐“准备输出副本”阶段。T89/T90 的历史交接原文保留，过度结论以本条及分析文档更正为准。
+- 本轮验证：`py -m unittest tests.test_path_settings tests.test_ui_layout tests.test_message_dialog tests.test_path_memories tests.verify_path_settings tests.verify_ui_integration`：96/96，145.531 秒，EXIT=0（含真实 GUI→Excel 集成）。AGENTS 指定 `verify_mapping.ps1` 使用 A_sample 与 文件/01/B模板01.xlsx：match=12、mismatch=0、EXIT=0。`git diff --check` 通过。
+- `build.ps1`：EXIT=0。本地 dist EXE SHA-256：`26B60AF9AFF94F50E260B1AE421B8882DAB29F67DAF6D38A6789F3DAB9E2BF70`；包内 mapper 与源码均为 `E6A173DE463CBBF6C359CFBF0340FDA8596FE5C355EF2F424570B7FB1BE958AC`。构建目标已确认在仓库 build/dist 内。
+- 交付边界：仅更新本地 dist；未更新外部便携目录、本机安装或压缩包，未提交/推送。未验证新 EXE 的完整交互工作流；异地实际报错仍缺失，不能宣称异地故障已解决。未重跑全部分支与性能压测，本轮未改映射及格式逻辑。
+- 未跟踪的 `文件/优化/` 保持原状；未改用户真实配置。检查时存在 Excel 进程，未取开工基线，故不作“零残留进程”结论，也未终止归属不明的进程。
+
+## 本轮写入结束 2026-09-19（T91）
