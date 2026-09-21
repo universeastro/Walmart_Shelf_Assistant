@@ -5574,3 +5574,12 @@ EXIT=0
 按流程在提交前复核哈希：Codex 改动的 **15 个已跟踪文件**（`app.py`、`excel_mapper.ps1`、13 个
 `tests/` 脚本）与开工基线**逐字节一致**（本轮开工时记录，提交前二次核对）。
 Claude 自己编辑的 `tests/verify_mainline_constants.ps1` 与 `PROJECT.md` 属本轮新增改动，随本轮一并提交。
+
+
+## 2026-09-21 Codex T95：T94 审查与收尾
+
+- 审查基线 `fa19fa6`。核对改名 diff、英文 profile 持久化及 Claude 的旧表头合成测试调整，未发现阻断项。T94 的大规模回归为 Claude 历史证据，本轮未重复整套压测。
+- 修复 `app.py` 五处输出格式提示的多余空格；README 当前操作说明同步五个业务方案名。PROJECT/AGENTS 顶部增加新旧名及英文 profile 对照；历史任务、交接记录、docs 历史报告与需求引文保留原称，不改写历史证据。
+- 验证：五模块 unittest 88/88（本轮文案编辑前启动）；文案编辑完成后单独复跑 `tests.test_ui_layout` 47/47。主线 `verify_mapping.ps1` 12/12；`verify_mainline_constants.ps1` EXIT=0，覆盖 22 项常量、数值/文本类型、追加、旧重复表头回落、B01 缺列保护、OOXML 与原模板哈希不变。
+- `build.ps1` 成功重建本地 `dist/WalmartShelfAssistant/`；包内 mapper 与源码 SHA-256 均为 `24277F8CF4F1A1BFCA08C562E31B136A6F8190274577DDE812580D9385B45307`。新 EXE 启动图标探针 1/1（80 次采样）通过，使用临时配置，不读写用户配置。
+- 交付边界：本轮仅更新本地 dist，未更新本机安装目录、外部便携包或 RAR；未提交或推送。用户未跟踪的 `文件/优化/` 保持原状。未修改映射器、工作簿或映射契约。

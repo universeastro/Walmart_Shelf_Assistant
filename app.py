@@ -1299,12 +1299,12 @@ class ShelfAssistant(tk.Tk):
             return "break"
         profile_label = profile_label or self._active_profile_label
         if kind == "output" and profile_label == "代入价格计算" and path.suffix.lower() != ".xls":
-            MessageDialog.showwarning("输出格式不支持", "代入价格计算 的输出文件必须使用 .xls 格式。", parent=self)
+            MessageDialog.showwarning("输出格式不支持", "代入价格计算的输出文件必须使用 .xls 格式。", parent=self)
             return "break"
         if kind == "output" and profile_label in {"上架价格信息", "填充物流信息"}:
             target = self._profile_path_vars[profile_label]["target"].get().strip()
             if target and path.suffix.lower() != Path(target).suffix.lower():
-                MessageDialog.showwarning("输出格式不支持", f"{profile_label} 的输出扩展名必须跟随文件 B。", parent=self)
+                MessageDialog.showwarning("输出格式不支持", f"{profile_label}的输出扩展名必须跟随文件 B。", parent=self)
                 return "break"
         if kind == "target":
             profile_label = self._resolve_target_profile(path, profile_label)
@@ -1486,14 +1486,14 @@ class ShelfAssistant(tk.Tk):
             return
         effective_output = self._effective_output_path(output, target)
         if self._active_profile_label == "代入价格计算" and effective_output.suffix.lower() != ".xls":
-            MessageDialog.showwarning("输出格式不支持", "代入价格计算 的输出文件必须使用 .xls 格式。", parent=self)
+            MessageDialog.showwarning("输出格式不支持", "代入价格计算的输出文件必须使用 .xls 格式。", parent=self)
             return
         if self._active_profile_label == "上架价格信息" and effective_output.suffix.lower() != target.suffix.lower():
-            MessageDialog.showwarning("输出格式不支持", "上架价格信息 的输出扩展名必须跟随文件 B。", parent=self)
+            MessageDialog.showwarning("输出格式不支持", "上架价格信息的输出扩展名必须跟随文件 B。", parent=self)
             return
         if self._active_profile_label == "填充物流信息":
             if target.suffix.lower() != ".xlsx" or effective_output.suffix.lower() != ".xlsx":
-                MessageDialog.showwarning("输出格式不支持", "填充物流信息 的文件 B 和输出必须使用 .xlsx 格式。", parent=self)
+                MessageDialog.showwarning("输出格式不支持", "填充物流信息的文件 B 和输出必须使用 .xlsx 格式。", parent=self)
                 return
         if effective_output.resolve() in (target.resolve(), source.resolve()):
             MessageDialog.showwarning("输出路径无效", "输出文件不能覆盖文件 A 或文件 B。", parent=self)
