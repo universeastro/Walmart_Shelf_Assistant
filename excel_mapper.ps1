@@ -231,11 +231,11 @@ function Find-Req05SourceSheet($Workbook) {
 
     $actual = ($worksheetNames | ForEach-Object { '“' + $_ + '”' }) -join '、'
     if ($candidateNames.Count -eq 0) {
-        throw ('支线 Req05 文件 A 未找到包含“自定义SKU”或“自定义”表头的源工作表。实际工作表：{0}' -f $actual)
+        throw ('填充物流信息：文件 A 未找到包含“自定义SKU”或“自定义”表头的源工作表。实际工作表：{0}' -f $actual)
     }
     if ($candidateNames.Count -gt 1) {
         $candidates = ($candidateNames | ForEach-Object { '“' + $_ + '”' }) -join '、'
-        throw ('支线 Req05 文件 A 有多个源工作表包含“自定义SKU”或“自定义”表头，无法安全选择：{0}' -f $candidates)
+        throw ('填充物流信息：文件 A 有多个源工作表包含“自定义SKU”或“自定义”表头，无法安全选择：{0}' -f $candidates)
     }
     return $Workbook.Worksheets.Item($candidateNames[0])
 }
@@ -336,7 +336,7 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
                 [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
             }
         }
-        if ($matches.Count -eq 0) { throw '未找到同时包含 SKU 和平台SKU 的支线目标工作表。' }
+        if ($matches.Count -eq 0) { throw '自定义SKU：未找到同时包含 SKU 和平台SKU 的目标工作表。' }
         if ($matches.Count -gt 1) {
             $names = ($matches | ForEach-Object { $_.Name }) -join ', '
             throw "多个工作表同时包含 SKU 和平台SKU，无法安全选择：$names"
@@ -968,7 +968,7 @@ try {
             $mainlineConstantsJson = [Text.Encoding]::UTF8.GetString($jsonBytes)
             $parsedConstants = $mainlineConstantsJson | ConvertFrom-Json
         }
-        catch { throw '主线 01 常量列参数不是有效的 JSON。' }
+        catch { throw '上架选品信息 常量列参数不是有效的 JSON。' }
         if ($null -ne $parsedConstants) {
             foreach ($property in $parsedConstants.PSObject.Properties) {
                 if ($null -ne $property.Value) {
@@ -983,7 +983,7 @@ try {
             $req04UnitsJson = [Text.Encoding]::UTF8.GetString($jsonBytes)
             $parsedReq04Units = $req04UnitsJson | ConvertFrom-Json
         }
-        catch { throw '支线 04 Unit 常量列参数不是有效的 JSON。' }
+        catch { throw '上架价格信息 Unit 常量列参数不是有效的 JSON。' }
         if ($null -ne $parsedReq04Units) {
             foreach ($property in $parsedReq04Units.PSObject.Properties) {
                 if ($null -ne $property.Value) {
@@ -993,7 +993,7 @@ try {
         }
     }
     if ($Profile -ne 'Req02' -and $WriteMode -ne 'Append') {
-        throw 'WriteMode Replace 仅适用于支线 Req02。'
+        throw 'WriteMode Replace 仅适用于自定义SKU方案。'
     }
     if ($OutputMode -eq 'AppendExisting' -and $WriteMode -ne 'Append') {
         throw '继续写入现有输出不能与 WriteMode Replace 同时使用。'
@@ -1002,17 +1002,17 @@ try {
     if (Test-Path -LiteralPath $resolvedOutput -PathType Container) { throw '输出路径是文件夹，请指定完整的 Excel 文件名。' }
     if (-not [System.IO.Path]::GetExtension($resolvedOutput)) { $resolvedOutput += [System.IO.Path]::GetExtension($TargetPath) }
     if ($Profile -eq 'Req05') {
-        if ([System.IO.Path]::GetExtension($TargetPath) -ine '.xlsx') { throw '支线 Req05 的文件 B 必须是 .xlsx 格式。' }
-        if ([System.IO.Path]::GetExtension($resolvedOutput) -ine '.xlsx') { throw '支线 Req05 的输出文件必须使用 .xlsx 格式。' }
+        if ([System.IO.Path]::GetExtension($TargetPath) -ine '.xlsx') { throw '填充物流信息的文件 B 必须是 .xlsx 格式。' }
+        if ([System.IO.Path]::GetExtension($resolvedOutput) -ine '.xlsx') { throw '填充物流信息的输出文件必须使用 .xlsx 格式。' }
         $ShippingTemplateId = $ShippingTemplateId.Trim()
         $FulfillmentCenterId = $FulfillmentCenterId.Trim()
         $ActionType = $ActionType.Trim()
     }
     if ($Profile -eq 'Req04' -and [System.IO.Path]::GetExtension($resolvedOutput) -ine [System.IO.Path]::GetExtension($TargetPath)) {
-        throw "支线 Req04 的输出扩展名必须跟随文件 B：$([System.IO.Path]::GetExtension($TargetPath))。"
+        throw "上架价格信息的输出扩展名必须跟随文件 B：$([System.IO.Path]::GetExtension($TargetPath))。"
     }
     if ($Profile -eq 'Req03' -and [System.IO.Path]::GetExtension($resolvedOutput) -ine '.xls') {
-        throw '支线 Req03 的输出文件必须使用 .xls 格式。'
+        throw '代入价格计算的输出文件必须使用 .xls 格式。'
     }
     $result.output = $resolvedOutput
     $outputDirectory = [System.IO.Path]::GetDirectoryName($resolvedOutput)
@@ -1087,7 +1087,7 @@ try {
                 $targetColumn = Find-MainlineConstantTargetColumn $targetInfo.Columns 'Variant Attribute Names (+)' 'Variant Attribute Names (+)' 2
             }
             if ($null -eq $targetColumn) {
-                $missing = "主线常量列未找到：$($definition.Requested) / $($definition.Leaf)"
+                $missing = "上架选品信息常量列未找到：$($definition.Requested) / $($definition.Leaf)"
                 $result.skipped += $missing
                 $result.warnings += "$missing，已跳过该列。"
                 continue
@@ -1171,7 +1171,7 @@ try {
         $writeStart = if ($result.existingLastRow -gt 0) { $result.existingLastRow + 4 } else { $targetInfo.DataStart }
         $result.writeStartRow = $writeStart
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
-        $stage = '写入支线 05 数据'
+        $stage = '写入填充物流信息数据'
         if ($dataRows.Count -gt 0) {
             Apply-Req05WriteFormat $targetWs $req05TemplateWs $resolvedMappings $targetInfo.DataStart $writeStart $dataRows.Count
             foreach ($mapping in $resolvedMappings) {
@@ -1267,19 +1267,19 @@ try {
             $targetColumn = Find-TargetColumn $targetInfo.Columns $definition.Targets $definition.Hints $definition.Fallback
             if ($null -eq $targetColumn) { throw "目标 Unit 字段未找到：$($definition.Label)。" }
             if (@('AC', 'AD', 'AE') -contains $targetColumn.Letter) {
-                throw "支线 04 Unit 常量列 $($definition.Label) 被解析到受保护列 $($targetColumn.Letter)，已停止写入。"
+                throw "上架价格信息 Unit 常量列 $($definition.Label) 被解析到受保护列 $($targetColumn.Letter)，已停止写入。"
             }
             if ($req04UnitTargetColumns.ContainsKey([int]$targetColumn.Column)) {
-                throw "支线 04 Unit 常量列解析到重复目标列 $($targetColumn.Letter)，已停止写入。"
+                throw "上架价格信息 Unit 常量列解析到重复目标列 $($targetColumn.Letter)，已停止写入。"
             }
             $req04UnitTargetColumns[[int]$targetColumn.Column] = $true
             $req04UnitMappings.Add([pscustomobject]@{ Definition = $definition; Target = $targetColumn })
             $targetMethod = if ($targetColumn.Method) { $targetColumn.Method } else { 'header' }
             if ($targetMethod -eq 'fallback-column') {
-                $result.warnings += "支线 04 Unit 常量列 $($definition.Label) 未按表头路径定位，已退回列 $($definition.Fallback)。"
+                $result.warnings += "上架价格信息 Unit 常量列 $($definition.Label) 未按表头路径定位，已退回列 $($definition.Fallback)。"
             }
             $result.mappings += [ordered]@{
-                source = "GUI 支线 04 常量.$($definition.Label)"
+                source = "GUI 上架价格信息 常量.$($definition.Label)"
                 sourceColumn = ''
                 sourceMethod = 'parameter'
                 targetColumn = $targetColumn.Letter
@@ -1338,7 +1338,7 @@ try {
         $result.writeStartRow = $writeStart
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
         Assert-WriteRegion $targetWs $req04UnitMappings $writeStart $dataRows.Count
-        $stage = '写入支线 04 数据'
+        $stage = '写入上架价格信息数据'
         if ($dataRows.Count -gt 0) {
             foreach ($mapping in $resolvedMappings) {
                 $block = New-Object 'object[,]' $dataRows.Count, 1
@@ -1442,7 +1442,7 @@ try {
     }
 
     if ($Profile -eq 'Req02' -and $resolvedMappings.Count -ne 2) {
-        throw "支线映射不完整：必须同时找到源字段 SKU、自定义（兼容自定义SKU）及目标字段 SKU、平台SKU。"
+        throw "自定义SKU映射不完整：必须同时找到源字段 SKU、自定义（兼容自定义SKU）及目标字段 SKU、平台SKU。"
     }
 
     $sourceDataStart = $sourceHeaderRow + 1
@@ -1500,7 +1500,7 @@ try {
         $clearEnd = [math]::Max($result.existingLastRow, $writeStart + $dataRows.Count - 1)
         if ($clearEnd -ge $writeStart) {
             Assert-WriteRegion $targetWs $resolvedMappings $writeStart ($clearEnd - $writeStart + 1)
-            $stage = '清理支线旧数据'
+            $stage = '清理自定义SKU旧数据'
             foreach ($mapping in $resolvedMappings) {
                 $letter = $mapping.Target.Letter
                 $range = $targetWs.Range("${letter}${writeStart}:${letter}${clearEnd}")
@@ -1511,7 +1511,7 @@ try {
     } else {
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
     }
-    $stage = if ($Profile -eq 'Req02') { '写入支线数据' } elseif ($Profile -eq 'Req03') { '写入支线 03 数据' } else { '写入追加数据' }
+    $stage = if ($Profile -eq 'Req02') { '写入自定义SKU数据' } elseif ($Profile -eq 'Req03') { '写入代入价格计算数据' } else { '写入追加数据' }
 
     if ($Profile -eq 'Req03' -and $dataRows.Count -gt 0) {
         foreach ($mapping in $resolvedMappings) {
@@ -1567,7 +1567,7 @@ try {
                 $block = New-Object 'object[,]' $dataRows.Count, 1
                 $converted = Convert-MainlineConstantValue $rawValue $mapping.Definition.ValueType
                 if (-not $converted.Converted -and $mapping.Definition.ValueType -eq 'Number') {
-                    $result.warnings += "主线常量列 $($mapping.Definition.Requested) 的值 [$rawValue] 无法转换为数值，已按文本写入。"
+                    $result.warnings += "上架选品信息常量列 $($mapping.Definition.Requested) 的值 [$rawValue] 无法转换为数值，已按文本写入。"
                 }
                 for ($index = 0; $index -lt $dataRows.Count; $index++) {
                     $block[($index), 0] = $converted.Value

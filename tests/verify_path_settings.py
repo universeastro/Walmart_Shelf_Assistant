@@ -177,9 +177,9 @@ class PathSettingsBoundaryTests(unittest.TestCase):
         }
         self.seed(json.dumps(settings))
         window = self.open_app()
-        self.assertEqual(window.profile_var.get(), "支线 02")
+        self.assertEqual(window.profile_var.get(), "自定义SKU")
         self.assertEqual(window.source_var.get(), str(req_source))
-        self.switch(window, "主线 01")
+        self.switch(window, "上架选品信息")
         self.assertEqual(window.source_var.get(), "")
         window.destroy()
         self.assertEqual(self.profile_data("Req02")["source"], str(req_source))
@@ -194,7 +194,7 @@ class PathSettingsBoundaryTests(unittest.TestCase):
         }
         self.seed(json.dumps(settings))
         window = self.open_app()
-        self.assertEqual(window.profile_var.get(), "主线 01")
+        self.assertEqual(window.profile_var.get(), "上架选品信息")
         self.assertEqual(window.source_var.get(), "")
         self.assertEqual(window.target_var.get(), str(target))
 

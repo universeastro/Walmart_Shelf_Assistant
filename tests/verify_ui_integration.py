@@ -172,7 +172,7 @@ class UIIntegrationTests(unittest.TestCase):
             self.window._handle_drop_paths([str(REQ02_TEMPLATE)], self.window.target_var, "target")
         self.window._handle_drop_paths([str(REQ02_SAMPLE)], self.window.source_var, "source")
         self.window.output_var.set(str(output))
-        self.assertEqual(self.window.profile_var.get(), "支线 02")
+        self.assertEqual(self.window.profile_var.get(), "自定义SKU")
 
         with patch("app.CompletionDialog"):
             self.window.run_mapping()
@@ -182,13 +182,13 @@ class UIIntegrationTests(unittest.TestCase):
         self.assertTrue(output.is_file(), f"未生成支线输出文件: {output}")
         self.assertIn("306", self.window.summary_var.get())
         log_text = self.window.log.get("1.0", "end")
-        self.assertIn("映射方案：支线 02", log_text)
+        self.assertIn("映射方案：自定义SKU", log_text)
         self.assertIn("本批次从第 700 行开始写入", log_text)
         self.assertIn("已有数据末行：696", log_text)
 
     def test_existing_output_can_continue_through_gui(self):
         output = Path(self.temporary.name) / "continued-output.xlsx"
-        self.window.profile_var.set("支线 02")
+        self.window.profile_var.set("自定义SKU")
         self.window.source_var.set(str(REQ02_FIXTURE_SOURCE))
         self.window.target_var.set(str(REQ02_FIXTURE_TARGET))
         self.window.output_var.set(str(output))
@@ -220,7 +220,7 @@ class UIIntegrationTests(unittest.TestCase):
             self.window._handle_drop_paths([str(REQ03_TARGET)], self.window.target_var, "target")
         self.window._handle_drop_paths([str(REQ03_SOURCE)], self.window.source_var, "source")
         self.window.output_var.set(str(output))
-        self.assertEqual(self.window.profile_var.get(), "支线 03")
+        self.assertEqual(self.window.profile_var.get(), "代入价格计算")
         self.assertEqual(self.window.row_mode_var.get(), "Visible")
 
         with patch("app.CompletionDialog"):
@@ -232,7 +232,7 @@ class UIIntegrationTests(unittest.TestCase):
         self.assertEqual(output.read_bytes()[:8], bytes.fromhex("D0 CF 11 E0 A1 B1 1A E1"))
         self.assertIn("306", self.window.summary_var.get())
         log_text = self.window.log.get("1.0", "end")
-        self.assertIn("映射方案：支线 03", log_text)
+        self.assertIn("映射方案：代入价格计算", log_text)
         self.assertIn("本批次从第 2 行开始写入", log_text)
         self.assertIn("跳过隐藏行：66", log_text)
 
@@ -240,7 +240,7 @@ class UIIntegrationTests(unittest.TestCase):
         if not REQ05_SOURCE.is_file() or not REQ05_TARGET.is_file():
             self.skipTest(f"缺少 Req05 真实文件: {REQ05_SOURCE} / {REQ05_TARGET}")
         output = Path(self.temporary.name) / "req05-out.xlsx"
-        self.window.profile_var.set("支线 05")
+        self.window.profile_var.set("填充物流信息")
         self.window.source_var.set(str(REQ05_SOURCE))
         self.window.target_var.set(str(REQ05_TARGET))
         self.window.output_var.set(str(output))

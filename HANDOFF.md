@@ -5441,3 +5441,136 @@ Claude 的提请（原文）：
   这些脚本本轮**已被 Codex 一并改动**，需确认改动只是期望值跟随，而非把断言改松。
 
 ## 本轮写入结束 2026-09-21（T93 收尾：用户裁决已落）
+
+## 本轮写入结束 2026-09-21（T94：方案显示名批量改名复核 + B 模板 BW4 订正）
+
+### 0. 本轮范围（Claude 独立复核，**未改产品代码**）
+
+工作区含 Codex 的两件事，**此前均未复核、未提交**。除 `tests/verify_mainline_constants.ps1`
+一处**测试结构**调整外，Claude 本轮**只读**。
+
+| 事项 | 文件 | 改动量 | 本轮结论 |
+|---|---|---|---|
+| (a) 方案界面显示名批量改名 | `app.py`、`excel_mapper.ps1`、13 个 `tests/` 脚本 | app.py +44−44（37 处）；mapper +21−21（20 处）；13 个脚本合计 **+101−101**（纯 1:1 行替换） | 复核通过 |
+| (b) B 模板 `BW4` 表头订正 | `文件/01/B模板02.xlsx`、`文件/04/B模板.xlsx` | 每份**恰好 1 格** | 复核通过 |
+
+未跟踪的 `文件/优化/` 按既有裁决**保持未跟踪**，本轮未动。
+
+### 1. (a) 显示名批量改名
+
+| 旧显示名 | 新显示名 | 英文 profile 码（**未动**） |
+|---|---|---|
+| `主线 01` | `上架选品信息` | `Mainline` |
+| `支线 02` | `自定义SKU` | `Req02` |
+| `支线 03` | `代入价格计算` | `Req03` |
+| `支线 04` | `上架价格信息` | `Req04` |
+| `支线 05` | `填充物流信息` | `Req05` |
+
+- `app.py` 与 `excel_mapper.ps1` 现各含**旧名 0 处**（`grep` 实测）。
+- `excel_mapper.ps1` 的全部改动是**面向用户的提示文案**（`throw` / `$result.warnings` /
+  `$result.skipped` / `$stage` / `source`）；`-Profile` 的 `ValidateSet` 英文码与**所有写入逻辑未动**。
+- 兼容性：`settings.json` 由 `PROFILE_LABELS[label]` 取**英文 profile 码**做键落盘
+  （`app.py:688-713`，`last_profile` 同），故**旧设置不会被这次改名打断**。
+- 显示名同时是代码字典键（`PROFILE_LABELS`、`_profile_req05_vars`、`_active_profile_label`、
+  `_profile_last_outputs`、`_profile_path_vars`），所以这是一次**仓库级**改名而非文案替换——
+  13 个测试脚本的期望值必须同步，本轮逐项确认它们的改动**只是期望值跟随**，没有把断言改松。
+
+### 2. (b) B 模板 `BW4` 订正（用户 2026-09-21 裁决的落实）
+
+**先行事实（`HEAD`）**：`文件/01/B模板02.xlsx` 与 `文件/04/B模板.xlsx` **逐字节相同**
+（`git cat-file` 实测 md5 均为 `b618a89bed1a3c024cd459802a19fc6d`，271,035 字节）。
+两份是同一素材在 01 / 04 阶段目录下的副本。
+
+**工作区实测**（`openpyxl` 逐格比对 `HEAD` blob vs 工作区文件，两侧同一加载方式，盲区对称）：
+
+```
+Product Content And Site Exp!BW4: 'Variant Attribute Names (+)' -> 'Variant Attribute Names 1(+)'
+total differing cells: 1        （两份各 1 格，且是同一格、同一改法）
+```
+
+其余 3 张工作表（`Instructions and Examples` / `Data Definitions` / `Hidden_product_content_and_sit`）
+**零差异**，表清单与范围一致。
+
+**结构等价**：`compare_ooxml.py` 对「`HEAD` blob vs 工作区」与「B02 工作区 vs B04 工作区」
+两次均 `EXIT=0` —— 4 张表按**名称**对齐、dataValidation 规则数与 sqref 覆盖**均相等**、
+conditionalFormatting sqref 覆盖 56/56、公式 0/0、**无部件丢失**。
+
+**为何 04 的订正不改变 Req04 行为**：`excel_mapper.ps1` 中 `Variant Attribute Names` **只出现在
+主线常量定义**（`excel_mapper.ps1:1076-1087`）；Req04 profile 不映射该表头。经验证据：
+`verify_req04.ps1`、`verify_req04_constants.ps1`、`verify_req05.ps1` 在模板冻结后**复跑**均 `EXIT=0`，
+且三者都带 `original-hash=true` —— 即**测试本身不写模板**，模板改动不是测试副作用。
+
+**`文件/01/B模板01.xlsx` 未受影响**：它的 `BV`/`BW` 是
+「Product is or Contains a Chemical, Aerosol or Pesticide?」与「Product is or Contains this Battery Type」，
+与 `Variant Attribute Names` 无关。
+
+### 3. Claude 本轮唯一的代码编辑：`tests/verify_mainline_constants.ps1`
+
+真实 `B模板02` 订正后，**主路径变成「按修正标题 `1(+)` 定位」**，于是原先那段
+「人工合成一个*订正后*表头模板」的代码成了**空转**（真实模板已与它同形），
+**第 2 个同名列的回落路径会因此失去唯一的真实数据覆盖**。
+
+Claude 把该块**反向**：合成一个**订正前（旧）表头**模板 —— 复制真实 `B模板02`，用 COM 把
+`BW3:BW5` 中值为 `Variant Attribute Names 1(+)` 的格子写回 `Variant Attribute Names (+)`，
+再跑映射器。断言与 PASS 令牌同步改动：
+
+- 断言：`Legacy duplicate BW header must fall back to the 2nd same-named column.`（`targetColumn -eq 'BW'`）
+  以及 `Legacy duplicate headers must receive distinct constants.`（`BV`=`color`、`BW`=`size`）。
+- PASS 令牌：`corrected-headers=true` → **`legacy-duplicate-headers=true`**。
+
+**复跑结果**（模板冻结后）：
+
+```
+PASS: Mainline constants columns=22 numeric=5 text=17 warranty-alignment=fill scoped=true
+blank-preserved=true append=true duplicate-columns=true legacy-duplicate-headers=true
+legacy-missing=true ooxml=true original-hash=true
+EXIT=0
+```
+
+这一跑同时把 T93 时**只是推断**的一条断言变成**实测**：回落情形下映射摘要报的是
+`targetField = 'variant attribute names (+)'` 且 `targetColumn = 'BW'`。
+
+编辑后已确认该文件 UTF-8 BOM（`ef bb bf`）完好、无 `$corrected*` 游离引用、行尾为 LF。
+
+### 4. 本轮回归证据（模板冻结后单实例跑，互不争抢 COM）
+
+- `verify_mapping.ps1`：**12/12**，`EXIT=0`
+- `verify_mainline_constants.ps1`、`verify_ui_integration.py`（真实 GUI + 映射器端到端）、
+  `verify_multirow.ps1 -Rows 372`、`-Rows 5 -BlankAt 3`、`verify_autofilter` / `alignment` / `append` /
+  `req02` / `req03`：**全部 `EXIT=0`**
+- `verify_req04.ps1` / `verify_req04_constants.ps1` / `verify_req05.ps1`：**模板冻结后复跑 `EXIT=0`**
+  （含 `original-hash=true`）
+- `probe_performance_3000.py`：**12/12** —— 选品 **28.85s** / 价格 **15.32s** / 物流 **12.77s**，
+  三者写入行数均达 3000，全部 < 40s 门槛
+- `probe_b01_letter_guard` / `probe_ui_tier_a` / `probe_c10_startup_view` / `probe_warranty_alignment` /
+  `probe_req05_sheet_fallback` / `probe_profile_equivalence` / `measure_ui_budget` / `verify_path_settings` /
+  `smoke_completion_dialog`：**`EXIT=0`**
+- `py -m unittest`（`test_ui_layout` / `test_path_settings` / `test_path_memories` / `test_message_dialog`）：
+  **79 项 OK**
+- 跑完后残留 `EXCEL.EXE` **0 个**
+
+⚠ 一处**我方运行器自身的调用错误**（非代码失败）：`tests/verify_app_icons.py` 需要 `exe` 参数，
+第一次漏传得到 `EXIT=2`，补参后通过。记录在此以免被后来者读成产品缺陷。
+
+### 5. 未覆盖 / 待办（**留给 Codex，Claude 未动手**）
+
+1. **文档侧旧显示名未同步**（实测计数，括号内为 `主线 01` 与 `支线 02-05` 的分项）：
+   `PROJECT.md` **127**（36+91）、`HANDOFF.md` **126**（32+94）、`TASKS.md` **40**（11+29）、
+   `README.md` **35**（7+28）、`AGENTS.md` **5**（1+4）、`docs/` **8**
+   （`FILL_ERROR_ANALYSIS.md` 2、`VERIFICATION_REPORT.md` 3、`WORKFLOW.md` 1）。
+2. ⚠ **不可盲扫**：`PROJECT.md` 混有**需求文档原文引用块**（如 `:81-94`）。原文里的措辞属于**引文**，
+   改它就等于伪造原文——这正是 `:90` 那个 BW 记号被改动后、Claude 追加「本条引文非逐字原文」注记的原因。
+   逐处判断「规范文本 vs 引文」，是本轮**没有**代 Codex 做这件事的理由。
+3. **`app.py` 5 处用户可见文案残留多余空格**（机械替换痕迹）：`1302`、`1307`、`1489`、`1492`、`1496`，
+   例如 `"代入价格计算 的输出文件必须使用 .xls 格式。"`、`f"{profile_label} 的输出扩展名必须跟随文件 B。"`。
+   纯文案瑕疵，**不影响行为**，本轮未改。
+4. 两份模板的工作区版本**不再逐字节相同**（270,809 vs 270,794，差 15 字节封装噪声），
+   `compare_ooxml` 证明结构等价。**未强行对齐**——把两份做成逐字节相同属于改产品素材，是 Codex 的决定。
+5. `tests/__pycache__/*.pyc` 仍含旧名，是**过期字节码**（`.gitignore:6` 已忽略、未被跟踪），非缺陷。
+6. `dist/WalmartShelfAssistant/_internal/` 仍是 2026-09-19 旧构建，**本轮改动未进包**（沿用 T93 记录）。
+
+### 6. 本轮归档
+
+按流程在提交前复核哈希：Codex 改动的 **15 个已跟踪文件**（`app.py`、`excel_mapper.ps1`、13 个
+`tests/` 脚本）与开工基线**逐字节一致**（本轮开工时记录，提交前二次核对）。
+Claude 自己编辑的 `tests/verify_mainline_constants.ps1` 与 `PROJECT.md` 属本轮新增改动，随本轮一并提交。

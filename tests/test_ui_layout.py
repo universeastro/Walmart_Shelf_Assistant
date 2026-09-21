@@ -35,9 +35,9 @@ class UILayoutTests(unittest.TestCase):
             tk.Tk.destroy(self.window)
 
     def test_controls_fit_at_supported_sizes(self):
-        for profile in ("主线 01", "支线 02", "支线 03", "支线 04", "支线 05"):
+        for profile in ("上架选品信息", "自定义SKU", "代入价格计算", "上架价格信息", "填充物流信息"):
             self.window.profile_var.set(profile)
-            if profile in {"支线 04", "支线 05"}:
+            if profile in {"上架价格信息", "填充物流信息"}:
                 self.window.mainline_log_view_button.invoke()
             for size in ("720x620", "880x680", "1100x800"):
                 with self.subTest(profile=profile, size=size):
@@ -100,8 +100,8 @@ class UILayoutTests(unittest.TestCase):
 
     def test_req04_and_req05_constant_grids_fit_minimum_window(self):
         for profile, labels, controls in (
-            ("支线 04", self.window.req04_constant_labels, self.window.req04_constant_controls),
-            ("支线 05", self.window.req05_labels, self.window.req05_controls),
+            ("上架价格信息", self.window.req04_constant_labels, self.window.req04_constant_controls),
+            ("填充物流信息", self.window.req05_labels, self.window.req05_controls),
         ):
             with self.subTest(profile=profile):
                 self.window.profile_var.set(profile)
@@ -297,10 +297,10 @@ class UILayoutTests(unittest.TestCase):
             self.window._finish({"success": True, "output": str(output)}, 0)
             self.window.completion_dialog = None
         self.assertEqual(self.window.last_output, output.resolve())
-        self.window.profile_var.set("支线 02")
+        self.window.profile_var.set("自定义SKU")
         self.assertIsNone(self.window.last_output)
         self.assertIn("disabled", self.window.open_output_button.state())
-        self.window.profile_var.set("主线 01")
+        self.window.profile_var.set("上架选品信息")
         self.assertEqual(self.window.last_output, output.resolve())
         self.assertNotIn("disabled", self.window.open_output_button.state())
 
@@ -310,7 +310,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertFalse(hasattr(self.window, "_schedule_path_tip"))
 
     def test_missing_paths_use_existing_entries_as_indicators(self):
-        entries = self.window._profile_path_entries["主线 01"]
+        entries = self.window._profile_path_entries["上架选品信息"]
         self.assertTrue(all(str(entry["style"]) == "Missing.TEntry" for entry in entries.values()))
         for name, variable in (
             ("a.xls", self.window.source_var),
@@ -378,7 +378,7 @@ class UILayoutTests(unittest.TestCase):
         output = Path(self.temp.name) / "result.xlsx"
         output.touch()
         self.window.output_var.set(str(output))
-        output_entry = self.window._profile_path_entries["主线 01"]["output"]
+        output_entry = self.window._profile_path_entries["上架选品信息"]["output"]
         self.assertNotEqual(output_entry.bind("<Double-Button-1>"), "")
         with patch("app.os.startfile", create=True) as open_folder:
             self.assertEqual(self.window._open_output_from_entry(), "break")
@@ -400,7 +400,7 @@ class UILayoutTests(unittest.TestCase):
         with patch("app.MessageDialog.showwarning") as warning, patch("app.messagebox.askyesno", return_value=True) as confirm:
             self.window._handle_drop_paths([str(target)], self.window.target_var, "target")
             self.assertEqual(self.window.target_var.get(), str(target))
-            self.assertEqual(self.window.profile_var.get(), "支线 02")
+            self.assertEqual(self.window.profile_var.get(), "自定义SKU")
             self.window._handle_drop_paths([str(target.with_suffix(".txt"))], self.window.target_var, "target")
         confirm.assert_called_once()
         warning.assert_called_once()
@@ -416,22 +416,22 @@ class UILayoutTests(unittest.TestCase):
         source = Path(self.temp.name) / "source.xls"
         source.touch()
         self.window.target_var.set(str(Path(self.temp.name) / "custom-target.xls"))
-        self.window.profile_var.set("支线 02")
+        self.window.profile_var.set("自定义SKU")
         with patch("app.filedialog.askopenfilename", return_value=str(source)):
             self.window._choose_source()
-        self.assertEqual(self.window.profile_var.get(), "支线 02")
+        self.assertEqual(self.window.profile_var.get(), "自定义SKU")
 
     def test_profile_pages_keep_independent_paths_and_active_aliases(self):
         self.window.source_var.set("main.xls")
         main_controls = self.window.file_controls
-        self.window.profile_var.set("支线 02")
+        self.window.profile_var.set("自定义SKU")
         self.assertEqual(self.window.source_var.get(), "")
-        self.assertIs(self.window.source_var, self.window._profile_path_vars["支线 02"]["source"])
+        self.assertIs(self.window.source_var, self.window._profile_path_vars["自定义SKU"]["source"])
         self.assertIsNot(self.window.file_controls, main_controls)
         self.window.source_var.set("req.xls")
-        self.window.profile_var.set("主线 01")
+        self.window.profile_var.set("上架选品信息")
         self.assertEqual(self.window.source_var.get(), "main.xls")
-        self.window.profile_var.set("支线 02")
+        self.window.profile_var.set("自定义SKU")
         self.assertEqual(self.window.source_var.get(), "req.xls")
 
     def test_profile_pages_keep_independent_row_modes_and_button_selection(self):
@@ -439,19 +439,19 @@ class UILayoutTests(unittest.TestCase):
         self.window.row_mode_var.set("All")
         self.assertTrue(self.window.row_mode_buttons[1].instate(["selected"]))
 
-        self.window.profile_var.set("支线 02")
-        self.assertIs(self.window.row_mode_var, self.window._profile_row_mode_vars["支线 02"])
+        self.window.profile_var.set("自定义SKU")
+        self.assertIs(self.window.row_mode_var, self.window._profile_row_mode_vars["自定义SKU"])
         self.assertIsNot(self.window.row_mode_var, mainline_var)
         self.assertEqual(self.window.row_mode_var.get(), "Visible")
         self.assertTrue(self.window.row_mode_buttons[0].instate(["selected"]))
 
-        self.window.profile_var.set("主线 01")
+        self.window.profile_var.set("上架选品信息")
         self.assertIs(self.window.row_mode_var, mainline_var)
         self.assertEqual(self.window.row_mode_var.get(), "All")
         self.assertTrue(self.window.row_mode_buttons[1].instate(["selected"]))
 
     def test_run_mapping_uses_active_profiles_row_mode(self):
-        self.window.profile_var.set("支线 02")
+        self.window.profile_var.set("自定义SKU")
         self.window.row_mode_var.set("All")
         for name, variable in (("a.xls", self.window.source_var), ("b.xls", self.window.target_var)):
             path = Path(self.temp.name) / name
@@ -474,16 +474,16 @@ class UILayoutTests(unittest.TestCase):
         target.touch()
         with patch("app.messagebox.askyesno", return_value=False):
             self.window._handle_drop_paths([str(target)], self.window.target_var, "target")
-        self.assertEqual(self.window.profile_var.get(), "主线 01")
+        self.assertEqual(self.window.profile_var.get(), "上架选品信息")
         self.assertEqual(self.window.target_var.get(), str(target))
-        self.window.profile_var.set("支线 02")
+        self.window.profile_var.set("自定义SKU")
         self.assertEqual(self.window.target_var.get(), "")
 
     def test_running_blocks_programmatic_page_switch(self):
         self.window.running = True
-        self.window.profile_var.set("支线 02")
-        self.assertEqual(self.window.profile_var.get(), "主线 01")
-        self.assertEqual(self.window._active_profile_label, "主线 01")
+        self.window.profile_var.set("自定义SKU")
+        self.assertEqual(self.window.profile_var.get(), "上架选品信息")
+        self.assertEqual(self.window._active_profile_label, "上架选品信息")
 
     def test_worker_passes_selected_profile(self):
         completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
@@ -501,12 +501,12 @@ class UILayoutTests(unittest.TestCase):
         with patch("app.messagebox.askyesno", return_value=True) as confirm:
             self.window._handle_drop_paths([str(target)], self.window.target_var, "target")
         confirm.assert_called_once()
-        self.assertEqual(self.window.profile_var.get(), "支线 03")
+        self.assertEqual(self.window.profile_var.get(), "代入价格计算")
         self.assertEqual(self.window.target_var.get(), str(target))
         self.assertEqual(Path(self.window.output_var.get()).name, "XPY沃尔玛价格计算_已填充.xls")
 
     def test_req03_save_dialog_and_worker_use_req03_contract(self):
-        self.window.profile_var.set("支线 03")
+        self.window.profile_var.set("代入价格计算")
         target = Path(self.temp.name) / "renamed-target.xlsx"
         target.touch()
         self.window.target_var.set(str(target))
@@ -526,7 +526,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(command[command.index("-OutputMode") + 1], "Replace")
 
     def test_req03_rejects_non_xls_output_before_starting(self):
-        self.window.profile_var.set("支线 03")
+        self.window.profile_var.set("代入价格计算")
         for name, variable in (("a.xls", self.window.source_var), ("b.xls", self.window.target_var)):
             path = Path(self.temp.name) / name
             path.touch()
@@ -542,7 +542,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertFalse(self.window.running)
 
     def test_req03_rejects_non_xls_output_drop(self):
-        self.window.profile_var.set("支线 03")
+        self.window.profile_var.set("代入价格计算")
         output = Path(self.temp.name) / "bad-output.xlsm"
         with patch("app.MessageDialog.showwarning") as warning:
             result = self.window._handle_drop_paths(str(output), self.window.output_var, "output")
@@ -551,7 +551,7 @@ class UILayoutTests(unittest.TestCase):
         warning.assert_called_once()
 
     def test_req04_allows_row_mode_selection_and_uses_target_extension(self):
-        self.window.profile_var.set("支线 04")
+        self.window.profile_var.set("上架价格信息")
         self.window.update_idletasks()
         self.assertFalse(self.window.req04_constants_panel.winfo_ismapped())
         self.window.mainline_constants_view_button.invoke()
@@ -600,7 +600,7 @@ class UILayoutTests(unittest.TestCase):
         ))
 
     def test_req04_rejects_output_extension_mismatch_before_starting(self):
-        self.window.profile_var.set("支线 04")
+        self.window.profile_var.set("上架价格信息")
         for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
             path = Path(self.temp.name) / name
             path.touch()
@@ -640,7 +640,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertIn("警告：SKU X: bad number", self.window.log.get("1.0", "end"))
 
     def test_req04_constants_are_counted_and_passed_as_json(self):
-        self.window.profile_var.set("支线 04")
+        self.window.profile_var.set("上架价格信息")
         self.window._req04_unit_vars["AssembledProductDepthUnit"].set(" in ")
         self.window._req04_unit_vars["AssembledProductWeightUnit"].set(" lb ")
         self.window.update_idletasks()
@@ -666,7 +666,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(payload, constants)
 
     def test_req05_allows_empty_parameters_and_passes_trimmed_worker_contract(self):
-        self.window.profile_var.set("支线 05")
+        self.window.profile_var.set("填充物流信息")
         self.window.update_idletasks()
         self.assertFalse(self.window.req05_panel.winfo_ismapped())
         self.window.mainline_constants_view_button.invoke()
@@ -786,7 +786,7 @@ class UILayoutTests(unittest.TestCase):
             for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
         ))
 
-        self.window.profile_var.set("支线 02")
+        self.window.profile_var.set("自定义SKU")
         self.window.update_idletasks()
         self.assertFalse(self.window.mainline_constants_panel.winfo_ismapped())
         self.assertFalse(self.window.mainline_constants_view_button.winfo_ismapped())

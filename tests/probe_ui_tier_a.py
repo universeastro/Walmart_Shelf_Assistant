@@ -53,7 +53,7 @@ def main() -> int:
           style == "Constant.TEntry", style)
     # 该按钮的样式是**条件**的（app.py:420）：已填常量 且 非常量视图 → 提醒色，否则普通样式。
     # 冻结断言 :559 等的前置状态是「已填 + 日志视图」，此处必须复现该前置，否则会得到假 FAIL。
-    w.profile_var.set("主线 01")
+    w.profile_var.set("上架选品信息")
     w._mainline_detail_mode = "log"
     w._update_mainline_constants_count()
     empty_style = str(w.mainline_constants_view_button.cget("style"))
@@ -165,8 +165,8 @@ def main() -> int:
     r4_tips = sum(1 for lb in w.req04_constant_labels if lb.bind("<Enter>"))
     r5_tips = sum(1 for lb in w.req05_labels if lb.bind("<Enter>"))
     check("A6 主线 22 项标签均有悬停提示", ml_tips == 22, ml_tips)
-    check("A6 支线 04 四项标签均有悬停提示", r4_tips == 4, r4_tips)
-    check("A6 支线 05 三项无提示（无 Excel 列语义）", r5_tips == 0, r5_tips)
+    check("A6 上架价格信息 四项标签均有悬停提示", r4_tips == 4, r4_tips)
+    check("A6 填充物流信息 三项无提示（无 Excel 列语义）", r5_tips == 0, r5_tips)
     check("A6 提示总数 = 22 + 4 = 26", ml_tips + r4_tips == 26, ml_tips + r4_tips)
     # 提示文本应含中文与 Excel 列字母
     first_tip = None
@@ -185,18 +185,18 @@ def main() -> int:
     check("A6 提示框按需创建且可回收（无常驻控件、不 leak）",
           shown and w._field_tip is None, (shown, w._field_tip))
 
-    # ── A7 支线 04/05 滚轮 ────────────────────────────────────────────────
+    # ── A7 上架价格信息/05 滚轮 ────────────────────────────────────────────────
     ml_binds = {e.bind("<MouseWheel>") for e in w.mainline_constant_controls}
     r4_binds = {e.bind("<MouseWheel>") for e in w.req04_constant_controls}
     r5_binds = {e.bind("<MouseWheel>") for e in w.req05_controls}
     check("A7 主线常量输入框绑定了 <MouseWheel>（原有）", all(ml_binds), ml_binds)
-    check("A7 支线 04 常量输入框新增 <MouseWheel>（透传，不吞事件）", all(r4_binds), r4_binds)
-    check("A7 支线 05 参数输入框新增 <MouseWheel>（透传，不吞事件）", all(r5_binds), r5_binds)
+    check("A7 上架价格信息 常量输入框新增 <MouseWheel>（透传，不吞事件）", all(r4_binds), r4_binds)
+    check("A7 填充物流信息 参数输入框新增 <MouseWheel>（透传，不吞事件）", all(r5_binds), r5_binds)
     check("A7 透传处理器返回 None（不吞事件，与 _scroll_* 的 'break' 区分）",
           w._pass_constant_mousewheel(types.SimpleNamespace(delta=120)) is None)
 
     # ── A8 路径缺失逐行提示 ───────────────────────────────────────────────
-    w.profile_var.set("主线 01"); w.update()
+    w.profile_var.set("上架选品信息"); w.update()
     for v in w._path_vars.values():
         v.set("")
     w._refresh_ready_status()

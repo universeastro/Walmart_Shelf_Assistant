@@ -1,5 +1,22 @@
 # 任务清单
 
+## 当前工作：T94 方案显示名批量改名复核 + B 模板 BW4 订正（2026-09-21）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T94 | Claude | **已完成（独立复核通过）** | 只读复核；`TASKS.md`、`HANDOFF.md`、`tests/verify_mainline_constants.ps1` | 独立复核 Codex 2026-09-21 12:05 前后的**方案界面显示名批量改名**（`app.py` +44−44 / 37 处、`excel_mapper.ps1` +21−21 / 20 处、13 个 `tests/` 脚本合计 +101−101 纯 1:1 行替换）与**两处 B 模板 `BW4` 表头订正**。**未改产品代码**；唯一代码编辑是测试结构调整（见末段）。**改名证据**：`app.py` 与 `excel_mapper.ps1` 现各含旧名 **0 处**；映射器 21 处改动**全是面向用户的提示文案**（`throw`/`warnings`/`skipped`/`$stage`/`source`），`-Profile` 英文码与**所有写入逻辑未动**；`settings.json` 按英文 profile 码落盘（`app.py:688-713`），**旧设置不被打断**；显示名同时是代码字典键，故属仓库级改名而非文案替换——13 个测试的改动经逐项确认**只是期望值跟随，未把断言改松**。**模板证据**：`HEAD` 上 `文件/01/B模板02.xlsx` 与 `文件/04/B模板.xlsx` **逐字节相同**（md5 `b618a89b…`，271,035 字节），两份工作区版本**各仅 1 格不同**且是同一格同一改法——`Product Content And Site Exp!BW4` 由 `Variant Attribute Names (+)` 改为 `Variant Attribute Names 1(+)`；`compare_ooxml.py` 两次比对（`HEAD` vs 工作区、B02 vs B04 工作区）均 `EXIT=0`（4 表按名对齐、DV 规则数与 sqref 覆盖相等、CF 56/56、公式 0/0、无部件丢失）；`文件/01/B模板01.xlsx` 的 `BV`/`BW` 是完全不同的列，未受影响。**04 的订正不改变 Req04 行为**：`Variant Attribute Names` 在映射器中**只出现于主线常量定义**（`excel_mapper.ps1:1076-1087`）。**回归**（模板冻结后单实例跑）：`verify_mapping.ps1` **12/12**；`verify_mainline_constants.ps1`、`verify_ui_integration.py`、`-Rows 372`、`-Rows 5 -BlankAt 3`、`verify_autofilter`/`alignment`/`append`/`req02`/`req03` 全部 `EXIT=0`；`verify_req04`/`verify_req04_constants`/`verify_req05` **冻结后复跑 `EXIT=0`**（三者均含 `original-hash=true`，证明**测试不写模板**）；`probe_performance_3000.py` **12/12**（选品 28.85s / 价格 15.32s / 物流 12.77s，写入行数均达 3000，全部 < 40s 门槛）；`probe_b01_letter_guard`/`ui_tier_a`/`c10_startup_view`/`warranty_alignment`/`req05_sheet_fallback`/`profile_equivalence`/`measure_ui_budget`/`verify_path_settings`/`smoke_completion_dialog` `EXIT=0`；`unittest` 4 模块 **79 项 OK**；跑完残留 `EXCEL.EXE` **0**。**未覆盖/待办（留给 Codex，Claude 未动手）**：文档侧旧名**未同步**——`PROJECT.md` **127**、`HANDOFF.md` **126**、`TASKS.md` **40**、`README.md` **35**、`AGENTS.md` **5**、`docs/` **8**；⚠ 其中 `PROJECT.md` 混有**需求文档原文引用块**，**不可盲扫**（改引文等于伪造原文）；`app.py` **5 处**用户可见文案残留机械替换的多余空格（`1302`/`1307`/`1489`/`1492`/`1496`），纯文案瑕疵；两份模板工作区版本相差 **15 字节**封装噪声（`compare_ooxml` `EXIT=0`，结构等价），**未强行对齐**；`tests/__pycache__/*.pyc` 含旧名属过期字节码（`.gitignore:6` 已忽略）；`dist/` 仍是 2026-09-19 旧构建，本轮改动未进包。 |
+
+**Claude 本轮唯一的代码编辑**：`tests/verify_mainline_constants.ps1` 的合成模板块**反向**。
+真实 `B模板02` 订正后，原「合成*订正后*表头」的块成了**空转**，会**丢掉第 2 个同名列回落路径唯一的真实数据覆盖**；
+现改为合成**订正前（旧）表头**模板（复制真实 `B模板02`，用 COM 把 `BW3:BW5` 的 `1(+)` 写回 `(+)`），
+断言与 PASS 令牌同步（`corrected-headers=true` → **`legacy-duplicate-headers=true`**）。
+复跑 `EXIT=0`，并把 T93 时**只是推断**的断言变成**实测**（回落情形摘要报 `targetField = 'variant attribute names (+)'`、`targetColumn = 'BW'`）。
+编辑后已确认 BOM（`ef bb bf`）完好、无 `$corrected*` 游离引用、行尾 LF。
+
+⚠ 一处**我方运行器自身的调用错误**（非代码失败）：`tests/verify_app_icons.py` 需要 `exe` 参数，首跑漏传得 `EXIT=2`，补参后通过。
+
+本轮开工时记录 15 个已跟踪文件的哈希基线，**提交前二次核对与基线逐字节一致**，故已归档。
+
 ## 当前工作：T93 BW 表头更名改动复核（2026-09-21）
 
 | 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
@@ -15,6 +32,9 @@
 的 21 处改动全是**面向用户的提示文案**（`throw`/`warnings`/`skipped`/`$stage`/`source`），写入逻辑与英文
 profile 码未动；`settings.json` 按英文码落盘（`app.py:688-713`），故旧设置不被改名打断。最新写入 12:05:07，
 距发现约 2 分钟，**疑 Codex 仍在写**，故未校验；文档侧旧名尚未同步。细节见 `HANDOFF.md` 末节 §4。
+
+→ **上段已完成复核**：该轮连同**两处 B 模板 `BW4` 订正**已于 **T94**（2026-09-21）独立复核通过并归档；
+文档侧旧名同步与 `app.py` 的 5 处多余空格**仍留给 Codex**，见 T94 行。
 
 ## T92：GitHub README 更新（2026-09-19）
 

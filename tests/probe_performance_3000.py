@@ -8,8 +8,8 @@
 不含夹具生成、不含结果校验——那两者在 T55/T58 的口径里不算「总耗时」。
 
 夹具：
-  · 主线 01：用现成工具 `tests/make_multirow_fixture.ps1 -Rows 3000` 生成。
-  · 支线 04 / 支线 05：现成 verify 脚本把行数硬编码成 306，无 3000 行夹具，
+  · 上架选品信息：用现成工具 `tests/make_multirow_fixture.ps1 -Rows 3000` 生成。
+  · 上架价格信息 / 填充物流信息：现成 verify 脚本把行数硬编码成 306，无 3000 行夹具，
     故本探针**用各自真实 A 模板的既有数据行循环填充**到 3000 行（只写值，不复制格式；
     性能测试不需要格式）。这样测的是**同一份真实表头结构**下的规模效应。
 
@@ -82,7 +82,7 @@ def extend_source(excel, source: Path, destination: Path, sheet_names, rows: int
                 info[name] = {"rows": 0, "note": "无有效数据行"}
                 continue
 
-            #   ③ SKU 后缀必须**只按下标**生成、且不掺入原值：支线 04 的两张源表
+            #   ③ SKU 后缀必须**只按下标**生成、且不掺入原值：上架价格信息 的两张源表
             #      有效行数不同，若用「原值+下标」两张表在第 i 行就对不上，按 SKU 的连接会断。
             def cycle(i: int) -> list:
                 row = list(block[i % len(block)])
@@ -126,16 +126,16 @@ def time_mapper(source: Path, target: Path, out: Path, profile: str,
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="t79-perf-"))
 
-    # ── 主线 01：现成工具生成 3000 行夹具 ──────────────────────────────────
+    # ── 上架选品信息：现成工具生成 3000 行夹具 ──────────────────────────────────
     mainline_src = tmp / "A_multirow_3000.xlsx"
     gen = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                           "-File", str(MAKE_MULTIROW), "-OutputPath", str(mainline_src),
                           "-Rows", str(TARGET_ROWS)],
                          capture_output=True, text=True, encoding="utf-8", errors="replace")
-    check("主线 01：3000 行夹具已生成（tests/make_multirow_fixture.ps1）",
+    check("上架选品信息：3000 行夹具已生成（tests/make_multirow_fixture.ps1）",
           mainline_src.is_file(), (gen.returncode, (gen.stdout or "")[-300:]))
 
-    # ── 支线 04 / 05：扩展各自真实 A 模板 ──────────────────────────────────
+    # ── 上架价格信息 / 05：扩展各自真实 A 模板 ──────────────────────────────────
     excel = win32com.client.Dispatch("Excel.Application")
     excel.Visible = False
     excel.DisplayAlerts = False
@@ -149,16 +149,16 @@ def main() -> int:
     finally:
         excel.Quit()
 
-    check("支线 04：两张源表均已扩展到 3000 行", all(
+    check("上架价格信息：两张源表均已扩展到 3000 行", all(
         v.get("写出行") == TARGET_ROWS for v in req04_info.values()), req04_info)
-    check("支线 05：Sheet0 已扩展到 3000 行",
+    check("填充物流信息：Sheet0 已扩展到 3000 行",
           req05_info.get("Sheet0", {}).get("写出行") == TARGET_ROWS, req05_info)
 
     cases = [
-        ("主线 01", "Mainline", mainline_src, ROOT / "文件" / "01" / "B模板02.xlsx", []),
-        ("支线 04（含四项 Unit 常量）", "Req04", req04_src, ROOT / "文件" / "04" / "B模板.xlsx",
+        ("上架选品信息", "Mainline", mainline_src, ROOT / "文件" / "01" / "B模板02.xlsx", []),
+        ("上架价格信息（含四项 Unit 常量）", "Req04", req04_src, ROOT / "文件" / "04" / "B模板.xlsx",
          ["-Req04UnitConstantsBase64", ""]),
-        ("支线 05", "Req05", req05_src, ROOT / "文件" / "05" / "模板B.xlsx",
+        ("填充物流信息", "Req05", req05_src, ROOT / "文件" / "05" / "模板B.xlsx",
          ["-ShippingTemplateId", "202609999003334741",
           "-FulfillmentCenterId", "10003242131", "-ActionType", "Add"]),
     ]

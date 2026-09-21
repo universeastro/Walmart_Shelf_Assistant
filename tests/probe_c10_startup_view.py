@@ -48,7 +48,7 @@ def main() -> int:
     probe = fresh(settings)
     ml_keys = list(probe._mainline_constant_vars.keys())
     r4_keys = list(probe._req04_unit_vars.keys())
-    r5_keys = list(probe._profile_req05_vars["支线 05"].keys())
+    r5_keys = list(probe._profile_req05_vars["填充物流信息"].keys())
     # 取三个方案中「支持常量视图」的标签
     ml_label = PROFILE_KEYS["Mainline"]
     r4_label = PROFILE_KEYS["Req04"]

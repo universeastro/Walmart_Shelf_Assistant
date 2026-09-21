@@ -128,19 +128,19 @@ class PathSettingsTests(unittest.TestCase):
         window = self.open_app()
         for key, value in mainline.items():
             window._path_vars[key].set(value)
-        self.switch(window, "支线 02")
+        self.switch(window, "自定义SKU")
         for key, value in req02.items():
             window._path_vars[key].set(value)
-        self.switch(window, "主线 01")
+        self.switch(window, "上架选品信息")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, mainline)
-        self.switch(window, "支线 02")
+        self.switch(window, "自定义SKU")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, req02)
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "支线 02")
+        self.assertEqual(restored.profile_var.get(), "自定义SKU")
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req02)
-        self.switch(restored, "主线 01")
+        self.switch(restored, "上架选品信息")
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, mainline)
 
     def test_legacy_req02_paths_migrate_to_req02_page(self):
@@ -153,9 +153,9 @@ class PathSettingsTests(unittest.TestCase):
         self.seed(json.dumps(legacy))
 
         window = self.open_app()
-        self.assertEqual(window.profile_var.get(), "支线 02")
+        self.assertEqual(window.profile_var.get(), "自定义SKU")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, legacy)
-        self.switch(window, "主线 01")
+        self.switch(window, "上架选品信息")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, dict.fromkeys(("source", "target", "output"), ""))
         window.destroy()
         data = json.loads(self.settings.read_text(encoding="utf-8"))
@@ -165,18 +165,18 @@ class PathSettingsTests(unittest.TestCase):
     def test_profiles_keep_independent_row_modes_and_restore_them(self):
         window = self.open_app()
         self.assertEqual(window.row_mode_var.get(), "Visible")
-        self.switch(window, "支线 02")
+        self.switch(window, "自定义SKU")
         window.row_mode_var.set("All")
-        self.switch(window, "主线 01")
+        self.switch(window, "上架选品信息")
         self.assertEqual(window.row_mode_var.get(), "Visible")
-        self.switch(window, "支线 02")
+        self.switch(window, "自定义SKU")
         self.assertEqual(window.row_mode_var.get(), "All")
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "支线 02")
+        self.assertEqual(restored.profile_var.get(), "自定义SKU")
         self.assertEqual(restored.row_mode_var.get(), "All")
-        self.switch(restored, "主线 01")
+        self.switch(restored, "上架选品信息")
         self.assertEqual(restored.row_mode_var.get(), "Visible")
 
     def test_missing_or_invalid_profile_row_mode_defaults_to_visible(self):
@@ -191,7 +191,7 @@ class PathSettingsTests(unittest.TestCase):
         self.seed(json.dumps(settings))
         window = self.open_app()
         self.assertEqual(window.row_mode_var.get(), "Visible")
-        self.switch(window, "主线 01")
+        self.switch(window, "上架选品信息")
         self.assertEqual(window.row_mode_var.get(), "Visible")
 
     def test_req03_paths_and_row_mode_are_independent_and_persisted(self):
@@ -206,18 +206,18 @@ class PathSettingsTests(unittest.TestCase):
         }
 
         window = self.open_app()
-        self.switch(window, "支线 03")
+        self.switch(window, "代入价格计算")
         for key, value in req03.items():
             window._path_vars[key].set(value)
         window.row_mode_var.set("All")
-        self.switch(window, "主线 01")
+        self.switch(window, "上架选品信息")
         self.assertEqual(window.source_var.get(), "")
-        self.switch(window, "支线 03")
+        self.switch(window, "代入价格计算")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, req03)
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "支线 03")
+        self.assertEqual(restored.profile_var.get(), "代入价格计算")
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req03)
         self.assertEqual(restored.row_mode_var.get(), "All")
 
@@ -234,7 +234,7 @@ class PathSettingsTests(unittest.TestCase):
         }
 
         window = self.open_app()
-        self.switch(window, "支线 04")
+        self.switch(window, "上架价格信息")
         for key, value in req04.items():
             window._path_vars[key].set(value)
         window.row_mode_var.set("All")
@@ -246,7 +246,7 @@ class PathSettingsTests(unittest.TestCase):
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "支线 04")
+        self.assertEqual(restored.profile_var.get(), "上架价格信息")
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req04)
         self.assertEqual(restored.row_mode_var.get(), "All")
         self.assertEqual(restored._req04_unit_vars["AssembledProductDepthUnit"].get(), "in")
@@ -256,7 +256,7 @@ class PathSettingsTests(unittest.TestCase):
 
     def test_req04_restarts_in_log_and_ignores_saved_detail_mode(self):
         window = self.open_app()
-        self.switch(window, "支线 04")
+        self.switch(window, "上架价格信息")
         window._req04_unit_vars["AssembledProductDepthUnit"].set("in")
         window._show_req04_detail("constants")
         self.assertEqual(window._req04_detail_mode, "constants")
@@ -280,7 +280,7 @@ class PathSettingsTests(unittest.TestCase):
         target.touch()
 
         window = self.open_app()
-        self.switch(window, "支线 05")
+        self.switch(window, "填充物流信息")
         window.source_var.set(str(source))
         window.target_var.set(str(target))
         window.output_var.set(str(Path(self.temporary.name) / "req05-output.xlsx"))
@@ -291,7 +291,7 @@ class PathSettingsTests(unittest.TestCase):
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "支线 05")
+        self.assertEqual(restored.profile_var.get(), "填充物流信息")
         self.assertEqual(restored.shipping_template_var.get(), "shipping-1")
         self.assertEqual(restored.fulfillment_center_var.get(), "center-2")
         self.assertEqual(restored.action_type_var.get(), "Add")
@@ -299,12 +299,12 @@ class PathSettingsTests(unittest.TestCase):
         self.assertEqual(restored._req05_detail_mode_pref, "log")
         self.assertEqual(restored._req05_detail_mode, "log")
         self.assertFalse(restored.req05_panel.winfo_ismapped())
-        self.switch(restored, "主线 01")
+        self.switch(restored, "上架选品信息")
         self.assertEqual(restored.shipping_template_var.get(), "")
 
     def test_req05_restarts_in_log_and_ignores_saved_detail_mode(self):
         window = self.open_app()
-        self.switch(window, "支线 05")
+        self.switch(window, "填充物流信息")
         window.shipping_template_var.set("shipping-1")
         window._show_req05_detail("constants")
         self.assertEqual(window._req05_detail_mode, "constants")

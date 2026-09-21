@@ -41,7 +41,7 @@ class PathMemoryTests(unittest.TestCase):
     def test_four_memories_switch_all_five_profiles_and_restart(self):
         w = self.window
         expected = {"默认路径": self.fill("first")}
-        w.profile_var.set("支线 03")
+        w.profile_var.set("代入价格计算")
         for name in ("第二批", "第三批", "第四批"):
             self.assertTrue(w._add_path_memory(name, blank=True))
             self.assertTrue(all(not value for paths in w._snapshot_paths().values() for value in paths.values()))
@@ -49,7 +49,7 @@ class PathMemoryTests(unittest.TestCase):
         for name, paths in expected.items():
             self.assertTrue(w._switch_path_memory(name))
             self.assertEqual(w._snapshot_paths(), paths)
-            self.assertEqual(w.profile_var.get(), "支线 03")
+            self.assertEqual(w.profile_var.get(), "代入价格计算")
         w.destroy()
         restored = self.open_app()
         self.assertEqual(restored._active_path_memory, "第四批")
@@ -101,7 +101,7 @@ class PathMemoryTests(unittest.TestCase):
         w.row_mode_var.set("All")
         w.mainline_constant_vars["BrandName"].set("Keep brand")
         w.last_output = Path("previous.xlsx")
-        w._profile_last_outputs["主线 01"] = w.last_output
+        w._profile_last_outputs["上架选品信息"] = w.last_output
         w.summary_var.set("Old result")
         self.assertTrue(w._add_path_memory("空白", blank=True))
         self.assertIsNone(w.last_output)
@@ -178,7 +178,7 @@ class PathMemoryTests(unittest.TestCase):
         w = self.open_app()
         self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "legacy")
         self.assertEqual(w._req04_unit_vars["AssembledProductDepthUnit"].get(), "in")
-        self.assertEqual(w._profile_req05_vars["支线 05"]["shipping_template_id"].get(), "123")
+        self.assertEqual(w._profile_req05_vars["填充物流信息"]["shipping_template_id"].get(), "123")
         w.mainline_constant_vars["BrandName"].set("edited")
         w._switch_path_memory("old-b")
         self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "legacy")
@@ -258,7 +258,7 @@ class PathMemoryTests(unittest.TestCase):
         self.assertEqual(restored.source_var.get(), "")
         self.assertEqual(restored.target_var.get(), "")
         self.assertEqual(restored.output_var.get(), "keep.xlsx")
-        self.assertEqual(restored._profile_path_vars["支线 05"]["output"].get(), "")
+        self.assertEqual(restored._profile_path_vars["填充物流信息"]["output"].get(), "")
 
     def test_memory_controls_fit_minimum_window(self):
         w = self.window

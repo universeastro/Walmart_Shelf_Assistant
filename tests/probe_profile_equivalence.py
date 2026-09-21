@@ -3,9 +3,9 @@
 契约原文（`PROJECT.md`）：
   · 优化 01 标准 2b：「`Req02`/`Req03`/`Req04`/`Req05` 四个方案的既有专项与 GUI 集成回归
     **全绿且输出逐格不变**；不填任何常量值直接跑 `Mainline` 时，输出与改动前**逐字节等价**」
-  · 优化 02 标准 10：「主线 01、支线 02、支线 03、支线 05 的既有专项与 GUI 集成回归
+  · 优化 02 标准 10：「上架选品信息、自定义SKU、代入价格计算、填充物流信息 的既有专项与 GUI 集成回归
     **全绿且输出逐格不变**；不填任何常量值直接跑 `Req04` 时，输出与改动前**逐字节等价**」
-  · C08 标准 8：「支线 05 输出逐格不变」
+  · C08 标准 8：「填充物流信息 输出逐格不变」
 
 基线口径（照 `PROJECT.md` 明写的 T59 口径）：`git show <改动前提交>:excel_mapper.ps1`。
 取 `99daca4`（最后一次改动 `excel_mapper.ps1` 的提交，早于优化 01 与优化 02），
@@ -50,17 +50,17 @@ BASELINE_COMMIT = "99daca4"
 
 # (标签, Profile, 源, 目标, 额外参数)  —— 额外参数逐字取自各方案自己的 verify 脚本
 CASES = [
-    ("主线 01（不填常量）", "Mainline",
+    ("上架选品信息（不填常量）", "Mainline",
      ROOT / "tests" / "fixtures" / "A_sample.xls", ROOT / "文件" / "01" / "B模板02.xlsx", []),
-    ("支线 02", "Req02",
+    ("自定义SKU", "Req02",
      ROOT / "tests" / "fixtures" / "A_req02_sample.xlsx",
      ROOT / "tests" / "fixtures" / "B_req02_sample.xlsx", ["-WriteMode", "Replace"]),
-    ("支线 03", "Req03",
+    ("代入价格计算", "Req03",
      ROOT / "tests" / "fixtures" / "A_req03_sample.xls",
      ROOT / "tests" / "fixtures" / "B_req03_sample.xls", []),
-    ("支线 04（不填常量）", "Req04",
+    ("上架价格信息（不填常量）", "Req04",
      ROOT / "文件" / "04" / "A模板.xls", ROOT / "文件" / "04" / "B模板.xlsx", []),
-    ("支线 05", "Req05",
+    ("填充物流信息", "Req05",
      ROOT / "文件" / "05" / "模板A.xls", ROOT / "文件" / "05" / "模板B.xlsx",
      ["-ShippingTemplateId", "202609999003334741",
       "-FulfillmentCenterId", "10003242131", "-ActionType", "Add"]),

@@ -137,8 +137,11 @@ try {
     $legacyMappings = @($legacy.mappings | Where-Object { $_.source -eq 'GUI 主线常量' -and $_.targetField -eq 'variant attribute names (+)' })
     Assert-True ($legacyMappings.Count -eq 1 -and $legacyMappings[0].targetColumn -eq 'BN') 'B模板01 只能定位第一个同名列 BN。'
 
-    $correctedTemplate = Join-Path $temp 'corrected-template.xlsx'
-    Copy-Item -LiteralPath $target02 -Destination $correctedTemplate
+    # 2026-09-21: B模板02 的 BW4 已由 `Variant Attribute Names (+)` 订正为 `Variant Attribute Names 1(+)`，
+    # 所以真实模板现在走的是「按修正标题定位」的主路径。为了不丢掉旧模板的回落路径覆盖，
+    # 这里反向合成一个**旧表头**模板（把 BW4 改回重复的 `Variant Attribute Names (+)`）。
+    $legacyTemplate = Join-Path $temp 'legacy-header-template.xlsx'
+    Copy-Item -LiteralPath $target02 -Destination $legacyTemplate
     $excel = $null
     $workbook = $null
     $worksheet = $null
@@ -146,13 +149,13 @@ try {
         $excel = New-Object -ComObject Excel.Application
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
-        $workbook = $excel.Workbooks.Open($correctedTemplate, 0, $false)
+        $workbook = $excel.Workbooks.Open($legacyTemplate, 0, $false)
         $worksheet = $workbook.Worksheets.Item('Product Content And Site Exp')
         foreach ($row in 3..5) {
             $cell = $worksheet.Range("BW$row")
             try {
-                if ([string]$cell.Value2 -eq 'Variant Attribute Names (+)') {
-                    $cell.Value2 = 'Variant Attribute Names 1(+)'
+                if ([string]$cell.Value2 -eq 'Variant Attribute Names 1(+)') {
+                    $cell.Value2 = 'Variant Attribute Names (+)'
                 }
             } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
         }
@@ -166,16 +169,18 @@ try {
         [GC]::Collect()
         [GC]::WaitForPendingFinalizers()
     }
-    $correctedOutput = Join-Path $temp 'corrected-output.xlsx'
-    $corrected = Invoke-Mapper $correctedTemplate $correctedOutput $json
-    $correctedMapping = @($corrected.mappings | Where-Object { $_.targetField -eq 'variant attribute names 1(+)' })
-    Assert-True ($correctedMapping.Count -eq 1 -and $correctedMapping[0].targetColumn -eq 'BW') 'Corrected BW header must resolve by name.'
-    $correctedCells = Read-Cells $correctedOutput $corrected.writeStartRow @('BV', 'BW')
-    Assert-True ($correctedCells['BV'].Value -ceq 'color' -and $correctedCells['BW'].Value -ceq 'size') 'Corrected variant headers must receive distinct constants.'
+    $legacyOutput = Join-Path $temp 'legacy-header-output.xlsx'
+    $legacyResult = Invoke-Mapper $legacyTemplate $legacyOutput $json
+    $legacyBwMapping = @($legacyResult.mappings | Where-Object {
+        $_.targetField -eq 'variant attribute names (+)' -and $_.targetColumn -eq 'BW'
+    })
+    Assert-True ($legacyBwMapping.Count -eq 1) 'Legacy duplicate BW header must fall back to the 2nd same-named column.'
+    $legacyCells = Read-Cells $legacyOutput $legacyResult.writeStartRow @('BV', 'BW')
+    Assert-True ($legacyCells['BV'].Value -ceq 'color' -and $legacyCells['BW'].Value -ceq 'size') 'Legacy duplicate headers must receive distinct constants.'
 
     Assert-True ((Get-FileHash -LiteralPath $target02 -Algorithm SHA256).Hash -eq $hash02) 'B模板02 原文件被修改。'
     Assert-True ((Get-FileHash -LiteralPath $target01 -Algorithm SHA256).Hash -eq $hash01) 'B模板01 原文件被修改。'
-    Write-Output 'PASS: Mainline constants columns=22 numeric=5 text=17 warranty-alignment=fill scoped=true blank-preserved=true append=true duplicate-columns=true corrected-headers=true legacy-missing=true ooxml=true original-hash=true'
+    Write-Output 'PASS: Mainline constants columns=22 numeric=5 text=17 warranty-alignment=fill scoped=true blank-preserved=true append=true duplicate-columns=true legacy-duplicate-headers=true legacy-missing=true ooxml=true original-hash=true'
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
 }

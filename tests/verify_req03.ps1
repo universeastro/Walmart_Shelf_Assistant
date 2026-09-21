@@ -337,7 +337,7 @@ try {
     $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper `
         -SourcePath $source -TargetPath $target -OutputPath (Join-Path $work 'replace.xls') `
         -Profile Req03 -WriteMode Replace
-    if ($LASTEXITCODE -eq 0 -or ($raw | ConvertFrom-Json).message -notmatch '仅适用于支线 Req02') {
+    if ($LASTEXITCODE -eq 0 -or ($raw | ConvertFrom-Json).message -notmatch '仅适用于自定义SKU方案') {
         throw 'Req03 未拒绝 WriteMode Replace。'
     }
     Write-Output 'PASS: Req03 rejects WriteMode Replace.'

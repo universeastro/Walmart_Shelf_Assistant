@@ -23,7 +23,7 @@ APP_DIR = Path(__file__).resolve().parent
 MAPPER = APP_DIR / "excel_mapper.ps1"
 APP_ICON = APP_DIR / "assets" / "app_icon.ico"
 SETTINGS_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".config") / "WalmartShelfAssistant" / "settings.json"
-PROFILE_LABELS = {"主线 01": "Mainline", "支线 02": "Req02", "支线 03": "Req03", "支线 04": "Req04", "支线 05": "Req05"}
+PROFILE_LABELS = {"上架选品信息": "Mainline", "自定义SKU": "Req02", "代入价格计算": "Req03", "上架价格信息": "Req04", "填充物流信息": "Req05"}
 PROFILE_KEYS = {value: label for label, value in PROFILE_LABELS.items()}
 PATH_KEYS = ("source", "target", "output")
 ROW_MODES = ("Visible", "All")
@@ -220,7 +220,7 @@ class OutputModeDialog(tk.Toplevel):
         ttk.Label(body, text=f"{output_name} 已存在。请选择处理方式：", wraplength=440).pack(anchor="w")
         ttk.Label(body, text="替换文件：以文件 B 重新生成输出。", style="Hint.TLabel").pack(anchor="w", pady=(12, 2))
         append_hint = "继续写入：保留现有内容，在末尾留 3 行后追加。"
-        if profile_label == "支线 04":
+        if profile_label == "上架价格信息":
             append_hint += " 会再次追加本次匹配数据，不会自动去重；若要得到单批结果请选择替换文件。"
         ttk.Label(body, text=append_hint, style="Hint.TLabel", wraplength=440).pack(anchor="w")
 
@@ -264,7 +264,7 @@ class ShelfAssistant(tk.Tk):
         self.geometry("900x760")
         self.minsize(720, 620)
         self.configure(bg=PALETTE["canvas"])
-        self.profile_var = tk.StringVar(value="主线 01")
+        self.profile_var = tk.StringVar(value="上架选品信息")
         self._profile_path_vars = {
             label: {key: tk.StringVar() for key in PATH_KEYS}
             for label in PROFILE_LABELS
@@ -290,7 +290,7 @@ class ShelfAssistant(tk.Tk):
             label: tk.StringVar(value="输出文件")
             for label in PROFILE_LABELS
         }
-        self._active_profile_label = "主线 01"
+        self._active_profile_label = "上架选品信息"
         self._profile_change_guard = False
         self._activate_profile_vars(self._active_profile_label)
         self.status_var = tk.StringVar(value="请选择文件 A 和文件 B")
@@ -344,7 +344,7 @@ class ShelfAssistant(tk.Tk):
 
     def _activate_profile_vars(self, label):
         if label not in self._profile_path_vars:
-            label = "主线 01"
+            label = "上架选品信息"
         self._active_profile_label = label
         if self.profile_var.get() != label:
             self.profile_var.set(label)
@@ -427,7 +427,7 @@ class ShelfAssistant(tk.Tk):
 
         legacy_target = settings.get("target")
         legacy_label = self._profile_label_for_target(legacy_target) if isinstance(legacy_target, str) else None
-        legacy_label = legacy_label or "主线 01"
+        legacy_label = legacy_label or "上架选品信息"
         for key, variable in self._profile_path_vars[legacy_label].items():
             value = settings.get(key)
             if isinstance(value, str):
@@ -454,7 +454,7 @@ class ShelfAssistant(tk.Tk):
         return (
             ("Mainline", "mainline_constants", self._mainline_constant_vars),
             ("Req04", "req04_unit_constants", self._req04_unit_vars),
-            ("Req05", "req05", self._profile_req05_vars["支线 05"]),
+            ("Req05", "req05", self._profile_req05_vars["填充物流信息"]),
         )
 
     def _snapshot_memory(self, *, blank=False):
@@ -639,33 +639,33 @@ class ShelfAssistant(tk.Tk):
 
     def _mainline_constants_changed(self):
         self._update_mainline_constants_count()
-        self._mark_paths_dirty("主线 01")
+        self._mark_paths_dirty("上架选品信息")
 
     def _update_req05_constants_count(self):
         filled = sum(
             bool(variable.get().strip())
-            for variable in self._profile_req05_vars["支线 05"].values()
+            for variable in self._profile_req05_vars["填充物流信息"].values()
         )
         self.req05_constants_count_var.set(f"已填 {filled}/3")
-        if hasattr(self, "mainline_constants_view_button") and self._active_profile_label == "支线 05":
+        if hasattr(self, "mainline_constants_view_button") and self._active_profile_label == "填充物流信息":
             style = "MainlineAttention.TButton" if filled and self._req05_detail_mode != "constants" else "TButton"
             self.mainline_constants_view_button.configure(style=style)
 
     def _req05_constants_changed(self, profile_label):
-        if profile_label == "支线 05":
+        if profile_label == "填充物流信息":
             self._update_req05_constants_count()
         self._mark_paths_dirty(profile_label)
 
     def _update_req04_constants_count(self):
         filled = sum(bool(variable.get().strip()) for variable in self._req04_unit_vars.values())
         self.req04_constants_count_var.set(f"已填 {filled}/4")
-        if hasattr(self, "mainline_constants_view_button") and self._active_profile_label == "支线 04":
+        if hasattr(self, "mainline_constants_view_button") and self._active_profile_label == "上架价格信息":
             style = "MainlineAttention.TButton" if filled and self._req04_detail_mode != "constants" else "TButton"
             self.mainline_constants_view_button.configure(style=style)
 
     def _req04_constants_changed(self):
         self._update_req04_constants_count()
-        self._mark_paths_dirty("支线 04")
+        self._mark_paths_dirty("上架价格信息")
 
     def _refresh_ready_status(self):
         ready = all(variable.get().strip() for variable in self._path_vars.values())
@@ -896,8 +896,8 @@ class ShelfAssistant(tk.Tk):
         ]
         self.file_controls = []
 
-        self.req05_panel = ttk.LabelFrame(outer, text="支线 05 常量列")
-        req05 = self._profile_req05_vars["支线 05"]
+        self.req05_panel = ttk.LabelFrame(outer, text="填充物流信息 常量列")
+        req05 = self._profile_req05_vars["填充物流信息"]
         self.req05_labels, self.req05_controls = self._build_constant_grid(
             self.req05_panel,
             (
@@ -909,7 +909,7 @@ class ShelfAssistant(tk.Tk):
             passthrough_mousewheel=True,
         )
 
-        self.req04_constants_panel = ttk.LabelFrame(outer, text="支线 04 常量列")
+        self.req04_constants_panel = ttk.LabelFrame(outer, text="上架价格信息 常量列")
         self.req04_constant_labels, self.req04_constant_controls = self._build_constant_grid(
             self.req04_constants_panel,
             tuple((key, label_text) for key, (_column, label_text) in REQ04_UNIT_FIELDS.items()),
@@ -921,7 +921,7 @@ class ShelfAssistant(tk.Tk):
             },
         )
 
-        self.mainline_constants_panel = ttk.LabelFrame(outer, text="主线 01 常量列")
+        self.mainline_constants_panel = ttk.LabelFrame(outer, text="上架选品信息 常量列")
         self.mainline_constants_canvas = tk.Canvas(
             self.mainline_constants_panel,
             highlightthickness=0,
@@ -1143,7 +1143,7 @@ class ShelfAssistant(tk.Tk):
         self._req05_detail_mode = mode
         if not hasattr(self, "log_frame"):
             return
-        show_constants = self._active_profile_label == "支线 05" and mode == "constants"
+        show_constants = self._active_profile_label == "填充物流信息" and mode == "constants"
         self._set_mainline_detail_layout(show_constants)
         if show_constants:
             self.req05_panel.place(in_=self.log_frame, x=0, y=0, relwidth=1, relheight=1)
@@ -1160,7 +1160,7 @@ class ShelfAssistant(tk.Tk):
         self._req04_detail_mode = mode
         if not hasattr(self, "log_frame"):
             return
-        show_constants = self._active_profile_label == "支线 04" and mode == "constants"
+        show_constants = self._active_profile_label == "上架价格信息" and mode == "constants"
         self._set_mainline_detail_layout(show_constants)
         if show_constants:
             self.req04_constants_panel.place(in_=self.log_frame, x=0, y=0, relwidth=1, relheight=1)
@@ -1170,11 +1170,11 @@ class ShelfAssistant(tk.Tk):
         self._update_req04_constants_count()
 
     def _show_active_detail(self, mode, persist=True):
-        if self._active_profile_label == "主线 01":
+        if self._active_profile_label == "上架选品信息":
             self._show_mainline_detail(mode, persist=persist)
-        elif self._active_profile_label == "支线 04":
+        elif self._active_profile_label == "上架价格信息":
             self._show_req04_detail(mode, persist=persist)
-        elif self._active_profile_label == "支线 05":
+        elif self._active_profile_label == "填充物流信息":
             self._show_req05_detail(mode, persist=persist)
 
     def _show_profile_page(self, label):
@@ -1261,15 +1261,15 @@ class ShelfAssistant(tk.Tk):
             return None
         target_norm = target.strip().replace("/", "\\").lower()
         if target_norm.rsplit("\\", 1)[-1] == "xpy沃尔玛价格计算.xls":
-            return "支线 03"
+            return "代入价格计算"
         if target_norm.endswith("\\02\\b模板.xls") or "\\02\\b模板.xls" in target_norm:
-            return "支线 02"
+            return "自定义SKU"
         if "\\04\\" in target_norm and target_norm.rsplit("\\", 1)[-1].startswith("b模板"):
-            return "支线 04"
+            return "上架价格信息"
         if "\\01\\" in target_norm and target_norm.rsplit("\\", 1)[-1].startswith("b模板"):
-            return "主线 01"
+            return "上架选品信息"
         if "\\05\\" in target_norm and target_norm.rsplit("\\", 1)[-1].startswith("模板b"):
-            return "支线 05"
+            return "填充物流信息"
         return None
 
     def _parse_drop_paths(self, data):
@@ -1298,10 +1298,10 @@ class ShelfAssistant(tk.Tk):
             MessageDialog.showwarning("文件不存在", "拖入的 Excel 文件不存在。", parent=self)
             return "break"
         profile_label = profile_label or self._active_profile_label
-        if kind == "output" and profile_label == "支线 03" and path.suffix.lower() != ".xls":
-            MessageDialog.showwarning("输出格式不支持", "支线 03 的输出文件必须使用 .xls 格式。", parent=self)
+        if kind == "output" and profile_label == "代入价格计算" and path.suffix.lower() != ".xls":
+            MessageDialog.showwarning("输出格式不支持", "代入价格计算 的输出文件必须使用 .xls 格式。", parent=self)
             return "break"
-        if kind == "output" and profile_label in {"支线 04", "支线 05"}:
+        if kind == "output" and profile_label in {"上架价格信息", "填充物流信息"}:
             target = self._profile_path_vars[profile_label]["target"].get().strip()
             if target and path.suffix.lower() != Path(target).suffix.lower():
                 MessageDialog.showwarning("输出格式不支持", f"{profile_label} 的输出扩展名必须跟随文件 B。", parent=self)
@@ -1380,9 +1380,9 @@ class ShelfAssistant(tk.Tk):
 
     def _choose_output(self):
         target = self.target_var.get().strip()
-        is_req03 = self._active_profile_label == "支线 03"
-        is_req04 = self._active_profile_label == "支线 04"
-        is_req05 = self._active_profile_label == "支线 05"
+        is_req03 = self._active_profile_label == "代入价格计算"
+        is_req04 = self._active_profile_label == "上架价格信息"
+        is_req05 = self._active_profile_label == "填充物流信息"
         default_extension = Path(target).suffix if (is_req04 or is_req05) and target else (".xls" if is_req03 else ".xlsx")
         filetypes = (("Excel 97-2003 工作簿", "*.xls"), ("所有文件", "*.*")) if is_req03 else (
             ("Excel 文件", "*.xls;*.xlsx;*.xlsm"), ("所有文件", "*.*")
@@ -1398,7 +1398,7 @@ class ShelfAssistant(tk.Tk):
             self.output_var.set(path)
 
     def _choose_existing_output_mode(self, output):
-        if self._active_profile_label == "支线 04":
+        if self._active_profile_label == "上架价格信息":
             return OutputModeDialog.ask(self, output.name, self._active_profile_label)
         return OutputModeDialog.ask(self, output.name)
 
@@ -1425,7 +1425,7 @@ class ShelfAssistant(tk.Tk):
         target = path_vars["target"].get().strip()
         if target and not path_vars["output"].get().strip():
             target_path = Path(target)
-            suffix = Path(target).suffix if profile_label in {"支线 04", "支线 05"} and Path(target).suffix else (".xls" if profile_label == "支线 03" else ".xlsx")
+            suffix = Path(target).suffix if profile_label in {"上架价格信息", "填充物流信息"} and Path(target).suffix else (".xls" if profile_label == "代入价格计算" else ".xlsx")
             path_vars["output"].set(str(target_path.with_name(target_path.stem + "_已填充" + suffix)))
 
     def _resolve_target_profile(self, path, current_label):
@@ -1468,10 +1468,10 @@ class ShelfAssistant(tk.Tk):
     def run_mapping(self):
         if self.running:
             return
-        if self._active_profile_label == "支线 05":
-            for variable in self._profile_req05_vars["支线 05"].values():
+        if self._active_profile_label == "填充物流信息":
+            for variable in self._profile_req05_vars["填充物流信息"].values():
                 variable.set(variable.get().strip())
-        elif self._active_profile_label == "主线 01":
+        elif self._active_profile_label == "上架选品信息":
             for variable in self._mainline_constant_vars.values():
                 variable.set(variable.get().strip())
         self._save_paths()
@@ -1485,15 +1485,15 @@ class ShelfAssistant(tk.Tk):
             MessageDialog.showwarning("缺少输出路径", "请选择输出文件路径。", parent=self)
             return
         effective_output = self._effective_output_path(output, target)
-        if self._active_profile_label == "支线 03" and effective_output.suffix.lower() != ".xls":
-            MessageDialog.showwarning("输出格式不支持", "支线 03 的输出文件必须使用 .xls 格式。", parent=self)
+        if self._active_profile_label == "代入价格计算" and effective_output.suffix.lower() != ".xls":
+            MessageDialog.showwarning("输出格式不支持", "代入价格计算 的输出文件必须使用 .xls 格式。", parent=self)
             return
-        if self._active_profile_label == "支线 04" and effective_output.suffix.lower() != target.suffix.lower():
-            MessageDialog.showwarning("输出格式不支持", "支线 04 的输出扩展名必须跟随文件 B。", parent=self)
+        if self._active_profile_label == "上架价格信息" and effective_output.suffix.lower() != target.suffix.lower():
+            MessageDialog.showwarning("输出格式不支持", "上架价格信息 的输出扩展名必须跟随文件 B。", parent=self)
             return
-        if self._active_profile_label == "支线 05":
+        if self._active_profile_label == "填充物流信息":
             if target.suffix.lower() != ".xlsx" or effective_output.suffix.lower() != ".xlsx":
-                MessageDialog.showwarning("输出格式不支持", "支线 05 的文件 B 和输出必须使用 .xlsx 格式。", parent=self)
+                MessageDialog.showwarning("输出格式不支持", "填充物流信息 的文件 B 和输出必须使用 .xlsx 格式。", parent=self)
                 return
         if effective_output.resolve() in (target.resolve(), source.resolve()):
             MessageDialog.showwarning("输出路径无效", "输出文件不能覆盖文件 A 或文件 B。", parent=self)
