@@ -30,6 +30,8 @@ if (-not $OutputPath) {
 
 # source column -> target column, keyed by the mapper's mapping table.
 # Kept here so the check does not depend on parsing the mapper's JSON output.
+# GUI constants (including Variant Attribute Names 1(+)) have no source column;
+# their independent contract is verified by tests/verify_mainline_constants.ps1.
 $Pairs = @(
     @('D',  'D',  'CustomSKU -> sku'),
     @('N',  'H',  'Title -> product name'),

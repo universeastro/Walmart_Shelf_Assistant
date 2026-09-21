@@ -1074,7 +1074,7 @@ try {
             @{ Key = 'Prop65WarningText'; Leaf = 'California Prop 65 Warning Text'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'AV' },
             @{ Key = 'WarrantyText'; Leaf = 'Warranty Text'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'BS'; HorizontalAlignment = 5 },
             @{ Key = 'VariantAttributeName1'; Leaf = 'Variant Attribute Names (+)'; Path = 'Variant Attribute Names (+)'; Occurrence = 1; ValueType = 'Text'; Requested = 'BV' },
-            @{ Key = 'VariantAttributeName2'; Leaf = 'Variant Attribute Names (+)'; Path = 'Variant Attribute Names (+)'; Occurrence = 2; ValueType = 'Text'; Requested = 'BW' },
+            @{ Key = 'VariantAttributeName2'; Leaf = 'Variant Attribute Names 1(+)'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'BW' },
             @{ Key = 'SwatchVariantAttribute'; Leaf = 'Swatch Variant Attribute'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'BY' },
             @{ Key = 'FulfillmentLagTime'; Leaf = 'Fulfillment Lag Time'; Path = ''; Occurrence = 1; ValueType = 'Number'; Requested = 'CG' },
             @{ Key = 'ShipsInOriginalPackaging'; Leaf = 'Ships in Original Packaging'; Path = ''; Occurrence = 1; ValueType = 'Text'; Requested = 'CH' },
@@ -1082,6 +1082,10 @@ try {
         )
         foreach ($definition in $constantDefinitions) {
             $targetColumn = Find-MainlineConstantTargetColumn $targetInfo.Columns $definition.Leaf $definition.Path $definition.Occurrence $definition.Requested
+            if ($null -eq $targetColumn -and $definition.Key -eq 'VariantAttributeName2') {
+                # Older templates used the same header twice; never reuse the first column.
+                $targetColumn = Find-MainlineConstantTargetColumn $targetInfo.Columns 'Variant Attribute Names (+)' 'Variant Attribute Names (+)' 2
+            }
             if ($null -eq $targetColumn) {
                 $missing = "主线常量列未找到：$($definition.Requested) / $($definition.Leaf)"
                 $result.skipped += $missing

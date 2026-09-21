@@ -137,9 +137,45 @@ try {
     $legacyMappings = @($legacy.mappings | Where-Object { $_.source -eq 'GUI 主线常量' -and $_.targetField -eq 'variant attribute names (+)' })
     Assert-True ($legacyMappings.Count -eq 1 -and $legacyMappings[0].targetColumn -eq 'BN') 'B模板01 只能定位第一个同名列 BN。'
 
+    $correctedTemplate = Join-Path $temp 'corrected-template.xlsx'
+    Copy-Item -LiteralPath $target02 -Destination $correctedTemplate
+    $excel = $null
+    $workbook = $null
+    $worksheet = $null
+    try {
+        $excel = New-Object -ComObject Excel.Application
+        $excel.Visible = $false
+        $excel.DisplayAlerts = $false
+        $workbook = $excel.Workbooks.Open($correctedTemplate, 0, $false)
+        $worksheet = $workbook.Worksheets.Item('Product Content And Site Exp')
+        foreach ($row in 3..5) {
+            $cell = $worksheet.Range("BW$row")
+            try {
+                if ([string]$cell.Value2 -eq 'Variant Attribute Names (+)') {
+                    $cell.Value2 = 'Variant Attribute Names 1(+)'
+                }
+            } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+        }
+        $workbook.Save()
+    } finally {
+        if ($workbook) { $workbook.Close($false) }
+        if ($excel) { $excel.Quit() }
+        foreach ($item in @($worksheet, $workbook, $excel)) {
+            if ($item) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
+        }
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+    }
+    $correctedOutput = Join-Path $temp 'corrected-output.xlsx'
+    $corrected = Invoke-Mapper $correctedTemplate $correctedOutput $json
+    $correctedMapping = @($corrected.mappings | Where-Object { $_.targetField -eq 'variant attribute names 1(+)' })
+    Assert-True ($correctedMapping.Count -eq 1 -and $correctedMapping[0].targetColumn -eq 'BW') 'Corrected BW header must resolve by name.'
+    $correctedCells = Read-Cells $correctedOutput $corrected.writeStartRow @('BV', 'BW')
+    Assert-True ($correctedCells['BV'].Value -ceq 'color' -and $correctedCells['BW'].Value -ceq 'size') 'Corrected variant headers must receive distinct constants.'
+
     Assert-True ((Get-FileHash -LiteralPath $target02 -Algorithm SHA256).Hash -eq $hash02) 'B模板02 原文件被修改。'
     Assert-True ((Get-FileHash -LiteralPath $target01 -Algorithm SHA256).Hash -eq $hash01) 'B模板01 原文件被修改。'
-    Write-Output 'PASS: Mainline constants columns=22 numeric=5 text=17 warranty-alignment=fill scoped=true blank-preserved=true append=true duplicate-columns=true legacy-missing=true ooxml=true original-hash=true'
+    Write-Output 'PASS: Mainline constants columns=22 numeric=5 text=17 warranty-alignment=fill scoped=true blank-preserved=true append=true duplicate-columns=true corrected-headers=true legacy-missing=true ooxml=true original-hash=true'
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
 }

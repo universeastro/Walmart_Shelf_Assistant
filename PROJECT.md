@@ -87,7 +87,7 @@
 > Y 列标题 Multipack Quantity、Z 列标题 Is Prop 65 Warning Required、AB 列标题 Has Written Warranty、
 > AC 列标题 Unit、AD 列标题 Measure、AE 列标题 Additional Features (+)、
 > AV 列标题 California Prop 65 Warning Text、BS 列标题 Warranty Text、
-> BV 列标题 Variant Attribute Names (+)、BW 列标题 Variant Attribute Names (+)、
+> BV 列标题 Variant Attribute Names (+)、BW 列标题 Variant Attribute Names 1(+)、
 > BY 列标题 Swatch Variant Attribute、CG 列标题 Fulfillment Lag Time、
 > CH 列标题 Ships in Original Packaging、CI 列标题 Must ship alone?
 > 这些列需要填写的内容由用户先自行在方案主线 01 界面填写数据，运行 app 填充时，
@@ -128,7 +128,7 @@
 | `AV` | California Prop 65 Warning Text | `AV` | `AN` | 文本 | — |
 | `BS` | Warranty Text | `BS` | `BK` | 文本 | — |
 | `BV` | Variant Attribute Names (+) | `BV` | `BN` | 文本 | 同名 ×2，需求字母指第 1 个 |
-| `BW` | Variant Attribute Names (+) | `BW` | `BN` | 文本 | 同名 ×2，需求字母指第 2 个 |
+| `BW` | Variant Attribute Names 1(+) | `BW` | 无 | 文本 | 优先匹配修正标题；旧模板兼容第 2 个同名列 |
 | `BY` | Swatch Variant Attribute | `BY` | `BP` | 文本 | — |
 | `CG` | Fulfillment Lag Time | `CG` | `BX` | 数值 | — |
 | `CH` | Ships in Original Packaging | `CH` | `BY` | 文本 | — |
@@ -145,6 +145,9 @@ B模板02：需求字母命中 22/22 B模板01：需求字母命中 7/22
 | `Unit` | ×5 | 取 r3 组为 `Net Content (netContent)` 的那一列（两个模板结构一致） |
 | `Measure` | ×5 | 取 r3 组为**空**（独立列）的那一列；另外 4 处在 `Assembled Product *` 组下 |
 | `Variant Attribute Names (+)` | `B模板02` ×2、`B模板01` ×1 | 两列在 `B模板02` 中 r3/r4/r5 **逐字符相同**，只能用组内序号：第 1 个 = `BV`，第 2 个 = `BW` |
+
+2026-09-21 标题修正：界面 BV 为 `Variant Attribute Names (+)`，BW 为 `Variant Attribute Names 1(+)`。
+BW 优先按修正后的表头名称定位；仅在找不到时兼容旧模板第 2 个 `Variant Attribute Names (+)`，不修改原始模板。
 
 **`B模板01` 只有 1 个 `Variant Attribute Names (+)`**：需求中的 `BW` 在该模板上**没有落点**。
 此时必须计入 `skipped` 并给出显式警告后继续（C06-05 已裁决不阻断），**不得按字母回落到 `BW`**。

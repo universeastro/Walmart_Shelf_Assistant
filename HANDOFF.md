@@ -5290,3 +5290,105 @@ Codex 改了 `app.py` 与 `excel_mapper.ps1`，但 `TASKS.md` / `HANDOFF.md` **�
 - 本轮归档范围仅 README.md、TASKS.md、HANDOFF.md；按用户要求发布到 operations/main，未跟踪业务文件保持原状。
 
 ## 本轮写入结束 2026-09-19（T92）
+
+## 2026-09-21 BW 表头更名改动复核（Claude，T93）
+
+### 1. 用户指令原文
+
+> 「codex工作完成，请审查工作」
+
+### 2. 审查范围与开工基线
+
+Codex 本轮改动写入时间 `app.py` / `excel_mapper.ps1` / `verify_mapping.ps1` = 2026-09-21 **11:37:48**，
+`PROJECT.md` / `tests/verify_mainline_constants.ps1` = **11:39:08**。开工时记录 md5，**提交前复核逐字节未变**，
+期间工作区静止 22 分钟（12:01 检查，未见新写入）：
+
+| 文件 | md5 |
+|---|---|
+| `app.py` | `402cc19af9e4ed3a1f47e34af6496975` |
+| `excel_mapper.ps1` | `bc293db8278d6420e5426ed27d1364da` |
+| `PROJECT.md` | `a6c8d7ceb432bee9fae55af58e3d0d5e` |
+| `.claude/skills/verify-mapping/scripts/verify_mapping.ps1` | `63e27d47018d2be4b08219ed898ea423` |
+| `tests/verify_mainline_constants.ps1` | `ff702820f8680187833021e4cdbda43b` |
+
+`TASKS.md` / `HANDOFF.md` 开工时**均未被 Codex 改动**（时间戳仍为 2026-09-19 16:05）——沿用既有
+「Codex 先交码后补档」模式，本轮任务行与记录由复核方补。
+
+### 3. Codex 改了什么
+
+`VariantAttributeName2`（需求字母 `BW`）的定位口径：
+
+- 改前：`Leaf='Variant Attribute Names (+)'`、`Path='Variant Attribute Names (+)'`、`Occurrence=2`
+  ——即「同名叶子的第 2 个」。
+- 改后：`Leaf='Variant Attribute Names 1(+)'`、`Path=''`、`Occurrence=1`，并在解析为 `$null` 时**回落**到
+  `Find-MainlineConstantTargetColumn ... 'Variant Attribute Names (+)' 'Variant Attribute Names (+)' 2`。
+- `app.py` 的 `MAINLINE_CONSTANT_FIELDS` 界面标签随之改为
+  `VariantAttributeName1 = "Variant Attribute Names (+)"`、`VariantAttributeName2 = "Variant Attribute Names 1(+)"`
+  （改前为 `"...(+) 1"` / `"...(+) 2"`）。**这是用户可见的界面文案变化。**
+- `PROJECT.md` 同步三处；`.claude/skills/verify-mapping/scripts/verify_mapping.ps1` **仅加 2 行注释，无契约改动**。
+
+### 4. 独立证据（复核方自跑，不复用 Codex 自测断言）
+
+- **真实模板实测（COM，工作表 `Product Content And Site Exp`）**：
+  - `文件/01/B模板02.xlsx`：`BV4` = `BW4` = `Variant Attribute Names (+)`，**逐字符相同**；
+    其 `BU4`=`Variant Group ID`、`BX4`=`Is Primary Variant`、`BY4`=`Swatch Variant Attribute`。
+  - `文件/01/B模板01.xlsx`：`BV4`=`Product is or Contains a Chemical, Aerosol or Pesticide?`、
+    `BW4`=`Product is or Contains this Battery Type` —— 与主线语义**完全不同的列**（字母错位风险的来源）。
+  - **结论：仓库内没有任何模板含 `Variant Attribute Names 1(+)`。** 该新主路径只有合成模板能触发。
+- **自写端到端探针**（哨兵 `ZZ-VARIANT-A` / `ZZ-VARIANT-B`，刻意区别于 Codex 自测的 `color`/`size`；
+  22 个常量全量传入，`-Profile Mainline -RowMode All -OutputMode Replace`）：
+  - ① 真实 `B模板02` → `BV=ZZ-VARIANT-A`、`BW=ZZ-VARIANT-B`，`skipped=0`；
+  - ② 用 COM 把 `BW4` 改名为 `Variant Attribute Names 1(+)` 的合成模板 → 同样 `BV`/`BW` 各就各位，`skipped=0`；
+  - ③ `B模板01` → `BW` 恰好 1 条 `skipped` + 1 条 `warning`，**扫 1..120 列确认 `BW` 哨兵未落到任何列**，
+    variant-1 哨兵只落 `BN`（`B模板01` 的第一个同名列）。
+  - **三种情形 ALL PASS。**
+- `tests/verify_mapping.ps1`（`A_sample` → `文件/01/B模板01.xlsx`）：**match=12 mismatch=0 EXIT=0**。
+- `tests/verify_mainline_constants.ps1`：**EXIT=0**（含 Codex 新增的 `corrected-headers=true`）。
+- `tests/verify_multirow.ps1 -Rows 372`：**4464 格全中 EXIT=0**；`-Rows 5 -BlankAt 3`：**EXIT=0**。
+- `tests/probe_b01_letter_guard.py`：**11/11**（含 C06-05、字母错位防护、未解析常量不误写）。
+- 界面侧（`app.py` 标签有改动，故必跑）：`test_ui_layout.py` **Ran 47 OK**、`measure_ui_budget.py` **PASS**、
+  `probe_ui_tier_a.py` **38/38**、`probe_c10_startup_view.py` **16/16**。
+- 格式保留：`tests/compare_ooxml.py` **EXIT=0**（部件 59/59、无增无缺、公式 0/0；
+  条件格式 sqref 覆盖 OK，规则数 56→43 为**已知的相邻列规则合并**，非缺陷）。
+
+**判定：对现有两个模板的行为完全不变（无回归），改动本身经独立证据成立。**
+
+### 5. ⚠ 唯一未决项：需求文档自身对 `BW` 表头名不一致（待用户裁决）
+
+`文件/优化/项目功能优化01.docx` 的 docProps 为 **created `2026-09-16T02:10:00Z`、
+modified `2026-09-21T03:28:05Z`**（即今日本地 11:28，恰在 Codex 写盘 11:37 之前 9 分钟），
+说明用户今日改过该文档。但该文件**两段对 `BW` 的写法不一致**：
+
+- 第一段（**界面字段清单**，原文「这些列需要填写的内容由用户先自行在方案主线01界面填写数据」）逐字：
+  > `BW列标题Variant Attribute Names (+)(字段标题名)`
+
+- 第二段（**写入清单**，原文「运行app填充时时A模板每向B模板填写一行数据，B模板…这些列各自填写一行数据」）逐字：
+  > `BV列标题Variant Attribute Names (+)(字段标题名)、BW列标题Variant Attribute Names 1(+)(字段标题名)`
+
+Codex 采用了**第二段**的写法，并据此把**界面标签**也改成 `1(+)`。
+但第二段是「写入清单」，第一段才是「界面清单」，两者对同一列给出了不同名字。
+该 docx 无修订痕迹（`w:ins`/`w:del` 均不存在）、仓库内亦无副本，
+**故无法从仓库自证今日改的是哪一段**；`PROJECT.md` 的「需求原文要点」在 09-16 记录时已把两段合并成一段，
+其改前文本为 `BW 列标题 Variant Attribute Names (+)`，也不足以区分。
+
+**须用户裁决：界面「BW」一栏应显示 `Variant Attribute Names (+)` 还是 `Variant Attribute Names 1(+)`。**
+产品代码已按后者实现且两种模板都不出错，故本项**不阻断本轮归档**。
+
+### 6. 非阻断发现
+
+1. **摘要口径不一致**：`B模板02` 上 `BW` 的 `targetField` 报 `variant attribute names (+)`（走回落路径，
+   取模板实际叶子），而 `B模板01` 上 `skipped` 报 `BW / Variant Attribute Names 1(+)`（取定义叶子）。
+   同一个键在两种模板上以两个名字出现，人读摘要时易困惑。
+2. **`dist/` 未含本轮改动**：`dist/WalmartShelfAssistant/_internal/excel_mapper.ps1` 仍是 2026-09-19 15:57
+   的旧构建（内含改前定义），且 `dist/` 已被 gitignore、未入库。**对外交付前必须重建**（同 `T81`/`T83`）。
+3. `.claude/skills/verify-mapping/scripts/verify_mapping.ps1` 无 UTF-8 BOM —— 经 `git show HEAD:` 比对为
+   **既有状态**，非本轮引入，勿计为回归。
+4. `PROJECT.md` 的 C06-05 原文仍表述为「`BW`（第 2 个 `Variant Attribute Names (+)`）」，
+   与新增的「优先匹配修正标题」并存；二者靠回落路径自洽，但措辞未统一。
+
+### 7. 处置
+
+哈希复核通过（五文件与基线逐字节一致）→ 已按流程显式 `git add` 五个改动文件 + `TASKS.md` + `HANDOFF.md`
+并推送 `operations/main`。**未改产品代码**，未触碰用户未跟踪的 `文件/优化/`。
+
+## 本轮写入结束 2026-09-21（T93）
