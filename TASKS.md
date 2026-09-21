@@ -4,10 +4,17 @@
 
 | 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
 |---|---|---|---|---|
-| T93 | Claude | **已完成（独立复核通过，含 1 项待用户裁决）** | 只读实现与回归；`TASKS.md`、`HANDOFF.md` | 独立复核 Codex 2026-09-21 11:37–11:39 的本轮改动（`app.py`、`excel_mapper.ps1`、`PROJECT.md`、`tests/verify_mainline_constants.ps1`、`.claude/skills/verify-mapping/scripts/verify_mapping.ps1`）。**未改产品代码。** Codex 把主线常量 `VariantAttributeName2`（`BW`）由「同名叶子第 2 个」改为按新标题 `Variant Attribute Names 1(+)` 优先定位、失败回落旧模板第 2 个同名列，`app.py` 的界面标签随之改动。**独立证据**：真实模板 COM 实测 `B模板02` 的 `BV4`=`BW4`=`Variant Attribute Names (+)`（逐字符相同）、`B模板01` 的 `BV`/`BW` 是「Chemical/Aerosol/Pesticide?」「Battery Type」完全不同的列；自写端到端探针（哨兵 `ZZ-VARIANT-A`/`-B`，区别于 Codex 自测的 `color`/`size`）三种情形全 PASS —— 真实 `B模板02` 各就各位、改名后的合成模板同样各就各位、`B模板01` 恰好 1 条 `skipped`+1 条 `warning` 且 **BW 哨兵未落到任何列**。另有 `verify_mapping.ps1` 12/12、`verify_mainline_constants.ps1` EXIT=0、`-Rows 372` 4464 格全中、`probe_b01_letter_guard.py` 11/11、UI 四脚本全过、`compare_ooxml.py` EXIT=0。**对现有两个模板行为完全不变（无回归）。** ⚠ **唯一未决项**：`项目功能优化01.docx` 自身两段对 `BW` 表头写法不一致（第一段界面清单写 `Variant Attribute Names (+)`，第二段写入清单写 `Variant Attribute Names 1(+)`），Codex 采用第二段并据此改了**用户可见的界面标签**，而**仓库内无任何模板含该新名**——已提请用户裁决（原文见 `HANDOFF.md` 末节）。另记 2 项非阻断：摘要对 `BW` 报两种名字（`B模板02` 报 `variant attribute names (+)`、`B模板01` 报 `Variant Attribute Names 1(+)`）；`dist/WalmartShelfAssistant/_internal/` 仍是 2026-09-19 旧构建，**本轮改动未进包**。 |
+| T93 | Claude | **已完成（独立复核通过；原待裁决项已于 2026-09-21 裁决）** | 只读实现与回归；`TASKS.md`、`HANDOFF.md` | 独立复核 Codex 2026-09-21 11:37–11:39 的本轮改动（`app.py`、`excel_mapper.ps1`、`PROJECT.md`、`tests/verify_mainline_constants.ps1`、`.claude/skills/verify-mapping/scripts/verify_mapping.ps1`）。**未改产品代码。** Codex 把主线常量 `VariantAttributeName2`（`BW`）由「同名叶子第 2 个」改为按新标题 `Variant Attribute Names 1(+)` 优先定位、失败回落旧模板第 2 个同名列，`app.py` 的界面标签随之改动。**独立证据**：真实模板 COM 实测 `B模板02` 的 `BV4`=`BW4`=`Variant Attribute Names (+)`（逐字符相同）、`B模板01` 的 `BV`/`BW` 是「Chemical/Aerosol/Pesticide?」「Battery Type」完全不同的列；自写端到端探针（哨兵 `ZZ-VARIANT-A`/`-B`，区别于 Codex 自测的 `color`/`size`）三种情形全 PASS —— 真实 `B模板02` 各就各位、改名后的合成模板同样各就各位、`B模板01` 恰好 1 条 `skipped`+1 条 `warning` 且 **BW 哨兵未落到任何列**。另有 `verify_mapping.ps1` 12/12、`verify_mainline_constants.ps1` EXIT=0、`-Rows 372` 4464 格全中、`probe_b01_letter_guard.py` 11/11、UI 四脚本全过、`compare_ooxml.py` EXIT=0。**对现有两个模板行为完全不变（无回归）。** ⚠ **唯一未决项**：`项目功能优化01.docx` 自身两段对 `BW` 表头写法不一致（第一段界面清单写 `Variant Attribute Names (+)`，第二段写入清单写 `Variant Attribute Names 1(+)`），Codex 采用第二段并据此改了**用户可见的界面标签**，而**仓库内无任何模板含该新名**——**已提请并获裁决（2026-09-21）**：正确名是 `Variant Attribute Names 1(+)`，`(+)` 系**人为失误**产物，故 Codex 改动方向正确、**不得改回 `(+)`**（问答原文见 `HANDOFF.md` 末节）。另记 2 项非阻断：摘要对 `BW` 报两种名字（`B模板02` 报 `variant attribute names (+)`、`B模板01` 报 `Variant Attribute Names 1(+)`）；`dist/WalmartShelfAssistant/_internal/` 仍是 2026-09-19 旧构建，**本轮改动未进包**。 |
 
 本轮为**只读复核**：未修 Codex 代码（修是 Codex 的职责），仅追加本行与 `HANDOFF.md` 末节记录。
 提交前按流程复核哈希，五个文件与开工基线**逐字节一致**（工作区静止 22 分钟），故已归档并推送上游。
+
+**2026-09-21 12:07 新发现（未复核、未提交）**：工作区出现**另一轮进行中**的改动——`app.py`、`excel_mapper.ps1`
+与 13 个 `tests/` 脚本的**界面显示名批量改名**（`主线 01`→`上架选品信息`、`支线 02`→`自定义SKU`、
+`支线 03`→`代入价格计算`、`支线 04`→`上架价格信息`、`支线 05`→`填充物流信息`）。初查：`excel_mapper.ps1`
+的 21 处改动全是**面向用户的提示文案**（`throw`/`warnings`/`skipped`/`$stage`/`source`），写入逻辑与英文
+profile 码未动；`settings.json` 按英文码落盘（`app.py:688-713`），故旧设置不被改名打断。最新写入 12:05:07，
+距发现约 2 分钟，**疑 Codex 仍在写**，故未校验；文档侧旧名尚未同步。细节见 `HANDOFF.md` 末节 §4。
 
 ## T92：GitHub README 更新（2026-09-19）
 

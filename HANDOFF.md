@@ -5392,3 +5392,52 @@ Codex 采用了**第二段**的写法，并据此把**界面标签**也改成 `1
 并推送 `operations/main`。**未改产品代码**，未触碰用户未跟踪的 `文件/优化/`。
 
 ## 本轮写入结束 2026-09-21（T93）
+
+## 2026-09-21 用户裁决：界面「BW」栏显示名（承 T93，Claude 记录）
+
+### 1. 问答原文（逐字，勿改写）
+
+Claude 的提请（原文）：
+
+> 请裁决：界面「BW」那一栏该显示 `Variant Attribute Names (+)` 还是 `Variant Attribute Names 1(+)`？
+
+用户答复（2026-09-21 12:06 前后，原文）：
+
+> 请裁决：界面「BW」那一栏该显示 Variant Attribute Names (+) 还是 Variant Attribute Names 1(+)，BW正确的应是 BW列标题Variant Attribute Names 1(+)，但是因为人为失误，改为了 BW列标题Variant Attribute Names (+)
+
+### 2. 裁决结论
+
+**正确名是 `Variant Attribute Names 1(+)`。** 现存的 `Variant Attribute Names (+)` 是**人为失误**的产物。
+
+⇒ **Codex 在 T93 的改动方向正确**：`VariantAttributeName2` 的界面标签（`app.py` 的 `MAINLINE_CONSTANT_FIELDS`）与映射定义
+（`excel_mapper.ps1` 的主线常量表）**保持 `1(+)`，不得改回 `(+)`**。
+⇒ `文件/优化/项目功能优化01.docx` 第一段（**界面字段清单**）写的 `(+)` 是**错的那一段**；第二段（**写入清单**）的 `1(+)` 才是正确名。
+（这解释了 T93 记录的两段分歧——不是需求变更，是一处笔误。）
+⇒ 仓库内两个真实模板的 `BW4` **仍是 `(+)`**，该值本身即失误结果。T93 的回落路径（找不到 `1(+)` 时退回同名叶子第 2 个）
+正是覆盖这一现状，故**当前对两个模板的行为既不改也正确**；一旦模板 `BW4` 被订正为 `1(+)`，走的是新增的主路径。
+两条路径均已于 T93 实测「BV/BW 各自就位、BW 哨兵不落错列」。
+
+### 3. 由此需订正的措辞（留待 Codex 落实，本次未改产品代码/文档正文）
+
+- 本文件 T93 节 §5「须用户裁决」项**已裁决，不再是未决项**。
+- `PROJECT.md` 的「需求原文要点」把两段清单**合并成了一段**，恰好掩盖了这处分歧：应写明 BW 正确名为
+  `Variant Attribute Names 1(+)`，`(+)` 为已知失误残留，而模板订正前依赖 T93 的回落路径。
+- `PROJECT.md` C06-05 的「`BW`（第 2 个同名列）」措辞同样应改为「优先 `1(+)`，回落第 2 个同名列」。
+
+### 4. 记录本条时的工作区状态（供 Codex 交接；**未复核、未提交**）
+
+记录本条时（12:07）工作区另有一轮**进行中的改动**：`app.py`、`excel_mapper.ps1` 与 13 个 `tests/` 脚本的
+**界面显示名批量改名**——`主线 01`→`上架选品信息`、`支线 02`→`自定义SKU`、`支线 03`→`代入价格计算`、
+`支线 04`→`上架价格信息`、`支线 05`→`填充物流信息`（`make_req02_fixture.ps1` 等未受影响）。
+
+- 命名上：`excel_mapper.ps1` 的 21 处改动**全是面向用户的提示文案**（`throw` / `warnings` / `skipped` / `$stage` / `source`），
+  **`-Profile` 的英文码（`Mainline`/`Req02`…`Req05`）与所有写入逻辑未动**。
+- 兼容性初查（**未经完整校验**）：`settings.json` 由 `PROFILE_LABELS[label]` 取**英文 profile 码**做键落盘
+  （`app.py:688-713`），故旧设置不会被这次改名打断。
+- 最新写入 `excel_mapper.ps1` 12:05:07，距记录时仅约 2 分钟，**Codex 很可能仍在写**，故 Claude **未校验、未提交**；
+  文档（`README.md`/`PROJECT.md`/`AGENTS.md`/`HANDOFF.md` 共约 200 处旧名）**尚未同步**，符合「先交码后补档」。
+- 复核须等 Codex 停笔后进行，且**必须用改名后的期望值重跑 UI 四脚本**（`test_ui_layout`、`measure_ui_budget`、
+  `probe_ui_tier_a`、`probe_c10_startup_view`）与 `verify_path_settings`/`test_path_settings`/`test_path_memories`——
+  这些脚本本轮**已被 Codex 一并改动**，需确认改动只是期望值跟随，而非把断言改松。
+
+## 本轮写入结束 2026-09-21（T93 收尾：用户裁决已落）
