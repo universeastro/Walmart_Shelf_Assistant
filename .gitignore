@@ -26,6 +26,8 @@ htmlcov/
 # 不入库以免与脚本里的参数漂移；同时避免它出现在 git status 里干扰定时轮询。
 /build/
 /dist/
+/build-win7/
+/releases/
 *.spec
 *.manifest
 

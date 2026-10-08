@@ -1468,6 +1468,14 @@ class ShelfAssistant(tk.Tk):
     def run_mapping(self):
         if self.running:
             return
+        # Explorer's "Copy as path" includes quotes; the file picker does not.
+        # Normalize the actual bound variables before saving or validating them.
+        for variable in self._path_vars.values():
+            value = variable.get().strip()
+            if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+                value = value[1:-1].strip()
+            if value != variable.get():
+                variable.set(value)
         if self._active_profile_label == "填充物流信息":
             for variable in self._profile_req05_vars["填充物流信息"].values():
                 variable.set(variable.get().strip())
@@ -1478,8 +1486,31 @@ class ShelfAssistant(tk.Tk):
         source = Path(self.source_var.get().strip())
         target = Path(self.target_var.get().strip())
         output = Path(self.output_var.get().strip())
-        if not source.is_file() or not target.is_file():
-            MessageDialog.showwarning("缺少文件", "请选择有效的文件 A 和文件 B。", parent=self)
+        invalid_inputs = []
+        for label, path, variable in (
+            ("文件 A（源数据）", source, self.source_var),
+            ("文件 B（目标文件）", target, self.target_var),
+        ):
+            try:
+                if not variable.get():
+                    reason = "未填写路径"
+                elif path.is_file():
+                    continue
+                elif path.is_dir():
+                    reason = "该路径是文件夹，请填写完整文件名和扩展名"
+                elif not path.parent.is_dir():
+                    reason = "所在文件夹不存在或无法访问"
+                else:
+                    reason = "该文件不存在或无法访问，请核对文件名和扩展名"
+            except (OSError, ValueError) as exc:
+                reason = f"无法检查路径：{exc}"
+            # repr exposes invisible characters while keeping Chinese readable.
+            invalid_inputs.append(f"{label}：{reason}\n输入路径：{variable.get()!r}")
+        if invalid_inputs:
+            detail = "\n\n".join(invalid_inputs)
+            self._show_active_detail("log", persist=False)
+            self._write_log("路径校验失败：\n" + detail)
+            MessageDialog.showwarning("缺少文件", detail, parent=self)
             return
         if not self.output_var.get().strip():
             MessageDialog.showwarning("缺少输出路径", "请选择输出文件路径。", parent=self)

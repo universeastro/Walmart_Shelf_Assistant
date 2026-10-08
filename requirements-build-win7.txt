@@ -1,0 +1,9 @@
+# Python 3.8.10 x64; keep the legacy build separate from requirements-build.txt.
+pyinstaller==5.13.2
+pyinstaller-hooks-contrib==2023.8
+setuptools==69.5.1
+altgraph==0.17.4
+pefile==2023.2.7
+pywin32-ctypes==0.2.2
+packaging==24.0
+-r requirements.txt

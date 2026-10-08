@@ -1,5 +1,11 @@
 # 任务清单
 
+## 当前工作：T97 Win7 兼容包与路径输入校验（2026-10-08 归档）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T97 | Claude（复核归档） | 已完成（独立复核通过） | `app.py`、`README.md`、`.gitignore`、`build-win7.ps1`、`check-win7.ps1`、`check-win7.cmd`、`requirements-build-win7.txt`、`docs/WIN7.md`、`tests/test_manual_paths.py`、`TASKS.md`、`HANDOFF.md` | 复核并归档 2026-09-21~09-23 工作区改动：新增 Win7 SP1 x64 专用打包链（Python 3.8.10 + PyInstaller 5.13.2，产物与普通版 `dist/` 分开，`.gitignore` 忽略 `/build-win7/`、`/releases/`）；`app.py` 在 `run_mapping` 前剥离「复制为路径」带来的前后引号，并把 A/B 路径校验细分为「未填写 / 是文件夹 / 上级目录不存在 / 文件不存在」四类，用 `repr` 暴露不可见字符。 |
+
 ## 当前工作：T96 T95 独立复核收尾（2026-09-21）
 
 | 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |

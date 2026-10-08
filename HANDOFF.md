@@ -5592,3 +5592,39 @@ Claude 自己编辑的 `tests/verify_mainline_constants.ps1` 与 `PROJECT.md` �
 - T95 上一节“未提交或推送”是当轮结束时状态；后续已由 Claude 归档为 `eeb600f`。本轮开工时本地 main 与已知 operations/main 引用一致（未执行远端刷新）。
 - 本轮核对本地 dist 内 mapper 与源码 SHA-256 一致；未改产品代码、工作簿、配置和构建产物。仅文档修改，检查 diff 与空白，不重复运行已通过且未受影响的 Excel 回归。
 - 本轮未更新桌面安装版、外部便携包或 RAR，未提交或推送；用户未跟踪的 `文件/优化/` 保持原状。
+
+## 2026-10-08 T97：Win7 SP1 兼容包与路径输入校验（工作区既有改动，Claude 独立复核归档）
+
+- 归档基线 `d70ef23`。本批改动写入时间为 2026-09-21 20:19~20:25 与 2026-09-23 11:59，
+  仓库内**没有对应的 TASKS 任务行，也没有 HANDOFF 记录**，来源无法自证；
+  本轮按「工作区未归档改动」如实记述，**不代为归属作者**。
+  开工（2026-09-28 10:35）与提交前（2026-10-08 09:23）两次哈希逐字节一致，
+  期间工作区无任何写入，故 09-28 的复核结论对当前字节仍然有效。
+- 改动内容：
+  - `build-win7.ps1`：以 Python 3.8.10 x64 + PyInstaller 5.13.2 构建 Win7 兼容包，产出
+    `releases/win7-x64/WalmartShelfAssistant/` 与 `releases/WalmartShelfAssistant-Win7-x64.zip`；
+    `--distpath`/`--workpath`/`--specpath` 与普通版 `dist/`、`build/` 完全分开，
+    **不清理也不覆盖 dist**。构建后断言 6 个必需文件存在，并把 `docs/WIN7.md` 复制为包内 `WIN7-README.txt`。
+  - `check-win7.ps1` / `check-win7.cmd`：目标机环境自检（系统位数、UCRT、PowerShell ≥5.1、Excel COM 注册）。
+    正文有意保持 PowerShell 2.0 兼容（Win7 自带版本），不依赖 5.1 语法。
+  - `requirements-build-win7.txt`、`docs/WIN7.md`：旧系统依赖与使用/重建说明，
+    并明确写出「未在 Win7 实机测试，需目标机验收后才能用于正式任务」。
+  - `.gitignore`：新增 `/build-win7/`、`/releases/`，打包产物不入库。
+  - `README.md`：运行前提拆成「普通版 Win10/11 64 位」与「Win7 SP1 专用包」两句，并链接 `docs/WIN7.md`。
+  - `app.py`：`run_mapping` 入口先把当前方案的路径变量统一 `strip()` 并剥掉成对的前后双引号
+    （资源管理器「复制为路径」会带引号，文件选择器不会），且该归一化发生在**任何保存与校验之前**；
+    A/B 路径校验由单一「缺少文件」改为逐项分类报错——未填写 / 是文件夹 / 上级目录不存在 /
+    文件不存在，并用 `repr` 打印原始输入以暴露不可见字符（如零宽空格）；失败时同时写进处理记录面板。
+  - `tests/test_manual_paths.py`：3 项新用例——五个方案下「带引号 + 前后空格」的输入都能走到真实路径、
+    不可见字符与文件夹/上级目录缺失分别报对文件与原因。用 `ShelfAssistant(settings_path=...)` 注入临时配置，不碰用户真实设置。
+- Claude 独立复核（2026-09-28 实跑，2026-10-08 提交前确认字节未变）：
+  - 六模块 unittest（`test_path_memories`/`test_ui_layout`/`test_path_settings`/`verify_path_settings`/
+    `verify_ui_integration`/`test_message_dialog`）**加**新增的 `test_manual_paths`：
+    **Ran 99 tests … OK**，114.310s，退出码 0（T96 基线 96，本轮 +3）。含真实 GUI→Excel 集成。
+  - 本机实跑 `check-win7.ps1`：退出码 0，正确报出 Windows 10.0.19045 / 64 位 / UCRT 存在 /
+    PowerShell 5.1.19041 / Excel COM 已注册，末行 `RESULT: basic checks passed.`。
+  - `build-win7.ps1`、`check-win7.ps1` 语法解析 0 错误；两个新增 `.ps1` 均带 UTF-8 BOM（AGENTS 硬性约束 2）。
+  - 未覆盖（如实记录）：**未在 Windows 7 实机验证**（本机为 Win10）；
+    本轮**未重建** Win7 包，只核对语法与自检脚本，`releases/` 内产物仍是 2026-09-21 构建，
+    其中 `excel_mapper.ps1` 滞后于当前源码；`文件/优化/` 为用户未跟踪资料，保持原状未动。
+  - 本批未改动 `excel_mapper.ps1`，映射契约不受影响。

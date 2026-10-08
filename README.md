@@ -4,7 +4,7 @@
 
 通过 **Microsoft Excel COM** 读写工作簿，在模板副本中填充数据，原始 A/B 文件不被覆盖。适合需要重复处理商品、价格与物流模板的工作流程。
 
-> **运行前提：Windows + Microsoft Excel。** 打包版无需安装 Python；仅安装 WPS 不能满足映射引擎的运行要求。当前打包产物为 Windows x64，其他架构及不同 Office 环境未完成验证。
+> **运行前提：普通打包版需要 Windows 10/11 64 位 + Microsoft Excel + PowerShell 5.1。** 打包版无需安装 Python；仅安装 WPS 不能满足映射引擎的运行要求。Windows 7 SP1 64 位需使用[单独的旧系统兼容包](docs/WIN7.md)，仍需目标电脑实测；其他架构及不同 Office 环境未完成验证。
 
 ## 功能概览
 
