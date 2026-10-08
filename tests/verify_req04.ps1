@@ -211,7 +211,11 @@ try {
             $cell = $firstWs.Range("${column}${row}")
             try {
                 Assert-True ([int]$cell.HorizontalAlignment -eq 1) "首次 ${column}${row} 未使用常规对齐。"
-                Assert-True ([string]$cell.NumberFormat -eq '0.00_);[红色](0.00)') "首次 ${column}${row} 未使用模板数值格式。"
+                $referenceFormatCell = $templateWs.Range('AN7')
+                try {
+                    Assert-True ([string]$cell.NumberFormatLocal -eq [string]$referenceFormatCell.NumberFormatLocal) "首次 ${column}${row} 未使用模板数值格式。"
+                }
+                finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($referenceFormatCell) }
             }
             finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
         }
@@ -441,6 +445,7 @@ try {
 
     $testStage = '拒绝型边界验证'
     foreach ($negative in @(
+        @{ Label = '误选选品表'; Source = (Join-Path $root 'tests/fixtures/A_sample.xls'); Target = $TargetPath; Output = (Join-Path $tempRoot 'wrong-source.xlsx'); RowMode = 'Visible'; Pattern = '请选择“代入价格计算”生成的价格计算结果文件' },
         @{ Label = '重复 SKU'; Source = $duplicateSource; Target = $TargetPath; Output = (Join-Path $tempRoot 'duplicate.xlsx'); RowMode = 'Visible'; Pattern = '重复 SKU' },
         @{ Label = '无法匹配 SKU'; Source = $unmatchedSource; Target = $TargetPath; Output = (Join-Path $tempRoot 'unmatched.xlsx'); RowMode = 'Visible'; Pattern = '未找到匹配项' },
         @{ Label = '缺失 SKU'; Source = $missingSkuSource; Target = $TargetPath; Output = (Join-Path $tempRoot 'missing.xlsx'); RowMode = 'Visible'; Pattern = 'SKU 为空' },

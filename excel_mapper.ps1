@@ -1038,6 +1038,16 @@ try {
     $applicationOptimized = $true
     $stage = '读取文件 A'
     $sourceWb = $excel.Workbooks.Open((Resolve-Path -LiteralPath $SourcePath).Path, 0, $true)
+    if ($Profile -eq 'Req04') {
+        $sourceSheetNames = @(foreach ($sheet in $sourceWb.Worksheets) {
+            try { [string]$sheet.Name }
+            finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sheet) }
+        })
+        $missingSheets = @('导入 单位转换', '价格' | Where-Object { $_ -notin $sourceSheetNames })
+        if ($missingSheets.Count -gt 0) {
+            throw ('上架价格信息的文件 A 缺少工作表：{0}。请选择“代入价格计算”生成的价格计算结果文件。当前文件：{1}；包含工作表：{2}。' -f ($missingSheets -join '、'), [IO.Path]::GetFileName($SourcePath), ($sourceSheetNames -join '、'))
+        }
+    }
     # Work only on a private copy. Replace starts from B; AppendExisting starts
     # from the selected output so its current rows and workbook features survive.
     $baseTargetPath = if ($OutputMode -eq 'AppendExisting') { $resolvedOutput } else { (Resolve-Path -LiteralPath $TargetPath).Path }
@@ -1340,6 +1350,24 @@ try {
         Assert-WriteRegion $targetWs $req04UnitMappings $writeStart $dataRows.Count
         $stage = '写入上架价格信息数据'
         if ($dataRows.Count -gt 0) {
+            # Format tokens vary across Excel installations. Read the format from the
+            # template and apply it through NumberFormatLocal so the mapper also
+            # works with non-Chinese Excel installations.
+            $req04FormatCell = $null
+            $req04NumberFormatLocal = $null
+            try {
+                $req04FormatMapping = @($resolvedMappings | Where-Object { $_.Definition.Key -eq 'Length' })[0]
+                $req04FormatCell = $targetWs.Cells.Item($targetInfo.DataStart, $req04FormatMapping.Target.Column)
+                $req04NumberFormatLocal = [string]$req04FormatCell.NumberFormatLocal
+                if ([string]::IsNullOrWhiteSpace($req04NumberFormatLocal)) {
+                    throw '模板中未找到有效的 Req04 数值格式。'
+                }
+            }
+            finally {
+                if ($null -ne $req04FormatCell) {
+                    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($req04FormatCell)
+                }
+            }
             foreach ($mapping in $resolvedMappings) {
                 $block = New-Object 'object[,]' $dataRows.Count, 1
                 for ($index = 0; $index -lt $dataRows.Count; $index++) {
@@ -1360,9 +1388,9 @@ try {
                     $range.Value2 = $block
                     $range.HorizontalAlignment = 1
                     # Match the numeric format already used by the template's
-                    # dimension/weight cells so WPS classifies it as “数值”,
-                    # rather than as a custom 0.00 format.
-                    $range.NumberFormat = '0.00_);[红色](0.00)'
+                    # dimension/weight cells. NumberFormatLocal avoids failures
+                    # when the Excel UI language is not Chinese.
+                    $range.NumberFormatLocal = $req04NumberFormatLocal
                 }
                 finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
             }

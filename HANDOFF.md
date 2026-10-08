@@ -5628,3 +5628,52 @@ Claude 自己编辑的 `tests/verify_mainline_constants.ps1` 与 `PROJECT.md` �
     本轮**未重建** Win7 包，只核对语法与自检脚本，`releases/` 内产物仍是 2026-09-21 构建，
     其中 `excel_mapper.ps1` 滞后于当前源码；`文件/优化/` 为用户未跟踪资料，保持原状未动。
   - 本批未改动 `excel_mapper.ps1`，映射契约不受影响。
+
+## 2026-10-08 T98：上架价格信息 文件 A 工作表校验 + 数值格式改按模板读取（Codex 2026-09-28 改动，Claude 独立复核归档）
+
+- 归档基线 `d70ef23`（T97 已先行归档为 `5a3ae8a`）。本批仅 `excel_mapper.ps1`（+32−2）与
+  `tests/verify_req04.ps1`（+6−1），写入时间 2026-09-28 10:24:13 / 10:26:05，仓库内无对应
+  TASKS 任务行或 HANDOFF 记录。开工（09-28 10:35）与提交前（10-08 09:30）两次哈希逐字节一致：
+  `4a1df10fe2052ef140db4bb5837627f5` / `9516d341393900ed944bb4c1b2cd232d`。
+- 改动内容（两处都只在 `-Profile Req04` 分支内）：
+  1. **文件 A 工作表校验**：打开文件 A 后、复制文件 B 之前，遍历工作表名并与
+     `@('导入 单位转换','价格')` 求差集，缺失即 `throw`，消息点名缺失工作表、当前文件名与实际包含的工作表。
+     该检查与后续 `$sourceWb.Worksheets.Item(...)` 的接受集合等价，只是在写入前给出可读错误，
+     不引入新的拒绝场景。
+  2. **数值格式不再硬编码**：原先把 `'0.00_);[红色](0.00)'` 写死赋给 `$range.NumberFormat`；
+     现改为读 `$targetWs.Cells.Item($targetInfo.DataStart, Length 目标列).NumberFormatLocal`，
+     空白则 `throw '模板中未找到有效的 Req04 数值格式。'`，否则在写入循环里用
+     `NumberFormatLocal` 赋给每个 Req04 映射列。读取发生在写入循环之前，故取到的是模板原始格式；
+     动机是 `NumberFormatLocal` 随 Excel 界面语言变化，硬编码 token 在非中文 Excel 上不可用。
+- Claude 独立复核（2026-09-28 实跑，2026-10-08 提交前确认字节未变）：
+  - `tests/verify_req04.ps1`：**EXIT=0**，`realRows=306`、`visibleFixtureRows=305`、`allFixtureRows=306`、
+    `firstStart=13`、`appendStart=322`、`hiddenEdge=2`、`warningsEdge=2`、`reorderedJoin=true`、
+    `hiddenConsistencyCases=4`、**`negativeCases=6`**（较改动前 +1，即新增的「误选选品表」负例）、
+    `errorValueRejected=true`。该脚本内含 `compare_ooxml.py` 比对与原始 A/B 哈希不变断言（第 474-477 行），
+    故「格式保留」与「测试不写模板」两条一并有据；格式断言按 AGENTS 要求另比对对齐与样式签名。
+  - **自写独立探针（Python + win32com，与 Codex 的 PowerShell 测试路径不同）**：
+    - 模板 `文件/04/B模板.xlsx` 的 `Product Content And Site Exp`：第 6 行为字段说明行，**`DataStart=7`**；
+      第 7~9 行是模板自带记录（D 列有 SKU），故 `existingLastRow=9 → writeStart=9+4=13`。
+      `AN7` 的 `NumberFormatLocal='0.00_);[红色](0.00)'`、中性 `NumberFormat='0.00_);[Red](0.00)'`。
+      **映射器读的正是 `AN7`，与 `tests/verify_req04.ps1` 新断言的参照格一致**，不是巧合命中。
+    - 跑真实 A（`文件/04/A模板.xls`）：`success=true`、`rowsRead=306`、`rowsWritten=306`、`writeStartRow=13`；
+      `Length` 经**表头**解析到 `AN`（`targetMethod=header`，未回落列字母）；
+      输出 `AN13/AN318/AT13/K13/J13/CR13` 的格式与模板 `AN7` 逐一相等，且是数值格式非「常规」，
+      与改动前行为等价。
+    - 负例：以 `tests/fixtures/A_sample.xls` 作 Req04 的 A，退出码 1、`success=false`，
+      消息点名「导入 单位转换」「价格」两个缺失工作表并列出实际工作表（`Sheet0`），且**未产生输出文件**。
+    - 主线回归：`verify_mapping.ps1` **12/12**、EXIT=0；`verify_multirow.ps1 -Rows 372`（4464 格）
+      与 `-Rows 5 -BlankAt 3`（48 格）均 PASS、EXIT=0。
+- 已知取舍 / 未覆盖（如实记录）：
+  - **数值格式改为「跟随模板 DataStart 行」后，模板该行为空时会写成「常规」。**
+    已实测复现：把模板第 7~19 行 `ClearContents`+`ClearFormats` 后跑 Req04（`writeStartRow=7`），
+    输出 `AN7/AN8/AN308` 格式为「常规」，值显示全精度（`19.68503937007874`）；
+    而旧硬编码实现此时仍会写 `0.00_);[红色](0.00)`。随包模板（第 7~9 行有自带记录）与
+    「继续写入现有输出」路径都取得到格式，**日常流程不受影响**；上述空数据区模板属未覆盖场景。
+    若要收紧，可在读到「常规/空」时回落到原硬编码 token。
+  - **未在非中文版 Excel 上实机验证** `NumberFormatLocal` 的改进（本机为中文 Excel，`AN7` 的
+    `NumberFormatLocal` 与旧硬编码字符串恰好同形，故本机无法区分两者的差异）。这是本轮改动的动机，
+    但现有证据只支持「改为读模板 token 而非硬编码」这一事实本身。
+  - 未复跑 `verify_mainline_constants` / `verify_req02` / `verify_req03` / `verify_req05`
+    （改动只落在 Req04 分支，且主线映射 12/12 与多行回归已复跑）。
+  - `releases/`、`build-win7/`、`dist/` 未随本轮更新，仍滞后于源码。
