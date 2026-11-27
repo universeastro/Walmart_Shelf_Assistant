@@ -164,7 +164,7 @@ class UILayoutTests(unittest.TestCase):
         链页「输出文件」漏了这一步，于是同一个页面里四行橙框、最后一行灰框。
         这里做全页兜底：新增路径行只要忘了登记，样式就会是空串，直接红。
         """
-        allowed = {"TEntry", "Missing.TEntry"}
+        allowed = {"TEntry", "Missing.TEntry", "EanMissing.TEntry"}
         for profile in PROFILE_ORDER:
             self.window.profile_var.set(profile)
             self.window.update()
