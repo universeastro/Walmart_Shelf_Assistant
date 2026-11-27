@@ -7362,3 +7362,33 @@ T120 按用户要求让合并页 ① 单叫「文件 B（自定义SKU）」、�
 
 - `passthrough_mousewheel` 只用于**弹窗内内容不超高的普通分组**（req05_panel / req04_constants_panel），语义是「吞掉滚轮避免误滚到弹窗背后的主页面」；主页面内的行内常量面板必须用 `scroll_canvas=self.page_canvas`，不要再用 passthrough。
 - 新增可滚动区域时，滚动目标画布要同时绑：容器本身 + 内部 label + entry + 画布空白处，四个位置都覆盖才算「框内任意位置可滚」。
+
+---
+
+# T133 图标根治 + 滚轮坐标命中修复 + 全过程复测（2026-11-28）
+
+## 三项问题与根因
+
+1. **图标反复弹旧图标**：T108 已确认图标换成皮卡丘（`文件/照片/090900e6...jpg`），但当时 Pillow 生成的 `app_icon.ico/png` **从未 commit**；T131 误用 `git checkout -- assets/app_icon.*` 把工作区恢复成了 git 里的旧设计（蓝货架绿箭头），覆盖了 T108 的皮卡丘。本次重新从皮卡丘 jpg 生成多尺寸图标并 commit（`2e6b62f`），彻底根治。
+2. **「文件夹内 app 未更新」**：用户运行的是**桌面快捷方式 → `%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`（Sep 21 旧版）**，不是 `dist\`。旧安装目录无 `excel_ean.ps1`、图标旧。已重跑 `install.ps1` 把最新版装进本地目录。
+3. **滚轮坐标命中缺陷**：`_global_mousewheel` 原优先用 `event.widget`（Tk 把滚轮发给焦点控件而非鼠标下控件），导致「焦点在滚动区外、鼠标在框内」场景失效。改为优先 `winfo_containing(x_root, y_root)` 命中鼠标下控件，`event.widget` 仅回退（`19aef91`）。
+
+## 代码质量审查（Explore 子代理）
+
+唯一真实缺陷 = `_global_mousewheel` 命中目标选反（已修）。其余核实安全：bind_all 不翻倍（控件级 break 拦截）、winfo_containing 销毁安全、`_is_descendant` 无死循环、EAN fillColor 兼容、APP_DIR frozen/源码两态正确。
+
+## 全过程测试结果
+
+| 项 | 结果 |
+|---|---|
+| 单元测试 | 157/157 |
+| 性能契约 3000/5000 行 | 12/12 + 20/20 |
+| 超载抗压（完整） | 39/39（探针 [B] EAN 断言从「删除」改为「颜色填充」语义，修复 4 项 FAIL） |
+| 黑箱边界 | 45/45 |
+| 输出功能（5 方案 + EAN） | 全 PASS（含 EAN 红→黄相邻不同色） |
+| GUI 集成 + 滚轮探针 | 8/8 + 7/7 |
+
+## 关键教训
+
+- **图标/二进制资源改了一定要 commit**，否则后续 `git checkout` 会把未提交的改动覆盖掉（T108→T131 图标回退的根因）。
+- 用户报「app 未更新」时，先查**桌面快捷方式指向的安装目录**（`%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`），而不是只看 `dist\`。
