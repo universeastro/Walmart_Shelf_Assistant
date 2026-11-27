@@ -1404,13 +1404,17 @@ class ShelfAssistant(tk.Tk):
         """
         if not event.delta:
             return None
-        # 优先看事件自身携带的控件，缺失时用屏幕坐标命中。
-        target = getattr(event, "widget", None)
+        # Tk 在 Windows 上把滚轮事件发给焦点控件（event.widget 是焦点控件，不是
+        # 鼠标下的控件），所以必须先按鼠标实际屏幕坐标命中它悬停的控件，否则
+        # 「焦点在滚动区外、鼠标在框内」这一目标场景会被 event.widget 误导而放行。
+        target = None
         try:
-            if target is None or not target.winfo_exists():
-                target = self.winfo_containing(event.x_root, event.y_root)
+            target = self.winfo_containing(event.x_root, event.y_root)
         except (tk.TclError, AttributeError):
             target = None
+        # 坐标命中失败（例如合成事件、坐标越界）时，退回事件自身携带的控件。
+        if target is None:
+            target = getattr(event, "widget", None)
 
         step = -1 if event.delta > 0 else 1
         # 常量弹窗的三块画布：内容超高时滚动它们自己。

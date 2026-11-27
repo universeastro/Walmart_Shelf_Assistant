@@ -48,6 +48,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MAPPER = ROOT / "excel_mapper.ps1"
 EAN_MAPPER = ROOT / "excel_ean.ps1"
 XL_UP = -4162
+XL_NONE = -4142
 
 POWERSHELL = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
 
@@ -313,15 +314,27 @@ def case_b_ean(excel, tmp: Path, output: Path, batch: int, sizes: list[int]) -> 
         check(f"[B] 文件 C {total} 条：剩余 {total - batch}",
               payload.get("eanRemaining") == total - batch, payload.get("eanRemaining"))
         memset(f"B-EAN-{total}", total, f"本批 {batch}")
-        # 消耗后文件 C 的最后一行应为表头 + 富余条数
+        # T131 起 EAN 不再删除已用行，改为按红/黄/蓝循环填充 EAN 列底色：
+        # 文件 C 全部行保留，前 batch 行被填色，第 batch+1 行起未填色（下一批起点）。
         book = excel.Workbooks.Open(str(source))
         try:
             sheet = book.Worksheets.Item(1)
             last_row = sheet.Cells(sheet.Rows.Count, 1).End(XL_UP).Row
-            check(f"[B] 文件 C {total} 条：消耗后末行 = {total - batch + 1}（实测 {last_row}）",
-                  last_row == total - batch + 1, last_row)
-            first_kept = sheet.Cells(2, 1).Value2
-            check("[B] 消耗后第一条富余编码接在第 N+1 条上",
+            check(f"[B] 文件 C {total} 条：末行保留 = {total + 1}（实测 {last_row}）",
+                  last_row == total + 1, last_row)
+            # 前 batch 行（第 2..batch+1 行）应已填色（Interior.ColorIndex != xlNone=-4142）
+            first_filled = sheet.Cells(2, 1).Interior.ColorIndex
+            batch_end_filled = sheet.Cells(1 + batch, 1).Interior.ColorIndex
+            check("[B] 本批 N 行已填色（前 N 行 ColorIndex != -4142）",
+                  first_filled != XL_NONE and batch_end_filled != XL_NONE,
+                  f"row2={first_filled}, row{1+batch}={batch_end_filled}")
+            # 第 batch+1 行（下一个未用）应未填色
+            next_unfilled = sheet.Cells(2 + batch, 1).Interior.ColorIndex
+            check("[B] 第 N+1 行未填色（下一批从这行开始）",
+                  next_unfilled == XL_NONE, next_unfilled)
+            # 第一个未用编码仍在第 N+1 行（未被删除、未上移）
+            first_kept = sheet.Cells(2 + batch, 1).Value2
+            check("[B] 第 N+1 条编码是第 N+1 个编码（未上移）",
                   str(first_kept) == ean_codes(total)[batch], str(first_kept))
         finally:
             book.Close(False)

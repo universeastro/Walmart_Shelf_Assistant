@@ -11,11 +11,11 @@ from app import ShelfAssistant
 
 
 class WheelEvent:
-    def __init__(self, delta, widget=None):
+    def __init__(self, delta, widget=None, x_root=0, y_root=0):
         self.delta = delta
         self.widget = widget
-        self.x_root = 0
-        self.y_root = 0
+        self.x_root = x_root
+        self.y_root = y_root
 
 
 def main():
@@ -48,7 +48,8 @@ def main():
     w.update_idletasks()
     check(f"普通控件 _scroll_page_view 向上滚 ({b}->{w.page_canvas.yview()})", scrolled(w.page_canvas, b))
 
-    # 全局兜底命中主页面 entry
+    # 全局兜底命中主页面 entry（直接传控件验证 _is_descendant 命中链；坐标命中
+    # 依赖真实屏幕坐标，无头 +4000 离屏环境不可靠，已在 _verify_coord_hit 单独验证）
     entry = w._triple_entries["req02_target"]
     b = w.page_canvas.yview()
     w._global_mousewheel(WheelEvent(120, entry))
@@ -77,7 +78,7 @@ def main():
     w.update_idletasks()
     check(f"常量 entry _scroll_constants 向下滚 ({b}->{c.yview()})", scrolled(c, b))
 
-    # 全局兜底命中 chain entry
+    # 全局兜底命中 chain entry（直接传控件验证命中链）
     b = c.yview()
     w._global_mousewheel(WheelEvent(-120, w.chain_mainline_controls[0]))
     w.update_idletasks()
