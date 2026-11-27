@@ -1506,7 +1506,6 @@ class ShelfAssistant(tk.Tk):
             # 链页的 C（EAN）、B（价格模板）与「输出文件」不挂在 _path_vars 上，
             # 橙框要单独标，否则它们空着也显示成普通输入框，和 A / D 的「缺项」
             # 提示不一致（C29：最后一个框曾长期漏标）。
-            # EAN 码文件框（文件 C）缺项用浅黄 EanMissing.TEntry，其余用浅橙黄。
             for key, variable in (
                 ("ean", self.chain_ean_var),
                 ("price_target", self._profile_path_vars["获取价格数据"]["target"]),
@@ -1514,9 +1513,8 @@ class ShelfAssistant(tk.Tk):
             ):
                 entry = self._chain_entries.get(key)
                 if entry is not None:
-                    missing_style = "EanMissing.TEntry" if key == "ean" else "Missing.TEntry"
                     entry.configure(
-                        style="TEntry" if variable.get().strip() else missing_style
+                        style="TEntry" if variable.get().strip() else "Missing.TEntry"
                     )
         if triple and hasattr(self, "_triple_entries"):
             # 九个框分别绑在三个方案上，只有 A 会走上面的通用循环；其余八个（含
@@ -1678,16 +1676,12 @@ class ShelfAssistant(tk.Tk):
         style.configure("Missing.TEntry", padding=SPACING["entry"], foreground=PALETTE["text"],
                         fieldbackground=PALETTE["warning_soft"], bordercolor=PALETTE["warning"],
                         lightcolor=PALETTE["warning_soft"], darkcolor=PALETTE["warning_soft"])
-        # EAN 码文件框（文件 C）的缺项样式：浅黄，区别于其它框的浅橙黄。
-        style.configure("EanMissing.TEntry", padding=SPACING["entry"], foreground=PALETTE["text"],
-                        fieldbackground="#fff3cd", bordercolor="#d9a406",
-                        lightcolor="#fff3cd", darkcolor="#fff3cd")
         entry_map = {
             "bordercolor": [("focus", PALETTE["accent"])],
             "foreground": [("disabled", PALETTE["text"]), ("!disabled", PALETTE["text"])],
             "fieldbackground": [("disabled", PALETTE["disabled"])],
         }
-        for entry_style in ("TEntry", "Constant.TEntry", "Missing.TEntry", "EanMissing.TEntry"):
+        for entry_style in ("TEntry", "Constant.TEntry", "Missing.TEntry"):
             style.map(entry_style, **entry_map)
         style.configure("TButton", padding=(SPACING["button_x"], SPACING["button_y"]),
                         background=PALETTE["surface"], bordercolor=PALETTE["border"],
