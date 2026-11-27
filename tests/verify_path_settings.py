@@ -27,7 +27,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import ShelfAssistant  # noqa: E402
+from app import PROFILE_ORDER, ShelfAssistant  # noqa: E402
 
 
 class PathSettingsBoundaryTests(unittest.TestCase):
@@ -177,9 +177,11 @@ class PathSettingsBoundaryTests(unittest.TestCase):
         }
         self.seed(json.dumps(settings))
         window = self.open_app()
-        self.assertEqual(window.profile_var.get(), "自定义SKU")
+        # C28/C31：启动固定停在方案顺序第一页，即便配置里 last_profile 是 Req02。
+        self.assertEqual(window.profile_var.get(), PROFILE_ORDER[0])
+        self.switch(window, "自定义SKU")
         self.assertEqual(window.source_var.get(), str(req_source))
-        self.switch(window, "上架选品信息")
+        self.switch(window, "商品基础数据")
         self.assertEqual(window.source_var.get(), "")
         window.destroy()
         self.assertEqual(self.profile_data("Req02")["source"], str(req_source))
@@ -194,7 +196,8 @@ class PathSettingsBoundaryTests(unittest.TestCase):
         }
         self.seed(json.dumps(settings))
         window = self.open_app()
-        self.assertEqual(window.profile_var.get(), "上架选品信息")
+        # 默认页是方案顺序第一项；无效的 last_profile 回退到它。
+        self.assertEqual(window.profile_var.get(), PROFILE_ORDER[0])
         self.assertEqual(window.source_var.get(), "")
         self.assertEqual(window.target_var.get(), str(target))
 

@@ -13,6 +13,9 @@ class ManualPathTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.window = ShelfAssistant(settings_path=self.root / "settings.json")
         self.window.withdraw()
+        # C19 起默认页是第一项「上架全流程」；本文件按单方案页的 A/B/输出语义
+        # 编写，先回到「商品基础数据」。
+        self.window.profile_var.set("商品基础数据")
         self.addCleanup(self.window.destroy)
 
     def enter(self, key, value):
@@ -24,7 +27,7 @@ class ManualPathTests(unittest.TestCase):
         for label in PROFILE_LABELS:
             with self.subTest(profile=label):
                 self.window.profile_var.set(label)
-                suffix = ".xls" if label == "代入价格计算" else ".xlsx"
+                suffix = ".xls" if label == "获取价格数据" else ".xlsx"
                 old = self.root / "0921-source.xls"
                 source = self.root / "0922-source.xls"
                 target = self.root / ("template" + suffix)

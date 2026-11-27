@@ -54,7 +54,7 @@ try {
     $full = Invoke-Req04Constants $fullOutput $fullValues
     Assert-True ($full.success -eq $true) 'Full constants run did not return success=true.'
     Assert-True ($full.rowsRead -eq 306 -and $full.rowsWritten -eq 306) 'Full constants row count changed.'
-    Assert-True ($full.existingLastRow -eq 9 -and $full.writeStartRow -eq 13) 'Unit constants changed append detection.'
+    Assert-True ($full.existingLastRow -eq 9 -and $full.writeStartRow -eq 10) 'Unit constants changed append detection.'
     Assert-True ($full.mappings.Count -eq 11) "Expected 11 mappings, got $($full.mappings.Count)."
     $constantMappings = @($full.mappings | Where-Object { $_.sourceMethod -eq 'parameter' })
     Assert-True (($constantMappings.targetColumn -join ',') -eq 'AO,AQ,AS,AU') 'Unit target columns are incorrect.'
@@ -68,7 +68,8 @@ try {
     $outputWs = $outputWb.Worksheets.Item('Product Content And Site Exp')
     $templateWs = $templateWb.Worksheets.Item('Product Content And Site Exp')
     $expectedColumns = @{ 41 = 'in'; 43 = 'cm'; 45 = 'lb'; 47 = 'mm' }
-    foreach ($row in 13..318) {
+    # 追加语义为「紧贴末行」（C17 ⑦）：模板末行 9 → 写入 10..315。
+    foreach ($row in 10..315) {
         foreach ($column in $expectedColumns.Keys) {
             $cell = $outputWs.Cells.Item($row, $column)
             try {
@@ -107,7 +108,7 @@ try {
     $excel.Visible = $false
     $outputWb = $excel.Workbooks.Open((Resolve-Path $partialOutput).Path, 0, $true)
     $outputWs = $outputWb.Worksheets.Item('Product Content And Site Exp')
-    foreach ($row in @(13, 318)) {
+    foreach ($row in @(10, 315)) {
         Assert-True ([string]$outputWs.Cells.Item($row, 41).Value2 -ceq 'in') "Partial AO$row is incorrect."
         Assert-True ([string]$outputWs.Cells.Item($row, 45).Value2 -ceq 'lb') "Partial AS$row is incorrect."
         Assert-True ([string]$outputWs.Cells.Item($row, 43).Value2 -ceq '') "Unfilled AQ$row was written."

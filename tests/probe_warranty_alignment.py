@@ -1,4 +1,4 @@
-"""T79 独立复核：T76/C06-07「仅上架选品信息 的 Warranty Text 常量写入数据格使用水平对齐=填充(5)」。
+"""T79 独立复核：T76/C06-07「仅商品基础数据 的 Warranty Text 常量写入数据格使用水平对齐=填充(5)」。
 
 **独立于 `tests/verify_mainline_constants.ps1`（Codex 自测）**：自跑映射器、自读对齐、自选基线。
 

@@ -35,9 +35,9 @@ try {
     $excel = $null
 
     $cases = @(
-        @{ Source = $source; RowMode = 'Visible'; WriteMode = 'Append'; ExpectedRows = 2; ExpectedStart = 12 },
-        @{ Source = $source; RowMode = 'All'; WriteMode = 'Append'; ExpectedRows = 3; ExpectedStart = 12 },
-        @{ Source = $aliasSource; RowMode = 'Visible'; WriteMode = 'Append'; ExpectedRows = 2; ExpectedStart = 12 },
+        @{ Source = $source; RowMode = 'Visible'; WriteMode = 'Append'; ExpectedRows = 2; ExpectedStart = 9 },
+        @{ Source = $source; RowMode = 'All'; WriteMode = 'Append'; ExpectedRows = 3; ExpectedStart = 9 },
+        @{ Source = $aliasSource; RowMode = 'Visible'; WriteMode = 'Append'; ExpectedRows = 2; ExpectedStart = 9 },
         @{ Source = $source; RowMode = 'Visible'; WriteMode = 'Replace'; ExpectedRows = 2; ExpectedStart = 2 },
         @{ Source = $emptySource; RowMode = 'Visible'; WriteMode = 'Replace'; ExpectedRows = 0; ExpectedStart = 2 }
     )
@@ -76,9 +76,11 @@ try {
                     throw "追加模式破坏既有目标数据: row $row ($mode)"
                 }
             }
-            for ($row = 9; $row -le 11; $row++) {
+            # 紧贴末行（C17 ⑦）：写入块之后不应再有数据，也不存在「间隔行」。
+            $after = if ($case.ExpectedRows -gt 0) { $case.ExpectedStart + $case.ExpectedRows } else { 9 }
+            for ($row = $after; $row -le ($after + 2); $row++) {
                 if ($null -ne $t.Cells.Item($row, 1).Value2 -or $null -ne $t.Cells.Item($row, 2).Value2) {
-                    throw "追加间隔行被意外写入: row $row ($mode)"
+                    throw "追加块之后出现了多余数据: row $row ($mode)"
                 }
             }
         }
@@ -119,7 +121,7 @@ try {
         -OutputMode Replace -RowMode Visible
     if ($LASTEXITCODE -ne 0) { throw ($raw | Out-String) }
     $first = $raw | ConvertFrom-Json
-    if ($first.outputMode -ne 'Replace' -or $first.writeStartRow -ne 12 -or $first.rowsWritten -ne 2) {
+    if ($first.outputMode -ne 'Replace' -or $first.existingLastRow -ne 8 -or $first.writeStartRow -ne 9 -or $first.rowsWritten -ne 2) {
         throw '首次生成现有输出夹具失败。'
     }
 
@@ -128,25 +130,25 @@ try {
         -OutputMode AppendExisting -RowMode Visible
     if ($LASTEXITCODE -ne 0) { throw ($raw | Out-String) }
     $appended = $raw | ConvertFrom-Json
-    if ($appended.outputMode -ne 'AppendExisting' -or $appended.existingLastRow -ne 13 -or
-        $appended.writeStartRow -ne 17 -or $appended.rowsWritten -ne 2) {
-        throw '继续写入没有按现有输出末行 + 4 追加。'
+    if ($appended.outputMode -ne 'AppendExisting' -or $appended.existingLastRow -ne 10 -or
+        $appended.writeStartRow -ne 11 -or $appended.rowsWritten -ne 2) {
+        throw '继续写入没有按现有输出末行 + 1 追加。'
     }
     $excel = New-Object -ComObject Excel.Application
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($existingOutput, 0, $true)
     $t = $targetWb.Worksheets.Item('Sheet1')
-    foreach ($pair in @(@(12, 17), @(13, 18))) {
+    foreach ($pair in @(@(9, 11), @(10, 12))) {
         foreach ($column in 1..2) {
             if ([string]$t.Cells.Item($pair[0], $column).Value2 -cne [string]$t.Cells.Item($pair[1], $column).Value2) {
                 throw "继续写入未保留旧批次或新批次不一致: $($pair[0]) -> $($pair[1]), column $column"
             }
         }
     }
-    foreach ($row in 14..16) {
+    foreach ($row in 13..15) {
         if ($null -ne $t.Cells.Item($row, 1).Value2 -or $null -ne $t.Cells.Item($row, 2).Value2) {
-            throw "继续写入未保留 3 个空白间隔行: row $row"
+            throw "继续写入后仍有多余数据行: row $row"
         }
     }
     $targetWb.Close($false)
@@ -160,7 +162,7 @@ try {
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($blockedExisting, 0, $false)
-    $targetWb.Worksheets.Item('Sheet1').Range('A22').Formula = '=1+1'
+    $targetWb.Worksheets.Item('Sheet1').Range('A13').Formula = '=1+1'
     $targetWb.Save()
     $targetWb.Close($false)
     $targetWb = $null
@@ -172,7 +174,7 @@ try {
         -OutputMode AppendExisting -RowMode Visible
     if ($LASTEXITCODE -eq 0) { throw '继续写入没有阻止公式冲突。' }
     $failure = $raw | ConvertFrom-Json
-    if ($failure.success -or $failure.stage -ne '检查追加位置' -or $failure.message -notmatch 'A22:A23') {
+    if ($failure.success -or $failure.stage -ne '检查追加位置' -or $failure.message -notmatch 'A13:A14') {
         throw '继续写入失败原因不是预期的公式冲突。'
     }
     if ((Get-FileHash -LiteralPath $blockedExisting).Hash -ne $blockedBefore) {
@@ -185,7 +187,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw ($raw | Out-String) }
     $replaced = $raw | ConvertFrom-Json
     if ($replaced.outputMode -ne 'Replace' -or $replaced.existingLastRow -ne 8 -or
-        $replaced.writeStartRow -ne 12 -or $replaced.rowsWritten -ne 2) {
+        $replaced.writeStartRow -ne 9 -or $replaced.rowsWritten -ne 2) {
         throw '替换输出没有重新以文件 B 为基底生成。'
     }
     $excel = New-Object -ComObject Excel.Application
@@ -193,7 +195,7 @@ try {
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($existingOutput, 0, $true)
     $t = $targetWb.Worksheets.Item('Sheet1')
-    if ($null -ne $t.Cells.Item(17, 1).Value2 -or $null -ne $t.Cells.Item(17, 2).Value2) {
+    if ($null -ne $t.Cells.Item(13, 1).Value2 -or $null -ne $t.Cells.Item(13, 2).Value2) {
         throw '替换输出错误保留了上一次继续写入的数据。'
     }
     $targetWb.Close($false)

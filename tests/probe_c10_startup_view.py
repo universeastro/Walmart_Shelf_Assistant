@@ -1,5 +1,9 @@
 """T79 独立复核：C10/T77「三个常量方案统一启动视图」的行为探针。
 
+> **已作废（T101 / C14）**：常量列与处理记录已改为独立浮窗，`_*_detail_mode` 字段与
+> `_show_*_detail` 方法均已删除，本探针现在会抛 AttributeError。保留原文仅作历史证据，
+> 现行契约见 `PROJECT.md` 的 C14 与 `tests/test_detail_window.py`。
+
 **不沿用 Codex 在 `tests/test_path_settings.py` / `tests/test_ui_layout.py` 的自测断言。**
 本探针按 C10 原文逐条验证，并额外验证「切视图不写盘」这一**静态读不到的**性质。
 
@@ -48,7 +52,7 @@ def main() -> int:
     probe = fresh(settings)
     ml_keys = list(probe._mainline_constant_vars.keys())
     r4_keys = list(probe._req04_unit_vars.keys())
-    r5_keys = list(probe._profile_req05_vars["填充物流信息"].keys())
+    r5_keys = list(probe._profile_req05_vars["物流数据"].keys())
     # 取三个方案中「支持常量视图」的标签
     ml_label = PROFILE_KEYS["Mainline"]
     r4_label = PROFILE_KEYS["Req04"]

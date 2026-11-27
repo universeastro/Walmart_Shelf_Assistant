@@ -32,6 +32,10 @@ if (-not (Test-Path (Join-Path $source $exeName))) {
 if (-not (Test-Path (Join-Path $source "_internal\excel_mapper.ps1"))) {
     throw "excel_mapper.ps1 is missing from the build - rerun build.ps1"
 }
+# EAN 分配（上架全流程第④步）依赖它；漏了会在链任务跑到最后一步才报错。
+if (-not (Test-Path (Join-Path $source "_internal\excel_ean.ps1"))) {
+    throw "excel_ean.ps1 is missing from the build - rerun build.ps1"
+}
 if (-not (Test-Path (Join-Path $source "_internal\assets\app_icon.ico"))) {
     throw "assets\app_icon.ico is missing from the build - rerun build.ps1"
 }

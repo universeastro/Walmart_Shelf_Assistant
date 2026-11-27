@@ -13,6 +13,7 @@
     [string]$RowMode = 'Visible',
     [ValidateSet('Replace', 'AppendExisting')]
     [string]$OutputMode = 'Replace',
+    [int]$WriteStartRow = 0,
     [string]$MainlineConstantsBase64 = '',
     [string]$Req04UnitConstantsBase64 = '',
     [string]$ShippingTemplateId = '',
@@ -231,11 +232,11 @@ function Find-Req05SourceSheet($Workbook) {
 
     $actual = ($worksheetNames | ForEach-Object { '“' + $_ + '”' }) -join '、'
     if ($candidateNames.Count -eq 0) {
-        throw ('填充物流信息：文件 A 未找到包含“自定义SKU”或“自定义”表头的源工作表。实际工作表：{0}' -f $actual)
+        throw ('物流数据：文件 A 未找到包含“自定义SKU”或“自定义”表头的源工作表。实际工作表：{0}' -f $actual)
     }
     if ($candidateNames.Count -gt 1) {
         $candidates = ($candidateNames | ForEach-Object { '“' + $_ + '”' }) -join '、'
-        throw ('填充物流信息：文件 A 有多个源工作表包含“自定义SKU”或“自定义”表头，无法安全选择：{0}' -f $candidates)
+        throw ('物流数据：文件 A 有多个源工作表包含“自定义SKU”或“自定义”表头，无法安全选择：{0}' -f $candidates)
     }
     return $Workbook.Worksheets.Item($candidateNames[0])
 }
@@ -968,7 +969,7 @@ try {
             $mainlineConstantsJson = [Text.Encoding]::UTF8.GetString($jsonBytes)
             $parsedConstants = $mainlineConstantsJson | ConvertFrom-Json
         }
-        catch { throw '上架选品信息 常量列参数不是有效的 JSON。' }
+        catch { throw '商品基础数据 常量列参数不是有效的 JSON。' }
         if ($null -ne $parsedConstants) {
             foreach ($property in $parsedConstants.PSObject.Properties) {
                 if ($null -ne $property.Value) {
@@ -983,7 +984,7 @@ try {
             $req04UnitsJson = [Text.Encoding]::UTF8.GetString($jsonBytes)
             $parsedReq04Units = $req04UnitsJson | ConvertFrom-Json
         }
-        catch { throw '上架价格信息 Unit 常量列参数不是有效的 JSON。' }
+        catch { throw '上传价格数据 Unit 常量列参数不是有效的 JSON。' }
         if ($null -ne $parsedReq04Units) {
             foreach ($property in $parsedReq04Units.PSObject.Properties) {
                 if ($null -ne $property.Value) {
@@ -1002,17 +1003,17 @@ try {
     if (Test-Path -LiteralPath $resolvedOutput -PathType Container) { throw '输出路径是文件夹，请指定完整的 Excel 文件名。' }
     if (-not [System.IO.Path]::GetExtension($resolvedOutput)) { $resolvedOutput += [System.IO.Path]::GetExtension($TargetPath) }
     if ($Profile -eq 'Req05') {
-        if ([System.IO.Path]::GetExtension($TargetPath) -ine '.xlsx') { throw '填充物流信息的文件 B 必须是 .xlsx 格式。' }
-        if ([System.IO.Path]::GetExtension($resolvedOutput) -ine '.xlsx') { throw '填充物流信息的输出文件必须使用 .xlsx 格式。' }
+        if ([System.IO.Path]::GetExtension($TargetPath) -ine '.xlsx') { throw '物流数据的文件 B 必须是 .xlsx 格式。' }
+        if ([System.IO.Path]::GetExtension($resolvedOutput) -ine '.xlsx') { throw '物流数据的输出文件必须使用 .xlsx 格式。' }
         $ShippingTemplateId = $ShippingTemplateId.Trim()
         $FulfillmentCenterId = $FulfillmentCenterId.Trim()
         $ActionType = $ActionType.Trim()
     }
     if ($Profile -eq 'Req04' -and [System.IO.Path]::GetExtension($resolvedOutput) -ine [System.IO.Path]::GetExtension($TargetPath)) {
-        throw "上架价格信息的输出扩展名必须跟随文件 B：$([System.IO.Path]::GetExtension($TargetPath))。"
+        throw "上传价格数据的输出扩展名必须跟随文件 B：$([System.IO.Path]::GetExtension($TargetPath))。"
     }
     if ($Profile -eq 'Req03' -and [System.IO.Path]::GetExtension($resolvedOutput) -ine '.xls') {
-        throw '代入价格计算的输出文件必须使用 .xls 格式。'
+        throw '获取价格数据的输出文件必须使用 .xls 格式。'
     }
     $result.output = $resolvedOutput
     $outputDirectory = [System.IO.Path]::GetDirectoryName($resolvedOutput)
@@ -1045,7 +1046,7 @@ try {
         })
         $missingSheets = @('导入 单位转换', '价格' | Where-Object { $_ -notin $sourceSheetNames })
         if ($missingSheets.Count -gt 0) {
-            throw ('上架价格信息的文件 A 缺少工作表：{0}。请选择“代入价格计算”生成的价格计算结果文件。当前文件：{1}；包含工作表：{2}。' -f ($missingSheets -join '、'), [IO.Path]::GetFileName($SourcePath), ($sourceSheetNames -join '、'))
+            throw ('上传价格数据的文件 A 缺少工作表：{0}。请选择“获取价格数据”生成的价格计算结果文件。当前文件：{1}；包含工作表：{2}。' -f ($missingSheets -join '、'), [IO.Path]::GetFileName($SourcePath), ($sourceSheetNames -join '、'))
         }
     }
     # Work only on a private copy. Replace starts from B; AppendExisting starts
@@ -1097,7 +1098,7 @@ try {
                 $targetColumn = Find-MainlineConstantTargetColumn $targetInfo.Columns 'Variant Attribute Names (+)' 'Variant Attribute Names (+)' 2
             }
             if ($null -eq $targetColumn) {
-                $missing = "上架选品信息常量列未找到：$($definition.Requested) / $($definition.Leaf)"
+                $missing = "商品基础数据常量列未找到：$($definition.Requested) / $($definition.Leaf)"
                 $result.skipped += $missing
                 $result.warnings += "$missing，已跳过该列。"
                 continue
@@ -1178,10 +1179,10 @@ try {
         # Formula scaffolding is protected structure, not an existing Req05
         # business record. Assert-WriteRegion will reject a formula collision.
         $result.existingLastRow = Get-LastReq05RecordRow $targetWs $resolvedMappings $targetInfo.DataStart
-        $writeStart = if ($result.existingLastRow -gt 0) { $result.existingLastRow + 4 } else { $targetInfo.DataStart }
+        $writeStart = if ($result.existingLastRow -gt 0) { $result.existingLastRow + 1 } else { $targetInfo.DataStart }
         $result.writeStartRow = $writeStart
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
-        $stage = '写入填充物流信息数据'
+        $stage = '写入物流数据'
         if ($dataRows.Count -gt 0) {
             Apply-Req05WriteFormat $targetWs $req05TemplateWs $resolvedMappings $targetInfo.DataStart $writeStart $dataRows.Count
             foreach ($mapping in $resolvedMappings) {
@@ -1277,19 +1278,19 @@ try {
             $targetColumn = Find-TargetColumn $targetInfo.Columns $definition.Targets $definition.Hints $definition.Fallback
             if ($null -eq $targetColumn) { throw "目标 Unit 字段未找到：$($definition.Label)。" }
             if (@('AC', 'AD', 'AE') -contains $targetColumn.Letter) {
-                throw "上架价格信息 Unit 常量列 $($definition.Label) 被解析到受保护列 $($targetColumn.Letter)，已停止写入。"
+                throw "上传价格数据 Unit 常量列 $($definition.Label) 被解析到受保护列 $($targetColumn.Letter)，已停止写入。"
             }
             if ($req04UnitTargetColumns.ContainsKey([int]$targetColumn.Column)) {
-                throw "上架价格信息 Unit 常量列解析到重复目标列 $($targetColumn.Letter)，已停止写入。"
+                throw "上传价格数据 Unit 常量列解析到重复目标列 $($targetColumn.Letter)，已停止写入。"
             }
             $req04UnitTargetColumns[[int]$targetColumn.Column] = $true
             $req04UnitMappings.Add([pscustomobject]@{ Definition = $definition; Target = $targetColumn })
             $targetMethod = if ($targetColumn.Method) { $targetColumn.Method } else { 'header' }
             if ($targetMethod -eq 'fallback-column') {
-                $result.warnings += "上架价格信息 Unit 常量列 $($definition.Label) 未按表头路径定位，已退回列 $($definition.Fallback)。"
+                $result.warnings += "上传价格数据 Unit 常量列 $($definition.Label) 未按表头路径定位，已退回列 $($definition.Fallback)。"
             }
             $result.mappings += [ordered]@{
-                source = "GUI 上架价格信息 常量.$($definition.Label)"
+                source = "GUI 上传价格数据 常量.$($definition.Label)"
                 sourceColumn = ''
                 sourceMethod = 'parameter'
                 targetColumn = $targetColumn.Letter
@@ -1344,11 +1345,20 @@ try {
         # Req04 always appends relative to the selected base workbook. OutputMode
         # only chooses B versus an existing output as that base; it never clears
         # the template's existing records.
-        $writeStart = if ($result.existingLastRow -gt 0) { $result.existingLastRow + 4 } else { $targetInfo.DataStart }
+        # 串联方案（上架全流程）第③步需要把价格列写在与第①步选品信息相同的
+        # 行区间（同一批 SKU），故允许外部显式指定写入起点；未指定时沿用
+        # existingLastRow + 1 的既有追加语义。
+        $writeStart = if ($WriteStartRow -gt 0) {
+            $WriteStartRow
+        } elseif ($result.existingLastRow -gt 0) {
+            $result.existingLastRow + 1
+        } else {
+            $targetInfo.DataStart
+        }
         $result.writeStartRow = $writeStart
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
         Assert-WriteRegion $targetWs $req04UnitMappings $writeStart $dataRows.Count
-        $stage = '写入上架价格信息数据'
+        $stage = '写入上传价格数据'
         if ($dataRows.Count -gt 0) {
             # Format tokens vary across Excel installations. Read the format from the
             # template and apply it through NumberFormatLocal so the mapper also
@@ -1519,7 +1529,7 @@ try {
     $writeStart = if ($Profile -eq 'Req02' -and $WriteMode -eq 'Replace') {
         $targetInfo.DataStart
     } elseif ($result.existingLastRow -gt 0) {
-        $result.existingLastRow + 4
+        $result.existingLastRow + 1
     } else {
         $targetInfo.DataStart
     }
@@ -1539,7 +1549,7 @@ try {
     } else {
         Assert-WriteRegion $targetWs $resolvedMappings $writeStart $dataRows.Count
     }
-    $stage = if ($Profile -eq 'Req02') { '写入自定义SKU数据' } elseif ($Profile -eq 'Req03') { '写入代入价格计算数据' } else { '写入追加数据' }
+    $stage = if ($Profile -eq 'Req02') { '写入自定义SKU数据' } elseif ($Profile -eq 'Req03') { '写入获取价格数据' } else { '写入追加数据' }
 
     if ($Profile -eq 'Req03' -and $dataRows.Count -gt 0) {
         foreach ($mapping in $resolvedMappings) {
@@ -1595,7 +1605,7 @@ try {
                 $block = New-Object 'object[,]' $dataRows.Count, 1
                 $converted = Convert-MainlineConstantValue $rawValue $mapping.Definition.ValueType
                 if (-not $converted.Converted -and $mapping.Definition.ValueType -eq 'Number') {
-                    $result.warnings += "上架选品信息常量列 $($mapping.Definition.Requested) 的值 [$rawValue] 无法转换为数值，已按文本写入。"
+                    $result.warnings += "商品基础数据常量列 $($mapping.Definition.Requested) 的值 [$rawValue] 无法转换为数值，已按文本写入。"
                 }
                 for ($index = 0; $index -lt $dataRows.Count; $index++) {
                     $block[($index), 0] = $converted.Value

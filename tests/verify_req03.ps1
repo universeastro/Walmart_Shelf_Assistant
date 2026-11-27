@@ -140,25 +140,29 @@ try {
     $existing = Join-Path $work 'append-existing.xls'
     $first = Invoke-Mapper $source $target $existing Visible
     $second = Invoke-Mapper $source $target $existing Visible AppendExisting
-    if ($first.writeStartRow -ne 2 -or $second.existingLastRow -ne 3 -or $second.writeStartRow -ne 7) {
-        throw 'Req03 继续写入未按末行 + 4 追加。'
+    if ($first.writeStartRow -ne 2 -or $second.existingLastRow -ne 3 -or $second.writeStartRow -ne 4) {
+        throw 'Req03 继续写入未按末行 + 1 追加。'
     }
-    Assert-Workbook $existing Visible 2 7
+    Assert-Workbook $existing Visible 2 4
     $excel = New-Object -ComObject Excel.Application
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($existing, 0, $true)
     $sheet = $targetWb.Worksheets.Item('导入 单位转换')
-    foreach ($row in 4..6) {
+    # 追加批次紧贴末行（第 3 行）写入，从第 4 行开始；只写 2 行，故第 6 行应为空。
+    foreach ($column in @(1, 2, 3, 8, 9, 10)) {
+        if ($null -eq $sheet.Cells.Item(4, $column).Value2) { throw "Req03 追加批次未紧贴写入: R4 C$column" }
+    }
+    foreach ($row in 6..6) {
         foreach ($column in @(1, 2, 3, 8, 9, 10)) {
-            if ($null -ne $sheet.Cells.Item($row, $column).Value2) { throw "Req03 三行间隔被写入: R$row C$column" }
+            if ($null -ne $sheet.Cells.Item($row, $column).Value2) { throw "Req03 追加批次溢出: R$row C$column" }
         }
     }
     $targetWb.Close($false)
     $targetWb = $null
     $excel.Quit()
     $excel = $null
-    Write-Output 'PASS: Req03 AppendExisting start=7 and rows 4-6 remain blank.'
+    Write-Output 'PASS: Req03 AppendExisting start=4 紧贴末行写入，无间隔。'
 
     $fallbackSource = Join-Path $work 'fallback-source.xls'
     $fallbackTarget = Join-Path $work 'fallback-target.xls'

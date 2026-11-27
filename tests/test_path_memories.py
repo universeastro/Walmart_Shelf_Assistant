@@ -41,7 +41,7 @@ class PathMemoryTests(unittest.TestCase):
     def test_four_memories_switch_all_five_profiles_and_restart(self):
         w = self.window
         expected = {"默认路径": self.fill("first")}
-        w.profile_var.set("代入价格计算")
+        w.profile_var.set("获取价格数据")
         for name in ("第二批", "第三批", "第四批"):
             self.assertTrue(w._add_path_memory(name, blank=True))
             self.assertTrue(all(not value for paths in w._snapshot_paths().values() for value in paths.values()))
@@ -49,7 +49,7 @@ class PathMemoryTests(unittest.TestCase):
         for name, paths in expected.items():
             self.assertTrue(w._switch_path_memory(name))
             self.assertEqual(w._snapshot_paths(), paths)
-            self.assertEqual(w.profile_var.get(), "代入价格计算")
+            self.assertEqual(w.profile_var.get(), "获取价格数据")
         w.destroy()
         restored = self.open_app()
         self.assertEqual(restored._active_path_memory, "第四批")
@@ -101,12 +101,12 @@ class PathMemoryTests(unittest.TestCase):
         w.row_mode_var.set("All")
         w.mainline_constant_vars["BrandName"].set("Keep brand")
         w.last_output = Path("previous.xlsx")
-        w._profile_last_outputs["上架选品信息"] = w.last_output
+        w._profile_last_outputs["商品基础数据"] = w.last_output
         w.summary_var.set("Old result")
         self.assertTrue(w._add_path_memory("空白", blank=True))
         self.assertIsNone(w.last_output)
         self.assertTrue(all(value is None for value in w._profile_last_outputs.values()))
-        self.assertEqual(w.summary_var.get(), "尚无处理结果")
+        self.assertTrue(w.summary_var.get().startswith("尚无处理结果"))
         self.assertEqual(w.row_mode_var.get(), "All")
         self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "")
         w._switch_path_memory("默认路径")
@@ -178,7 +178,7 @@ class PathMemoryTests(unittest.TestCase):
         w = self.open_app()
         self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "legacy")
         self.assertEqual(w._req04_unit_vars["AssembledProductDepthUnit"].get(), "in")
-        self.assertEqual(w._profile_req05_vars["填充物流信息"]["shipping_template_id"].get(), "123")
+        self.assertEqual(w._profile_req05_vars["物流数据"]["shipping_template_id"].get(), "123")
         w.mainline_constant_vars["BrandName"].set("edited")
         w._switch_path_memory("old-b")
         self.assertEqual(w.mainline_constant_vars["BrandName"].get(), "legacy")
@@ -234,6 +234,23 @@ class PathMemoryTests(unittest.TestCase):
         self.assertFalse(self.settings.exists())
         self.assertEqual(list(w._path_memories), ["默认路径"])
 
+    def test_ean_path_is_per_memory_and_survives_restart(self):
+        w = self.window
+        first = str(Path(self.temp.name) / "ean-first.xlsx")
+        w.chain_ean_var.set(first)
+        # 新建空白记忆不带 EAN 池：每个店铺各用自己的文件 C。
+        self.assertTrue(w._add_path_memory("店铺B", blank=True))
+        self.assertEqual(w.chain_ean_var.get(), "")
+        second = str(Path(self.temp.name) / "ean-second.xlsx")
+        w.chain_ean_var.set(second)
+        self.assertTrue(w._switch_path_memory("默认路径"))
+        self.assertEqual(w.chain_ean_var.get(), first)
+        w.destroy()
+        restored = self.open_app()
+        self.assertEqual(restored.chain_ean_var.get(), first)
+        self.assertTrue(restored._switch_path_memory("店铺B"))
+        self.assertEqual(restored.chain_ean_var.get(), second)
+
     def test_legacy_paths_migrate_into_first_memory(self):
         w = self.window
         expected = self.fill("legacy")
@@ -258,14 +275,18 @@ class PathMemoryTests(unittest.TestCase):
         self.assertEqual(restored.source_var.get(), "")
         self.assertEqual(restored.target_var.get(), "")
         self.assertEqual(restored.output_var.get(), "keep.xlsx")
-        self.assertEqual(restored._profile_path_vars["填充物流信息"]["output"].get(), "")
+        self.assertEqual(restored._profile_path_vars["物流数据"]["output"].get(), "")
 
     def test_memory_controls_fit_minimum_window(self):
         w = self.window
         w._add_path_memory("第二套")
         w.geometry("720x620+4000+4000")
         w.update()
-        for widget in (w.memory_combo, w.memory_button, w.run_button, w.log):
+        # 日志区已移入独立弹窗，主窗口这里校验工具条按钮与底部摘要行都在窗口内
+        for widget in (
+            w.memory_combo, w.memory_button, w.run_button,
+            w.mainline_log_view_button, w.summary_label,
+        ):
             self.assertTrue(widget.winfo_viewable())
             self.assertLessEqual(widget.winfo_rootx() - w.winfo_rootx() + widget.winfo_width(), w.winfo_width())
             self.assertLessEqual(widget.winfo_rooty() - w.winfo_rooty() + widget.winfo_height(), w.winfo_height())

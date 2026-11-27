@@ -153,25 +153,22 @@ try {
     Assert-True ($LASTEXITCODE -eq 0) "OOXML 结构保留失败: $($comparison -join [Environment]::NewLine)"
 
     $appended = Run-Req05 $output 'Visible' 'AppendExisting'
-    Assert-True ($appended.existingLastRow -eq 312 -and $appended.writeStartRow -eq 316) 'AppendExisting 未按 N+4 从第 316 行写入。'
+    Assert-True ($appended.existingLastRow -eq 312 -and $appended.writeStartRow -eq 313) 'AppendExisting 未按 N+1 从第 313 行写入。'
     $excel = New-Object -ComObject Excel.Application
     $excel.Visible = $false; $excel.DisplayAlerts = $false
     $target = $excel.Workbooks.Open((Resolve-Path $TargetPath).Path, 0, $true)
     $targetWs = $target.Worksheets.Item('Precise Delivery')
     $actual = $excel.Workbooks.Open((Resolve-Path $output).Path, 0, $true)
     $actualWs = $actual.Worksheets.Item('Precise Delivery')
-    foreach ($row in 313..315) {
-        foreach ($column in 4..7) { Assert-True ($null -eq $actualWs.Cells.Item($row, $column).Value2) "N+4 间隔被写入: R$row C$column" }
-    }
-    foreach ($row in @(316, 585, 621)) {
-        $sourceRow = 7 + ($row - 316)
+    foreach ($row in @(313, 582, 618)) {
+        $sourceRow = 7 + ($row - 313)
         Assert-True ([string]$actualWs.Cells.Item($row, 4).Value2 -eq [string]$actualWs.Cells.Item($sourceRow, 4).Value2) "追加批次 SKU 不一致: D$row"
         Assert-True ([string]$actualWs.Cells.Item($row, 5).Value2 -eq '202609999003334741') "追加批次 Shipping Template ID 不一致: E$row"
         Assert-True ([string]$actualWs.Cells.Item($row, 6).Value2 -eq '10003242131') "追加批次 Fulfillment Center ID 不一致: F$row"
         Assert-True ([string]$actualWs.Cells.Item($row, 7).Value2 -eq 'Add') "追加批次 Action Type 不一致: G$row"
     }
     $formatChecked = 0
-    foreach ($row in @((7..312) + (316..621))) {
+    foreach ($row in @((7..312) + (313..618))) {
         foreach ($column in 4..7) {
             $actualCell = $actualWs.Cells.Item($row, $column)
             $templateCell = $targetWs.Cells.Item(7, $column)
@@ -183,18 +180,6 @@ try {
             $formatChecked++
         }
         Assert-True ((Get-RowHeight $actualWs $row) -eq (Get-RowHeight $targetWs 7)) "标准化写入区行高不一致: R$row"
-    }
-    for ($row = 313; $row -le 315; $row++) {
-        foreach ($column in 4..7) {
-            $actualCell = $actualWs.Cells.Item($row, $column)
-            $templateCell = $targetWs.Cells.Item($row, $column)
-            try { Assert-CellFormatEqual $actualCell $templateCell "N+4 间隔格式 R$row C$column" }
-            finally {
-                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($templateCell)
-                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($actualCell)
-            }
-        }
-        Assert-True ((Get-RowHeight $actualWs $row) -eq (Get-RowHeight $targetWs $row)) "N+4 间隔行高被修改: R$row"
     }
     $actual.Close($false); $target.Close($false)
     foreach ($object in @($actualWs, $targetWs, $actual, $target)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) }

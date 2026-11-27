@@ -5,11 +5,31 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
+from tkinter import ttk
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import OutputModeDialog, ShelfAssistant
+
+
+def _fake_popen(stdout, stderr="", returncode=0):
+    """仿 _run_subprocess_with_timeout 用到的 Popen 实例：communicate + returncode + poll。"""
+    proc = MagicMock()
+    proc.communicate.return_value = (stdout, stderr)
+    proc.returncode = returncode
+    proc.poll.return_value = returncode
+    return proc
+from app import (
+    CHAIN_LABEL,
+    COMBO_LABEL,
+    COMBO_MEMBERS,
+    PROFILE_ORDER,
+    SOURCE_LABEL,
+    TARGET_LABELS,
+    TRIPLE_LABEL,
+    OutputModeDialog,
+    ShelfAssistant,
+)
 
 
 class UILayoutTests(unittest.TestCase):
@@ -21,6 +41,11 @@ class UILayoutTests(unittest.TestCase):
         # Layout checks need a mapped window, but it does not need to interrupt
         # the desktop while the test suite is running.
         self.window.geometry("+4000+4000")
+        self.window.update()
+        # C19 起默认页是第一项「上架全流程」。本文件按单方案的 A/B/输出语义
+        # 编写（source_var 等别名指向「商品基础数据」），先回到该页；
+        # 链页与合并页由 test_chain_flow / test_parallel_fill 专项覆盖。
+        self.window.profile_var.set("商品基础数据")
         self.window.update()
 
     def _close_window(self):
@@ -35,16 +60,15 @@ class UILayoutTests(unittest.TestCase):
             tk.Tk.destroy(self.window)
 
     def test_controls_fit_at_supported_sizes(self):
-        for profile in ("上架选品信息", "自定义SKU", "代入价格计算", "上架价格信息", "填充物流信息"):
+        for profile in ("商品基础数据", "自定义SKU", "获取价格数据", "上传价格数据", "物流数据"):
             self.window.profile_var.set(profile)
-            if profile in {"上架价格信息", "填充物流信息"}:
-                self.window.mainline_log_view_button.invoke()
             for size in ("720x620", "880x680", "1100x800"):
                 with self.subTest(profile=profile, size=size):
                     self.window.geometry(size)
                     self.window.update()
                     controls = self.window.file_controls + self.window.row_mode_buttons + [
-                        self.window.run_button, self.window.status_label, self.window.log]
+                        self.window.run_button, self.window.status_label,
+                        self.window.summary_label, self.window.log_toolbar]
                     for control in controls:
                         self.assertTrue(control.winfo_viewable())
                         left = control.winfo_rootx() - self.window.winfo_rootx()
@@ -53,9 +77,121 @@ class UILayoutTests(unittest.TestCase):
                         self.assertGreaterEqual(top, 0)
                         self.assertLessEqual(left + control.winfo_width(), self.window.winfo_width())
                         self.assertLessEqual(top + control.winfo_height(), self.window.winfo_height())
-                    self.assertGreaterEqual(self.window.log.winfo_height(), 60)
+                    # 处理记录已移入弹窗，主窗口只校验页面区与底部工具条都在窗口内。
+                    self.assertGreaterEqual(self.window.page_view.winfo_height(), 120)
+                    self.assertGreaterEqual(self.window.summary_label.winfo_height(), 10)
                     for button in self.window.row_mode_buttons:
                         self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
+
+    def _label_texts(self, widget):
+        texts = []
+        for child in widget.winfo_children():
+            if isinstance(child, ttk.Label):
+                texts.append(child.cget("text"))
+            texts.extend(self._label_texts(child))
+        return texts
+
+    def test_every_profile_labels_file_a_as_initial_data(self):
+        """七个方案的 A 行都叫「文件 A（初始数据）」，且只由 SOURCE_LABEL 决定。
+
+        改名容易漏页：单方案页、合并页、链页是三处独立构建的，各写各的字面量时
+        改一处就会漏两处（T117）。这里逐页扫一遍，每页必须恰好一行「文件 A」。
+        """
+        texts = {}
+        for profile in PROFILE_ORDER:
+            self.window.profile_var.set(profile)
+            self.window.update()
+            page = self.window._profile_pages[profile]
+            found = [
+                widget.cget("text")
+                for widget in self._descendants(page)
+                if isinstance(widget, ttk.Label) and str(widget.cget("text")).startswith("文件 A")
+            ]
+            self.assertEqual(len(found), 1, f"{profile} 应恰好一行文件 A，实际：{found}")
+            texts[profile] = found[0]
+        self.assertEqual(
+            {profile: text for profile, text in texts.items() if text != SOURCE_LABEL},
+            {},
+            f"这些方案的 A 行没跟着 SOURCE_LABEL 走：{texts}",
+        )
+        self.assertEqual(SOURCE_LABEL, "文件 A（初始数据）")
+
+    def test_every_profile_labels_file_b_by_its_template(self):
+        """B 行按各方案要填的模板命名（T120），七个位置共用一张表（C30）。
+
+        共五种叫法：商品基础数据与上传价格数据都是「上架模板」，物流数据（含合并页
+        ②）都是「物流模板」。合并页 ① 曾在 T120 单叫「（自定义SKU）」，C30 起与单
+        方案页统一为「（自定义模板）」，`COMBO_TARGET_LABELS` 随之删除——**不要**再
+        为合并页单独造一张表，唯一来源就是 TARGET_LABELS。
+        """
+        self.assertEqual(TARGET_LABELS, {
+            "商品基础数据": "文件 B（上架模板）",
+            "获取价格数据": "文件 B（价格模板）",
+            "上传价格数据": "文件 B（上架模板）",
+            "自定义SKU": "文件 B（自定义模板）",
+            "物流数据": "文件 B（物流模板）",
+        })
+
+        found = {}
+        for profile in PROFILE_ORDER:
+            self.window.profile_var.set(profile)
+            self.window.update()
+            page = self.window._profile_pages[profile]
+            found[profile] = sorted(
+                str(widget.cget("text"))
+                for widget in self._descendants(page)
+                if isinstance(widget, ttk.Label) and str(widget.cget("text")).startswith("文件 B")
+            )
+
+        expected = {
+            profile: [TARGET_LABELS[profile]]
+            for profile in PROFILE_ORDER if profile in TARGET_LABELS
+        }
+        # 合并页两行与单方案页查同一张表：① 自定义模板、② 物流模板。
+        expected[COMBO_LABEL] = sorted(TARGET_LABELS[member] for member in COMBO_MEMBERS)
+        expected[CHAIN_LABEL] = ["文件 B（价格模板）"]
+        # 「一键生成」三块任务各一行 B：① 自定义模板、② 物流模板、③ 价格模板。
+        expected[TRIPLE_LABEL] = sorted([
+            TARGET_LABELS["自定义SKU"],
+            TARGET_LABELS["物流数据"],
+            "文件 B（价格模板）",
+        ])
+        self.assertEqual(found, expected)
+
+    def test_every_path_entry_carries_a_missing_or_normal_style(self):
+        """七个方案的每个路径框都必须挂着「缺项 / 正常」样式之一（C29）。
+
+        链页「输出文件」漏了这一步，于是同一个页面里四行橙框、最后一行灰框。
+        这里做全页兜底：新增路径行只要忘了登记，样式就会是空串，直接红。
+        """
+        allowed = {"TEntry", "Missing.TEntry"}
+        for profile in PROFILE_ORDER:
+            self.window.profile_var.set(profile)
+            self.window.update()
+            page = self.window._profile_pages[profile]
+            styles = [
+                str(widget.cget("style"))
+                for widget in self._descendants(page)
+                if isinstance(widget, ttk.Entry)
+                and str(widget.cget("style")) != "Constant.TEntry"
+            ]
+            self.assertTrue(styles, f"{profile} 没扫到任何路径框")
+            self.assertEqual(
+                {style for style in styles} - allowed, set(),
+                f"{profile} 有路径框没挂样式（空串 = 停在 ttk 默认外观）：{styles}",
+            )
+
+    @staticmethod
+    def _descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from UILayoutTests._descendants(child)
+
+    def test_header_says_shop_management_while_window_title_keeps_app_name(self):
+        """窗口内的大标题改叫「店铺管理」（右侧就是店铺/路径记忆下拉），应用名留在标题栏。"""
+        self.assertIn("店铺管理", self._label_texts(self.window.outer))
+        self.assertNotIn("沃尔玛上架助手", self._label_texts(self.window.outer))
+        self.assertEqual(self.window.title(), "沃尔玛上架助手")
 
     def test_path_entries_use_one_font_and_color(self):
         from tkinter import font as tkfont
@@ -98,24 +234,30 @@ class UILayoutTests(unittest.TestCase):
                     self.assertEqual(str(control["style"]), "Constant.TEntry")
                     self.assertEqual(control.winfo_reqheight(), expected_height)
 
-    def test_req04_and_req05_constant_grids_fit_minimum_window(self):
+    def test_req04_and_req05_constant_grids_fit_their_window(self):
         for profile, labels, controls in (
-            ("上架价格信息", self.window.req04_constant_labels, self.window.req04_constant_controls),
-            ("填充物流信息", self.window.req05_labels, self.window.req05_controls),
+            ("上传价格数据", self.window.req04_constant_labels, self.window.req04_constant_controls),
+            ("物流数据", self.window.req05_labels, self.window.req05_controls),
         ):
             with self.subTest(profile=profile):
                 self.window.profile_var.set(profile)
                 self.window.mainline_constants_view_button.invoke()
+                self.window.update()
+                window = self.window.constants_window
+                self.assertTrue(window.is_open())
                 self.window.geometry("720x620")
                 self.window.update()
                 for widget in labels + controls:
                     self.assertTrue(widget.winfo_viewable())
-                    left = widget.winfo_rootx() - self.window.winfo_rootx()
-                    top = widget.winfo_rooty() - self.window.winfo_rooty()
+                    left = widget.winfo_rootx() - window.winfo_rootx()
+                    top = widget.winfo_rooty() - window.winfo_rooty()
                     self.assertGreaterEqual(left, 0)
                     self.assertGreaterEqual(top, 0)
-                    self.assertLessEqual(left + widget.winfo_width(), self.window.winfo_width())
-                    self.assertLessEqual(top + widget.winfo_height(), self.window.winfo_height())
+                    self.assertLessEqual(left + widget.winfo_width(), window.winfo_width())
+                    self.assertLessEqual(top + widget.winfo_height(), window.winfo_height())
+                self.window.mainline_constants_view_button.invoke()
+                self.window.update()
+                self.assertFalse(window.is_open())
 
     def test_busy_controls_and_failure_recovery(self):
         for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
@@ -300,7 +442,7 @@ class UILayoutTests(unittest.TestCase):
         self.window.profile_var.set("自定义SKU")
         self.assertIsNone(self.window.last_output)
         self.assertIn("disabled", self.window.open_output_button.state())
-        self.window.profile_var.set("上架选品信息")
+        self.window.profile_var.set("商品基础数据")
         self.assertEqual(self.window.last_output, output.resolve())
         self.assertNotIn("disabled", self.window.open_output_button.state())
 
@@ -310,7 +452,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertFalse(hasattr(self.window, "_schedule_path_tip"))
 
     def test_missing_paths_use_existing_entries_as_indicators(self):
-        entries = self.window._profile_path_entries["上架选品信息"]
+        entries = self.window._profile_path_entries["商品基础数据"]
         self.assertTrue(all(str(entry["style"]) == "Missing.TEntry" for entry in entries.values()))
         for name, variable in (
             ("a.xls", self.window.source_var),
@@ -345,8 +487,11 @@ class UILayoutTests(unittest.TestCase):
     def test_control_return_runs_from_constant_view_and_respects_running_guard(self):
         self.assertNotEqual(self.window.bind("<Control-Return>"), "")
         self.window.mainline_constants_view_button.invoke()
-        self.window.update_idletasks()
-        self.assertFalse(self.window.run_button.winfo_viewable())
+        self.window.update()
+        self.assertTrue(self.window.constants_window.is_open())
+        # 常量列是独立浮窗，打开它不会挤掉主窗口控件
+        self.assertTrue(self.window.run_button.winfo_viewable())
+        self.assertTrue(self.window.mainline_constants_panel.winfo_ismapped())
         for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
             path = Path(self.temp.name) / name
             path.touch()
@@ -356,12 +501,16 @@ class UILayoutTests(unittest.TestCase):
             self.assertEqual(self.window._run_from_shortcut(), "break")
         worker.return_value.start.assert_called_once()
         self.assertTrue(self.window.running)
-        self.assertFalse(self.window.mainline_constants_panel.winfo_ismapped())
+        # 运行中「常量列」按钮被禁用，但窗口本身不会被强行关掉
+        self.assertIn("disabled", self.window.mainline_constants_view_button.state())
+        self.assertTrue(self.window.mainline_constants_panel.winfo_ismapped())
         with patch.object(self.window, "run_mapping") as run:
             self.window._run_from_shortcut()
         run.assert_not_called()
         with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
+        # 校验失败/出错才自动弹处理记录，这里应当已弹出
+        self.assertTrue(self.window.log_window.is_open())
 
     def test_log_messages_keep_text_and_receive_semantic_tags(self):
         for text in ("警告：检查数据", "错误：处理失败", "映射完成。"):
@@ -378,7 +527,7 @@ class UILayoutTests(unittest.TestCase):
         output = Path(self.temp.name) / "result.xlsx"
         output.touch()
         self.window.output_var.set(str(output))
-        output_entry = self.window._profile_path_entries["上架选品信息"]["output"]
+        output_entry = self.window._profile_path_entries["商品基础数据"]["output"]
         self.assertNotEqual(output_entry.bind("<Double-Button-1>"), "")
         with patch("app.os.startfile", create=True) as open_folder:
             self.assertEqual(self.window._open_output_from_entry(), "break")
@@ -429,7 +578,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertIs(self.window.source_var, self.window._profile_path_vars["自定义SKU"]["source"])
         self.assertIsNot(self.window.file_controls, main_controls)
         self.window.source_var.set("req.xls")
-        self.window.profile_var.set("上架选品信息")
+        self.window.profile_var.set("商品基础数据")
         self.assertEqual(self.window.source_var.get(), "main.xls")
         self.window.profile_var.set("自定义SKU")
         self.assertEqual(self.window.source_var.get(), "req.xls")
@@ -445,7 +594,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(self.window.row_mode_var.get(), "Visible")
         self.assertTrue(self.window.row_mode_buttons[0].instate(["selected"]))
 
-        self.window.profile_var.set("上架选品信息")
+        self.window.profile_var.set("商品基础数据")
         self.assertIs(self.window.row_mode_var, mainline_var)
         self.assertEqual(self.window.row_mode_var.get(), "All")
         self.assertTrue(self.window.row_mode_buttons[1].instate(["selected"]))
@@ -474,7 +623,7 @@ class UILayoutTests(unittest.TestCase):
         target.touch()
         with patch("app.messagebox.askyesno", return_value=False):
             self.window._handle_drop_paths([str(target)], self.window.target_var, "target")
-        self.assertEqual(self.window.profile_var.get(), "上架选品信息")
+        self.assertEqual(self.window.profile_var.get(), "商品基础数据")
         self.assertEqual(self.window.target_var.get(), str(target))
         self.window.profile_var.set("自定义SKU")
         self.assertEqual(self.window.target_var.get(), "")
@@ -482,12 +631,12 @@ class UILayoutTests(unittest.TestCase):
     def test_running_blocks_programmatic_page_switch(self):
         self.window.running = True
         self.window.profile_var.set("自定义SKU")
-        self.assertEqual(self.window.profile_var.get(), "上架选品信息")
-        self.assertEqual(self.window._active_profile_label, "上架选品信息")
+        self.assertEqual(self.window.profile_var.get(), "商品基础数据")
+        self.assertEqual(self.window._active_profile_label, "商品基础数据")
 
     def test_worker_passes_selected_profile(self):
         completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
-        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+        with patch("app.subprocess.Popen", return_value=_fake_popen(completed.stdout, completed.stderr, completed.returncode)) as run, patch.object(self.window, "after"):
             self.window._run_worker(
                 Path("a.xls"), Path("b.xls"), Path("out.xlsx"), "Visible", "Req02", "AppendExisting"
             )
@@ -501,12 +650,12 @@ class UILayoutTests(unittest.TestCase):
         with patch("app.messagebox.askyesno", return_value=True) as confirm:
             self.window._handle_drop_paths([str(target)], self.window.target_var, "target")
         confirm.assert_called_once()
-        self.assertEqual(self.window.profile_var.get(), "代入价格计算")
+        self.assertEqual(self.window.profile_var.get(), "获取价格数据")
         self.assertEqual(self.window.target_var.get(), str(target))
         self.assertEqual(Path(self.window.output_var.get()).name, "XPY沃尔玛价格计算_已填充.xls")
 
     def test_req03_save_dialog_and_worker_use_req03_contract(self):
-        self.window.profile_var.set("代入价格计算")
+        self.window.profile_var.set("获取价格数据")
         target = Path(self.temp.name) / "renamed-target.xlsx"
         target.touch()
         self.window.target_var.set(str(target))
@@ -517,7 +666,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertNotIn("*.xlsx", str(choose.call_args.kwargs["filetypes"]))
 
         completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
-        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+        with patch("app.subprocess.Popen", return_value=_fake_popen(completed.stdout, completed.stderr, completed.returncode)) as run, patch.object(self.window, "after"):
             self.window._run_worker(
                 Path("a.xls"), target, Path("out.xls"), "Visible", "Req03", "Replace"
             )
@@ -526,7 +675,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(command[command.index("-OutputMode") + 1], "Replace")
 
     def test_req03_rejects_non_xls_output_before_starting(self):
-        self.window.profile_var.set("代入价格计算")
+        self.window.profile_var.set("获取价格数据")
         for name, variable in (("a.xls", self.window.source_var), ("b.xls", self.window.target_var)):
             path = Path(self.temp.name) / name
             path.touch()
@@ -542,7 +691,7 @@ class UILayoutTests(unittest.TestCase):
         self.assertFalse(self.window.running)
 
     def test_req03_rejects_non_xls_output_drop(self):
-        self.window.profile_var.set("代入价格计算")
+        self.window.profile_var.set("获取价格数据")
         output = Path(self.temp.name) / "bad-output.xlsm"
         with patch("app.MessageDialog.showwarning") as warning:
             result = self.window._handle_drop_paths(str(output), self.window.output_var, "output")
@@ -551,16 +700,24 @@ class UILayoutTests(unittest.TestCase):
         warning.assert_called_once()
 
     def test_req04_allows_row_mode_selection_and_uses_target_extension(self):
-        self.window.profile_var.set("上架价格信息")
-        self.window.update_idletasks()
+        self.window.profile_var.set("上传价格数据")
+        self.window.update()
         self.assertFalse(self.window.req04_constants_panel.winfo_ismapped())
         self.window.mainline_constants_view_button.invoke()
-        self.window.update_idletasks()
+        self.window.update()
         self.assertTrue(self.window.req04_constants_panel.winfo_ismapped())
         self.assertTrue(all(control.winfo_viewable() for control in self.window.req04_constant_controls))
         self.assertTrue(self.window.mainline_constants_count_label.winfo_viewable())
         self.assertEqual(self.window.req04_constants_count_var.get(), "已填 0/4")
+        # 两个窗口位置相同、互斥：打开处理记录会收起常量列
         self.window.mainline_log_view_button.invoke()
+        self.window.update()
+        self.assertTrue(self.window.log_window.is_open())
+        self.assertFalse(self.window.constants_window.is_open())
+        self.assertFalse(self.window.req04_constants_panel.winfo_ismapped())
+        self.window.mainline_log_view_button.invoke()
+        self.window.update()
+        self.assertFalse(self.window.log_window.is_open())
         self.assertEqual(self.window.row_mode_var.get(), "Visible")
         for button in self.window.row_mode_buttons:
             self.assertNotIn("disabled", button.state())
@@ -587,10 +744,9 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(args[3], "All")
         self.assertEqual(args[4], "Req04")
         self.assertTrue(all("disabled" in control.state() for control in self.window.req04_constant_controls))
-        self.assertTrue(all(
-            "disabled" in control.state()
-            for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
-        ))
+        # 运行中只禁用「常量列」（其内容此刻不该改）；「处理记录」保持可用，可边跑边看
+        self.assertIn("disabled", self.window.mainline_constants_view_button.state())
+        self.assertNotIn("disabled", self.window.mainline_log_view_button.state())
         with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
         self.assertTrue(all("disabled" not in control.state() for control in self.window.req04_constant_controls))
@@ -600,7 +756,7 @@ class UILayoutTests(unittest.TestCase):
         ))
 
     def test_req04_rejects_output_extension_mismatch_before_starting(self):
-        self.window.profile_var.set("上架价格信息")
+        self.window.profile_var.set("上传价格数据")
         for name, variable in (("a.xls", self.window.source_var), ("b.xlsx", self.window.target_var)):
             path = Path(self.temp.name) / name
             path.touch()
@@ -619,7 +775,7 @@ class UILayoutTests(unittest.TestCase):
         completed = SimpleNamespace(
             stdout='{"success":true,"warnings":["SKU X: bad number"]}', stderr="", returncode=0
         )
-        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+        with patch("app.subprocess.Popen", return_value=_fake_popen(completed.stdout, completed.stderr, completed.returncode)) as run, patch.object(self.window, "after"):
             self.window._run_worker(
                 Path("a.xls"), Path("b.xlsx"), Path("out.xlsx"), "Visible", "Req04", "Replace"
             )
@@ -640,22 +796,22 @@ class UILayoutTests(unittest.TestCase):
         self.assertIn("警告：SKU X: bad number", self.window.log.get("1.0", "end"))
 
     def test_req04_constants_are_counted_and_passed_as_json(self):
-        self.window.profile_var.set("上架价格信息")
+        self.window.profile_var.set("上传价格数据")
         self.window._req04_unit_vars["AssembledProductDepthUnit"].set(" in ")
         self.window._req04_unit_vars["AssembledProductWeightUnit"].set(" lb ")
         self.window.update_idletasks()
         self.assertEqual(self.window.req04_constants_count_var.get(), "已填 2/4")
         self.assertFalse(self.window.req04_constants_panel.winfo_ismapped())
         self.window.mainline_constants_view_button.invoke()
-        self.window.update_idletasks()
+        self.window.update()
         self.assertTrue(self.window.req04_constants_panel.winfo_ismapped())
-        self.window.mainline_log_view_button.invoke()
-        self.window.update_idletasks()
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
         self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
 
         completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
         constants = {"AssembledProductDepthUnit": "in", "AssembledProductWeightUnit": "lb"}
-        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+        with patch("app.subprocess.Popen", return_value=_fake_popen(completed.stdout, completed.stderr, completed.returncode)) as run, patch.object(self.window, "after"):
             self.window._run_worker(
                 Path("a.xls"), Path("b.xlsx"), Path("out.xlsx"), "Visible", "Req04", "Replace",
                 req04_unit_constants=constants,
@@ -666,11 +822,11 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(payload, constants)
 
     def test_req05_allows_empty_parameters_and_passes_trimmed_worker_contract(self):
-        self.window.profile_var.set("填充物流信息")
-        self.window.update_idletasks()
+        self.window.profile_var.set("物流数据")
+        self.window.update()
         self.assertFalse(self.window.req05_panel.winfo_ismapped())
         self.window.mainline_constants_view_button.invoke()
-        self.window.update_idletasks()
+        self.window.update()
         self.assertTrue(self.window.req05_panel.winfo_ismapped())
         self.assertTrue(all(control.winfo_viewable() for control in self.window.req05_controls))
         self.assertTrue(self.window.mainline_constants_view_button.winfo_ismapped())
@@ -700,39 +856,45 @@ class UILayoutTests(unittest.TestCase):
         self.window.shipping_template_var.set("  ship-1  ")
         self.window.fulfillment_center_var.set(" center-2 ")
         self.window.action_type_var.set(" Add ")
-        self.window.update_idletasks()
+        self.window.update()
         self.assertEqual(self.window.req05_constants_count_var.get(), "已填 3/3")
-        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
+        # 上一步 _finish 失败已自动弹处理记录；两窗互斥，开常量列会把日志收起
+        self.assertTrue(self.window.log_window.is_open())
+        self.assertFalse(self.window.constants_window.is_open())
         self.window.mainline_constants_view_button.invoke()
-        self.window.update_idletasks()
-        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "TButton")
-        self.window.mainline_log_view_button.invoke()
-        self.window.update_idletasks()
-        self.assertFalse(self.window.req05_panel.winfo_ismapped())
+        self.window.update()
+        self.assertTrue(self.window.constants_window.is_open())
+        self.assertFalse(self.window.log_window.is_open())
+        self.assertTrue(self.window.req05_panel.winfo_ismapped())
         self.assertTrue(self.window.pages.winfo_ismapped())
+        # 窗口开着说明用户正看着常量列，不需要再加「待填」高亮
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "TButton")
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+        self.assertFalse(self.window.constants_window.is_open())
         self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
         self.window.mainline_constants_view_button.invoke()
-        self.window.update_idletasks()
+        self.window.update()
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "TButton")
+
         with patch("app.threading.Thread") as worker, patch.object(self.window.progress, "start"):
             self.window.run_mapping()
         kwargs = worker.call_args.kwargs["kwargs"]
         self.assertEqual(kwargs["shipping_template_id"], "ship-1")
         self.assertEqual(kwargs["fulfillment_center_id"], "center-2")
         self.assertEqual(kwargs["action_type"], "Add")
-        self.assertEqual(self.window._req05_detail_mode_pref, "constants")
-        self.assertEqual(self.window._req05_detail_mode, "log")
-        self.assertFalse(self.window.req05_panel.winfo_ismapped())
+        # 运行不强行关掉已打开的窗口，只禁用「常量列」按钮
+        self.assertTrue(self.window.constants_window.is_open())
+        self.assertTrue(self.window.req05_panel.winfo_ismapped())
         self.assertTrue(all("disabled" in control.state() for control in self.window.req05_controls))
-        self.assertTrue(all(
-            "disabled" in control.state()
-            for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
-        ))
+        self.assertIn("disabled", self.window.mainline_constants_view_button.state())
+        self.assertNotIn("disabled", self.window.mainline_log_view_button.state())
         with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
 
     def test_req05_worker_adds_explicit_parameters(self):
         completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
-        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+        with patch("app.subprocess.Popen", return_value=_fake_popen(completed.stdout, completed.stderr, completed.returncode)) as run, patch.object(self.window, "after"):
             self.window._run_worker(
                 Path("a.xls"), Path("b.xlsx"), Path("out.xlsx"), "All", "Req05", "Replace",
                 shipping_template_id="ship", fulfillment_center_id="center", action_type="Add"
@@ -746,14 +908,14 @@ class UILayoutTests(unittest.TestCase):
     def test_mainline_constants_are_scoped_counted_and_passed_as_json(self):
         self.window.mainline_constant_vars["BrandName"].set("  Brand X  ")
         self.window.mainline_constant_vars["InventoryQuantity"].set(" 12 ")
-        self.window.update_idletasks()
+        self.window.update()
         self.assertEqual(self.window.mainline_constants_count_var.get(), "已填 2/22")
         self.assertFalse(self.window.mainline_constants_panel.winfo_ismapped())
         self.assertTrue(self.window.mainline_constants_view_button.winfo_ismapped())
         self.assertTrue(self.window.mainline_constants_count_label.winfo_ismapped())
         self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
         self.window.mainline_constants_view_button.invoke()
-        self.window.update_idletasks()
+        self.window.update()
         self.assertTrue(self.window.mainline_constants_panel.winfo_ismapped())
         self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "TButton")
 
@@ -768,23 +930,23 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(constants["BrandName"], "Brand X")
         self.assertEqual(constants["InventoryQuantity"], "12")
         self.assertTrue(all("disabled" in control.state() for control in self.window.mainline_constant_controls))
-        self.assertFalse(self.window.mainline_constants_panel.winfo_ismapped())
-        self.assertTrue(all(
-            "disabled" in control.state()
-            for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
-        ))
+        # 链页那套两组常量输入框共用同一份变量，运行中同样必须锁住。
+        self.assertTrue(all("disabled" in control.state() for control in self.window.chain_constant_controls))
+        # 运行中不收起常量列，只是禁用按钮；处理记录仍可打开
+        self.assertIn("disabled", self.window.mainline_constants_view_button.state())
+        self.assertNotIn("disabled", self.window.mainline_log_view_button.state())
+        self.assertTrue(self.window.mainline_constants_panel.winfo_ismapped())
         with patch("app.MessageDialog.showerror"):
             self.window._finish({"success": False, "message": "test cleanup"}, 1)
         settings = json.loads((Path(self.temp.name) / "settings.json").read_text(encoding="utf-8"))
         self.assertNotIn("req05_detail_mode", settings["profiles"]["Req05"])
-        self.assertEqual(self.window._mainline_detail_mode_pref, "constants")
-        self.assertEqual(self.window._mainline_detail_mode, "log")
-        settings = json.loads((Path(self.temp.name) / "settings.json").read_text(encoding="utf-8"))
         self.assertNotIn("mainline_detail_mode", settings["profiles"]["Mainline"])
         self.assertTrue(all(
             "disabled" not in control.state()
             for control in (self.window.mainline_constants_view_button, self.window.mainline_log_view_button)
         ))
+        # 运行出错会主动把处理记录提到眼前
+        self.assertTrue(self.window.log_window.is_open())
 
         self.window.profile_var.set("自定义SKU")
         self.window.update_idletasks()
@@ -804,7 +966,7 @@ class UILayoutTests(unittest.TestCase):
     def test_mainline_worker_adds_constant_json_parameter(self):
         completed = SimpleNamespace(stdout='{"success":true}', stderr="", returncode=0)
         constants = {"BrandName": "Brand X", "InventoryQuantity": "12"}
-        with patch("app.subprocess.run", return_value=completed) as run, patch.object(self.window, "after"):
+        with patch("app.subprocess.Popen", return_value=_fake_popen(completed.stdout, completed.stderr, completed.returncode)) as run, patch.object(self.window, "after"):
             self.window._run_worker(
                 Path("a.xls"), Path("b.xlsx"), Path("out.xlsx"), "Visible", "Mainline", "Replace",
                 mainline_constants=constants,

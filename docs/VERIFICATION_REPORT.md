@@ -1044,3 +1044,95 @@ powershell -NoProfile -ExecutionPolicy Bypass -File mech.ps1       # 16.6 第 1 
 `tests/verify_autofilter.ps1`（`rowsHiddenSkipped=4`）、`verify_mapping.ps1`（match=12 mismatch=0）、
 `tests/verify_multirow.ps1 -Rows 372`（4464 格）、`tests/verify_multirow.ps1 -Rows 5 -BlankAt 3`、
 `py -m unittest tests.test_path_settings tests.test_ui_layout tests.verify_path_settings`（51/51）。
+
+---
+
+## 17. 上架全流程第④步：EAN 分配（2026-11-27）
+
+### 17.1 被测对象
+
+`excel_ean.ps1`（新增）与 `app.py` 的链页第④步编排。契约见 `PROJECT.md` 顶部 C18。
+
+### 17.2 运行方式与结果
+
+```
+tests/verify_ean.ps1 -Rows 3  -Extra 2    29/29，EXIT=0
+tests/verify_ean.ps1 -Rows 50 -Extra 5    29/29，EXIT=0
+py -m unittest discover -s tests -p "test_*.py"    131/131
+```
+
+两档规模各 29 项断言全部通过；全量 unittest 131 项通过。
+
+### 17.3 覆盖的四个场景
+
+| 场景 | 断言要点 | 结果 |
+|---|---|---|
+| A 正常分配（富余 2 条） | `eanUsed=N`、`eanRemaining=2`；`G7:G(6+N)` 逐格等于前 N 条且为文本；`G4` 表头未变；C 只剩 2 条且顺序不变；备份恰好 1 份且仍含全部 N+2 条 | 通过 |
+| B 文件 C 少一条 | 退出码 1、`errorCode=EAN_INSUFFICIENT`、`message` 逐字等于需求文案；`G` 区间全空；C 行数未变；**未生成备份** | 通过 |
+| C 目标区间已有值 | 退出码 1、错误信息含「已有值」；原 `Product ID` 未被覆盖；C 未被消耗 | 通过 |
+| D 同一输出里有更早批次 | 第二批从第 10 行（N=3）追加；第④步只填 7..9 行；第二批 `Product ID` 全空、SKU 完好 | 通过 |
+
+### 17.4 界面
+
+链页 5 行路径框（A / 上架模板 B / 文件 C / 价格计算模板 B / 输出文件），900×760 实拍无重叠；
+缺省状态栏「请补全文件 A、文件 B、文件 C 和价格计算模板 B」，三个未填项显示红框。
+
+### 17.5 未覆盖
+
+- 回滚分支（C 已保存、输出保存失败 → 用备份恢复 C）无法在不注入故障的前提下稳定复现；
+  代码路径为 `rollback=restored|failed`，故障时会在会话日志与 JSON 中显式出现。
+- 文件 C 为 `.xls` 的实机验证（脚本按 `Save()` 兼容，实测只在 `.xlsx` 上做过）。
+- 真实 306 行业务产物的用户人工验收。
+
+---
+
+## 18. 方案改名与下拉重排（T110，2026-11-27）
+
+### 18.1 被测对象
+
+`app.py` 的方案标签常量与下拉顺序、`excel_mapper.ps1` 的方案名文案、`ParallelOutputModeDialog` 的追加说明。契约见 `PROJECT.md` 顶部 C19。
+
+本次是**显示名变更**，不涉及映射逻辑、写入范围或 Excel 交互，因此验证重点在「无一遗漏、无副作用」，而不是产物逐格比对。
+
+### 18.2 改名与顺序
+
+| 位置 | 名称 | 内部 code |
+|---|---|---|
+| 1 | 上架全流程 | `Chain01_03_04` |
+| 2 | 自定义SKU/物流数据 | `Combo02_05` |
+| 3 | 商品基础数据 | `Mainline` |
+| 4 | 获取价格数据 | `Req03` |
+| 5 | 上传价格数据 | `Req04` |
+| 6 | 自定义SKU | `Req02` |
+| 7 | 物流数据 | `Req05` |
+
+### 18.3 运行方式与结果
+
+```powershell
+py -m unittest discover -s tests -p "test_*.py"     # 131/131
+py tests/verify_path_settings.py                    # 9/9
+py tests/verify_ui_integration.py                   # 8/8（真实 Excel）
+tests/verify_ean.ps1 -Rows 3 -Extra 2               # PASSED
+tests/verify_req04.ps1                              # EXIT=0
+tests/verify_req05.ps1                              # EXIT=0
+```
+
+### 18.4 覆盖点
+
+| 项 | 断言方式 | 结果 |
+|---|---|---|
+| 下拉七项顺序 | `test_parallel_fill` 断言 `profile_combo["values"]` 与约定列表**逐项相等** | 通过 |
+| 默认页 | 无有效 `last_profile` 时 `profile_var` 为首项；`verify_path_settings` 的无效 code 回退用例同步改为「上架全流程」 | 通过 |
+| 旧配置兼容 | 131 项单测中的路径/常量/店铺记忆用例全部按内部 code 读取，改名前后的 `settings.json` 互通 | 通过 |
+| 文案无旧名残留 | 遍历主窗口全部控件 `text`，旧名命中数为 **0**；合并页标题为「① 自定义SKU」「② 物流数据」 | 通过 |
+| 下拉不截断 | 实测「自定义SKU/物流数据」113px，`width=24` 容量约 184px | 通过 |
+| 说明文案 | 弹窗改为「紧接已有数据末行追加」，与 `existingLastRow + 1` 实现一致 | 通过 |
+
+### 18.5 顺带发现并修复的既有缺陷
+
+`tests/verify_req04.ps1` 在本次改动**之前**即为 EXIT=1：它仍按 T108 之前的「隔三行」写期望（首次起点 13、追加起点 319、目标行 `index + 13`、空档 319–321 应为空），而实现已改为 `existingLastRow + 1`。已按现行契约同步为 10 / 315 / 316 / `index + 10` / `index + 316`，并把「空档为空」反向改成「追加首行必须紧贴末行」。修复后 EXIT=0，`firstStart=10`、`appendStart=316`。
+
+### 18.6 未覆盖
+
+- 高 DPI（125%/150%）下的下拉宽度与文字截断仍只有 100% 实测。
+- 用户对改名后界面文案的人工验收（「商品基础数据」「获取价格数据」等业务叫法是否符合习惯）。

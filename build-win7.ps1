@@ -17,13 +17,14 @@ New-Item -ItemType Directory -Force 'build-win7', 'releases\win7-x64' | Out-Null
     --distpath 'releases\win7-x64' --workpath 'build-win7\work' --specpath 'build-win7' `
     --icon "$PSScriptRoot\assets\app_icon.ico" --hidden-import windnd `
     --add-data "$PSScriptRoot\excel_mapper.ps1;." `
+    --add-data "$PSScriptRoot\excel_ean.ps1;." `
     --add-data "$PSScriptRoot\assets\app_icon.ico;assets" `
     "$PSScriptRoot\app.py"
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed: $LASTEXITCODE" }
 
 # PyInstaller 5 uses a flat onedir layout; app.py resolves resources beside itself.
 $bundle = Join-Path $PSScriptRoot 'releases\win7-x64\WalmartShelfAssistant'
-foreach ($file in @('WalmartShelfAssistant.exe', 'python38.dll', 'excel_mapper.ps1', 'assets\app_icon.ico', 'tcl86t.dll', 'tk86t.dll')) {
+foreach ($file in @('WalmartShelfAssistant.exe', 'python38.dll', 'excel_mapper.ps1', 'excel_ean.ps1', 'assets\app_icon.ico', 'tcl86t.dll', 'tk86t.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $bundle $file))) { throw "Missing bundled file: $file" }
 }
 Copy-Item -LiteralPath 'docs\WIN7.md' -Destination (Join-Path $bundle 'WIN7-README.txt') -Force

@@ -1,0 +1,550 @@
+"""「上架全流程」串联方案（选品 → 价格计算 → 价格信息 → EAN 分配）的界面与编排测试。
+
+覆盖点：
+  · 方案下拉新增「上架全流程」项（末项），链页字段齐全（A / 上架模板 B /
+    文件 C / 价格计算模板 B / 输出文件 / 统一导出范围）；
+  · 就绪状态要求 A、上架模板 B、文件 C、价格计算模板 B 与最终输出五项齐备；
+  · 输出文件默认按「日期+店铺名」自动填，店铺名为默认值时去掉店铺名；
+  · 三个映射步骤的 mapper 命令行参数构造正确（含 -WriteStartRow 与常量）；
+  · 第④步的 excel_ean.ps1 参数取第①步的 writeStartRow / rowsWritten；
+  · 三步全成功与中途失败的汇总逻辑，以及 EAN 不足时的专用提示。
+"""
+
+import json
+import os
+import stat
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+from tkinter import ttk
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+def _fake_popen(stdout, stderr="", returncode=0):
+    """仿 _run_subprocess_with_timeout 用到的 Popen 实例：communicate + returncode + poll。"""
+    proc = MagicMock()
+    proc.communicate.return_value = (stdout, stderr)
+    proc.returncode = returncode
+    proc.poll.return_value = returncode
+    return proc
+from app import (  # noqa: E402
+    CHAIN_EAN_LABEL,
+    CHAIN_LABEL,
+    CONSTANTS_WINDOW_SIZE,
+    EAN_INSUFFICIENT_MESSAGE,
+    MAINLINE_CONSTANT_FIELDS,
+    REQ04_UNIT_FIELDS,
+    ShelfAssistant,
+)
+
+MAINLINE_LABEL = "商品基础数据"
+REQ03_LABEL = "获取价格数据"
+REQ04_LABEL = "上传价格数据"
+
+
+class ChainFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.settings = Path(self.temp.name) / "settings.json"
+        self.window = ShelfAssistant(settings_path=self.settings)
+        self.addCleanup(self._close_window)
+        self.window.geometry("+4000+4000")
+        self.window.update()
+
+    def _close_window(self):
+        try:
+            exists = self.window.winfo_exists()
+        except tk.TclError:
+            return
+        if exists:
+            tk.Tk.destroy(self.window)
+
+    def _touch(self, name):
+        path = Path(self.temp.name) / name
+        path.touch()
+        return path
+
+    def _open_chain_page(self):
+        self.window._show_profile_page(CHAIN_LABEL)
+        self.window.update()
+
+    def _fill_chain_paths(self):
+        a = self._touch("选品.xls")
+        template = self._touch("商品上架模板.xlsx")
+        ean = self._touch("WAL_EAN.xlsx")
+        price_target = self._touch("XPY沃尔玛价格计算.xls")
+        self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(a))
+        self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(template))
+        self.window.chain_ean_var.set(str(ean))
+        self.window._profile_path_vars[REQ03_LABEL]["target"].set(str(price_target))
+        self.window.update()
+        return {"a": a, "template": template, "ean": ean, "price_target": price_target}
+
+    def test_chain_entry_exists_and_page_builds(self):
+        self._open_chain_page()
+        self.assertEqual(self.window._active_profile_label, CHAIN_LABEL)
+        self.assertTrue(self.window._profile_pages[CHAIN_LABEL].winfo_ismapped())
+        # 链页字段：A（初始数据）、B（价格模板）、C（EAN）、D（上架模板）、输出文件。
+        expected = {"source", "target", "ean", "price_target", "final_output"}
+        self.assertEqual(set(self.window._chain_entries), expected)
+
+    def test_chain_rows_run_in_alphabetical_order(self):
+        """五行从上到下必须是 A→B（价格）→C→D（上架模板）→输出文件。"""
+        self._open_chain_page()
+        page = self.window._profile_pages[CHAIN_LABEL]
+        rows = {}
+        for key, entry in self.window._chain_entries.items():
+            info = entry.grid_info()
+            self.assertEqual(str(info.get("in")), str(page), f"{key} 应直接画在链页上")
+            rows[key] = int(info["row"])
+        order = sorted(rows, key=lambda key: rows[key])
+        self.assertEqual(
+            order, ["source", "price_target", "ean", "target", "final_output"],
+            "行序应为 A → B（价格模板）→ C（EAN）→ D（上架模板）→ 输出文件",
+        )
+        # 每一行左侧的标签文字也要对得上，避免只调了行号忘了文案。
+        labels = {}
+        for key, entry in self.window._chain_entries.items():
+            row = int(entry.grid_info()["row"])
+            label_widget = [
+                child for child in page.winfo_children()
+                if isinstance(child, ttk.Label)
+                and str(child.grid_info().get("row", "")) == str(row)
+                and str(child.grid_info().get("column", "")) == "0"
+            ]
+            self.assertEqual(len(label_widget), 1, f"{key} 行应有且只有一个标签")
+            labels[key] = label_widget[0].cget("text")
+        self.assertEqual(labels["source"], "文件 A（初始数据）")
+        self.assertEqual(labels["price_target"], "文件 B（价格模板）")
+        self.assertEqual(labels["ean"], CHAIN_EAN_LABEL)
+        self.assertEqual(labels["target"], "文件 D（上架模板）")
+        self.assertEqual(labels["final_output"], "输出文件")
+
+    def test_chain_page_keeps_single_separator_above_range(self):
+        """输入行与「输出文件」之间不再画横线，只剩「输出文件 → 导出范围」那一条。"""
+        self._open_chain_page()
+        page = self.window._profile_pages[CHAIN_LABEL]
+        separators = [
+            child for child in page.winfo_children() if isinstance(child, ttk.Separator)
+        ]
+        self.assertEqual(len(separators), 1, "链页应只剩一条分隔线")
+        output_row = int(self.window._chain_entries["final_output"].grid_info()["row"])
+        self.assertEqual(int(separators[0].grid_info()["row"]), output_row + 1)
+
+    def test_chain_page_exposes_two_group_constants_view(self):
+        """链页要看得到「常量列」按钮，弹窗里两组常量各占一块，第一组一屏可见。"""
+        self._open_chain_page()
+        self.assertTrue(self.window.mainline_constants_view_button.winfo_manager())
+        self.assertTrue(self.window.mainline_constants_count_label.winfo_manager())
+        self.assertEqual(
+            self.window.chain_constants_count_var.get(),
+            "商品基础数据 已填 0/22 · 上传价格数据 已填 0/4",
+        )
+        self.assertEqual(
+            str(self.window.mainline_constants_count_label.cget("text")),
+            "商品基础数据 已填 0/22 · 上传价格数据 已填 0/4",
+        )
+
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+        self.assertTrue(self.window.constants_window.is_open())
+        self.assertEqual(self.window.constants_window.title(), f"常量列 — {CHAIN_LABEL}")
+        self.assertTrue(self.window.chain_constants_panel.winfo_ismapped())
+        for label, panel in self.window._constants_panels().items():
+            if label != CHAIN_LABEL:
+                self.assertFalse(panel.winfo_ismapped(), label)
+
+        # 两组各自的字段齐全，分组标题写明项数与写入目标。
+        self.assertEqual(len(self.window.chain_mainline_controls), len(MAINLINE_CONSTANT_FIELDS))
+        self.assertEqual(len(self.window.chain_req04_controls), len(REQ04_UNIT_FIELDS))
+        self.assertTrue(all(
+            "disabled" not in control.state() for control in self.window.chain_constant_controls
+        ))
+        titles = [
+            child.cget("text")
+            for child in self.window.chain_constants_inner.winfo_children()
+            if isinstance(child, ttk.LabelFrame)
+        ]
+        self.assertEqual(len(titles), 2)
+        self.assertIn("商品基础数据", titles[0])
+        self.assertIn("上传价格数据", titles[1])
+        self.assertIn(str(len(MAINLINE_CONSTANT_FIELDS)), titles[0])
+        self.assertIn(str(len(REQ04_UNIT_FIELDS)), titles[1])
+        # 窗口高度按「第一组 22 项刚好完整可见」定：最后一行不能被窗口底边裁掉。
+        canvas = self.window.chain_constants_canvas
+        last_mainline = self.window.chain_mainline_controls[-1]
+        self.assertLess(
+            last_mainline.winfo_rooty() + last_mainline.winfo_height() - canvas.winfo_rooty(),
+            canvas.winfo_height(),
+            "第一组最后一行必须在窗口内完整可见",
+        )
+        # 两组合计高于画布，第二组要靠内部滚动看全（这正是本次要的滑窗）。
+        self.assertGreater(
+            self.window.chain_constants_inner.winfo_reqheight(),
+            canvas.winfo_height(),
+            "内容应高于画布，否则滚动条只是个摆设",
+        )
+        canvas.yview_moveto(1.0)
+        self.window.update()
+        last_req04 = self.window.chain_req04_controls[-1]
+        self.assertLessEqual(
+            last_req04.winfo_rooty() + last_req04.winfo_height() - canvas.winfo_rooty(),
+            canvas.winfo_height(),
+            "滚到底时第二组最后一行也要完整可见",
+        )
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+
+    def test_chain_constants_window_is_sized_to_the_first_group(self):
+        """弹窗宽度与商品基础数据一致，高度落在「第一组占满、第二组不露」这一档。"""
+        self._open_chain_page()
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+        dialog = self.window.constants_window
+        self.assertEqual(dialog.winfo_width(), CONSTANTS_WINDOW_SIZE["商品基础数据"][0])
+        self.assertEqual(dialog.winfo_height(), 560)
+        # 打开时停在顶部：① 组边框底完整可见，② 组一行都不许露出来。
+        canvas = self.window.chain_constants_canvas
+        groups = [
+            child for child in self.window.chain_constants_inner.winfo_children()
+            if isinstance(child, ttk.LabelFrame)
+        ]
+        first_bottom = groups[0].winfo_rooty() + groups[0].winfo_height() - canvas.winfo_rooty()
+        second_top = groups[1].winfo_rooty() - canvas.winfo_rooty()
+        self.assertLessEqual(first_bottom, canvas.winfo_height(), "第一组边框底必须完整可见")
+        self.assertGreater(second_top, canvas.winfo_height(), "第二组不能露出任何一条边")
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+
+    def test_chain_constants_scroll_resets_to_top(self):
+        """滚到底后关掉重开、或切到别的方案再切回，都从顶部开始。"""
+        self._open_chain_page()
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+        canvas = self.window.chain_constants_canvas
+
+        canvas.yview_moveto(1.0)
+        self.window.update()
+        self.assertGreater(canvas.yview()[0], 0.1, "先确认确实滚下去了")
+
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+        self.assertAlmostEqual(canvas.yview()[0], 0.0, places=6, msg="重开应回到顶部")
+
+        canvas.yview_moveto(1.0)
+        self.window.update()
+        self.window.profile_var.set(REQ04_LABEL)
+        self.window.update()
+        self.window.profile_var.set(CHAIN_LABEL)
+        self.window.update()
+        self.assertAlmostEqual(canvas.yview()[0], 0.0, places=6, msg="切回应回到顶部")
+
+    def test_chain_constant_entries_share_the_single_profile_values(self):
+        """链页那套输入框与两个单方案页绑同一份变量：改一处，三处同步。"""
+        self._open_chain_page()
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+
+        mainline_entry = self.window.chain_mainline_controls[0]
+        mainline_entry.delete(0, "end")
+        mainline_entry.insert(0, "CoffeeMaker")
+        req04_entry = self.window.chain_req04_controls[0]
+        req04_entry.delete(0, "end")
+        req04_entry.insert(0, "cm")
+        self.window.update()
+
+        mainline_key = list(MAINLINE_CONSTANT_FIELDS)[0]
+        req04_key = list(REQ04_UNIT_FIELDS)[0]
+        self.assertEqual(self.window._mainline_constant_vars[mainline_key].get(), "CoffeeMaker")
+        self.assertEqual(self.window._req04_unit_vars[req04_key].get(), "cm")
+        self.assertEqual(self.window.mainline_constant_controls[0].get(), "CoffeeMaker")
+        self.assertEqual(self.window.req04_constant_controls[0].get(), "cm")
+        self.assertEqual(
+            self.window.chain_constants_count_var.get(),
+            "商品基础数据 已填 1/22 · 上传价格数据 已填 1/4",
+        )
+        # 运行参数读的是同一份变量，链式第①③步自然带上这里填的值。
+        self.assertEqual(
+            {k: v.get().strip() for k, v in self.window._mainline_constant_vars.items()}[mainline_key],
+            "CoffeeMaker",
+        )
+
+        # 收起弹窗后按钮转为「待填」高亮，再打开即恢复常态。
+        self.window.mainline_constants_view_button.invoke()
+        self.window.update()
+        self.assertEqual(str(self.window.mainline_constants_view_button["style"]), "MainlineAttention.TButton")
+
+    def test_constant_count_label_follows_the_active_profile(self):
+        """工具条计数不再固定挂主线：物流页显示 3 项、链页显示两组。"""
+        self._open_chain_page()
+        self.assertIn("上传价格数据", str(self.window.mainline_constants_count_label.cget("text")))
+        self.window.profile_var.set(REQ04_LABEL)
+        self.window.update()
+        self.assertFalse(self.window.chain_constants_panel.winfo_ismapped())
+        self.assertEqual(str(self.window.mainline_constants_count_label.cget("text")), "已填 0/4")
+        self.window.profile_var.set("物流数据")
+        self.window.update()
+        self.assertEqual(str(self.window.mainline_constants_count_label.cget("text")), "已填 0/3")
+        self.window.profile_var.set(CHAIN_LABEL)
+        self.window.update()
+        self.assertEqual(
+            str(self.window.mainline_constants_count_label.cget("text")),
+            "商品基础数据 已填 0/22 · 上传价格数据 已填 0/4",
+        )
+
+    def test_chain_ready_status_requires_all_fields(self):
+        self._open_chain_page()
+        self.assertIn("请补全", self.window.status_var.get())
+        # 空着时 C（EAN）与 B（价格模板）也要标红，和 A / D 的缺项提示一致。
+        self.assertIn("Missing", str(self.window._chain_entries["ean"].cget("style")))
+        self.assertIn("Missing", str(self.window._chain_entries["price_target"].cget("style")))
+        self._fill_chain_paths()
+        self.assertEqual(self.window.status_var.get(), "就绪（四个过程将顺序执行）")
+        self.assertNotIn("Missing", str(self.window._chain_entries["price_target"].cget("style")))
+        # 清空文件 C 后回到未就绪：EAN 是第④步的硬前提。
+        self.window.chain_ean_var.set("")
+        self.window.update()
+        self.assertIn("请补全", self.window.status_var.get())
+        self.window.chain_ean_var.set(str(Path(self.temp.name) / "WAL_EAN.xlsx"))
+        # 清空文件 B（价格模板）后同样回到未就绪。
+        self.window._profile_path_vars[REQ03_LABEL]["target"].set("")
+        self.window.update()
+        self.assertIn("请补全", self.window.status_var.get())
+        self.assertIn("Missing", str(self.window._chain_entries["price_target"].cget("style")))
+
+    def test_chain_final_output_gets_the_same_missing_style(self):
+        """「输出文件」也要参与缺项橙框，不能停在 ttk 默认样式（C29）。
+
+        这一行用 register=False 创建，既不在 _path_vars 的遍历里，也不在链页的
+        两个特例里，于是长期显示成「四行橙框 + 最后一行灰框」。自动填默认值又
+        发生在 _mark_paths_dirty 的刷新之后，所以即便补进特例也还要一条变量回调，
+        否则文件 D 填好、输出名已经自动带上，边框却还是橙的。
+        """
+        self._open_chain_page()
+        entry = self.window._chain_entries["final_output"]
+        self.assertEqual(str(entry.cget("style")), "Missing.TEntry")
+        self._fill_chain_paths()
+        self.assertTrue(self.window.chain_final_output_var.get())
+        self.assertEqual(str(entry.cget("style")), "TEntry")
+        # 清空后回到缺项样式，状态栏也不能再报「就绪」。
+        self.window.chain_final_output_var.set("")
+        self.assertEqual(str(entry.cget("style")), "Missing.TEntry")
+        self.assertIn("请补全", self.window.status_var.get())
+
+    def test_chain_default_final_output_name(self):
+        self._open_chain_page()
+        paths = self._fill_chain_paths()
+        # 店铺名默认为「默认路径」，去掉店铺名部分，只保留日期前缀。
+        final_name = f"{self.window._chain_default_stem('.xlsx')}商品上架模板.xlsx"
+        expected = str(paths["template"].with_name(final_name))
+        self.assertEqual(self.window.chain_final_output_var.get(), expected)
+
+    def test_chain_final_output_name_includes_store(self):
+        self._open_chain_page()
+        paths = self._fill_chain_paths()
+        # 自定义店铺名后，文件名包含店铺名。
+        self.window._active_path_memory = "奇点店铺"
+        self.window.chain_final_output_var.set("")  # 清空后触发默认重填
+        self.window._update_chain_final_output()
+        mmdd = self.window._chain_default_stem(".xlsx")
+        self.assertIn("奇点店铺", mmdd)
+        final_name = f"{mmdd}商品上架模板.xlsx"
+        expected = str(paths["template"].with_name(final_name))
+        self.assertEqual(self.window.chain_final_output_var.get(), expected)
+
+    def test_chain_step_command_builds_write_start_and_constants(self):
+        step = {
+            "name": "③ 上传价格数据", "profile": "Req04",
+            "source": Path("middle.xls"), "target": Path("template.xlsx"),
+            "output": Path("final.xlsx"), "output_mode": "AppendExisting",
+            "row_mode": "Visible",
+            "constants": {"AssembledProductDepthUnit": "cm"},
+            "write_start_row": 7,
+        }
+        with patch("app.subprocess.Popen", return_value=_fake_popen(
+                json.dumps({"success": True, "rowsWritten": 306}))) as run:
+            payload, code = self.window._run_chain_step(step)
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["success"])
+        command = run.call_args[0][0]
+        self.assertIn("-WriteStartRow", command)
+        self.assertEqual(command[command.index("-WriteStartRow") + 1], "7")
+        self.assertIn("-Req04UnitConstantsBase64", command)
+        self.assertIn("-OutputMode", command)
+        self.assertIn("AppendExisting", command)
+
+    def test_chain_worker_backfills_write_start_from_first_step(self):
+        # 三步结果：第①步 writeStartRow=7，第③步应被回填为 7。
+        step1 = {"name": "①", "profile": "Mainline", "write_start_row": None}
+        payload1 = {"success": True, "writeStartRow": 7}
+        step2 = {"name": "②", "profile": "Req03", "write_start_row": None}
+        payload2 = {"success": True, "writeStartRow": 2}
+        step3 = {"name": "③", "profile": "Req04", "write_start_row": None}
+        payload3 = {"success": True, "writeStartRow": 7}
+
+        results = []
+        captured_steps = []
+
+        def fake_step(step):
+            captured_steps.append(dict(step))
+            idx = len(captured_steps)
+            return [payload1, payload2, payload3][idx - 1], 0
+
+        with patch.object(self.window, "_run_chain_step", side_effect=fake_step):
+            with patch.object(self.window, "_schedule_chain_log"):
+                with patch.object(self.window, "after", side_effect=lambda *a: None):
+                    self.window._run_chain_worker([step1, step2, step3], Path("final.xlsx"), Path("middle.xls"))
+        # 第③步的 write_start_row 应被回填为第①步的 writeStartRow=7。
+        self.assertEqual(captured_steps[2]["write_start_row"], 7)
+
+    def test_finish_chain_success_summary(self):
+        results = [
+            ({"name": "① 商品基础数据"}, {"success": True, "rowsRead": 306, "rowsWritten": 306}, 0),
+            ({"name": "② 获取价格数据"}, {"success": True, "rowsRead": 306, "rowsWritten": 306}, 0),
+            ({"name": "③ 上传价格数据"}, {"success": True, "rowsRead": 306, "rowsWritten": 306}, 0),
+        ]
+        with patch.object(self.window, "_restore_idle_ui"):
+            with patch.object(self.window, "_write_log"):
+                with patch("app.CompletionDialog"):
+                    self.window._finish_chain(results, Path("final.xlsx"), Path("middle.xls"))
+        self.assertEqual(self.window.status_var.get(), "处理完成")
+        self.assertIsNotNone(self.window._profile_last_outputs[CHAIN_LABEL])
+
+    def test_finish_chain_failure_reports_step(self):
+        results = [
+            ({"name": "① 商品基础数据"}, {"success": True, "rowsWritten": 306}, 0),
+            ({"name": "② 获取价格数据"}, {"success": False, "message": "价格计算失败", "stage": "写入获取价格数据"}, 1),
+            ({"name": "③ 上传价格数据"}, {"success": False, "message": "未执行"}, 1),
+        ]
+        with patch.object(self.window, "_restore_idle_ui"):
+            with patch.object(self.window, "_write_log"):
+                with patch.object(self.window, "_auto_show_log"):
+                    with patch("app.MessageDialog.showerror"):
+                        self.window._finish_chain(results, Path("final.xlsx"), Path("middle.xls"))
+        self.assertEqual(self.window.status_var.get(), "处理失败")
+        self.assertIsNone(self.window._profile_last_outputs[CHAIN_LABEL])
+
+    def test_chain_rejects_read_only_ean_before_starting(self):
+        # 文件 C 会被删行写回：只读或已被 Excel 占用时必须在开跑前拒绝，
+        # 不能等前三个过程跑完才在第④步失败。
+        self._open_chain_page()
+        paths = self._fill_chain_paths()
+        os.chmod(paths["ean"], stat.S_IREAD)
+        self.addCleanup(os.chmod, paths["ean"], stat.S_IWRITE)
+        with patch("app.MessageDialog.showwarning") as warning:
+            with patch.object(self.window, "_auto_show_log"):
+                with patch("app.threading.Thread") as thread:
+                    self.window._run_chain_mapping()
+        thread.assert_not_called()
+        self.assertIn(CHAIN_EAN_LABEL, warning.call_args[0][1])
+
+    def test_chain_ean_step_command_passes_output_and_range(self):
+        step = {
+            "name": "④ EAN 编码分配", "kind": "ean",
+            "output": Path("final.xlsx"), "ean": Path("WAL_EAN.xlsx"),
+            "start_row": 7, "row_count": 306,
+        }
+        with patch("app.subprocess.Popen", return_value=_fake_popen(
+                json.dumps({"success": True, "eanUsed": 306, "eanRemaining": 12}))) as run:
+            payload, code = self.window._run_chain_step(step)
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["success"])
+        command = run.call_args[0][0]
+        self.assertTrue(command[command.index("-File") + 1].endswith("excel_ean.ps1"))
+        self.assertEqual(command[command.index("-OutputPath") + 1], "final.xlsx")
+        self.assertEqual(command[command.index("-EanPath") + 1], "WAL_EAN.xlsx")
+        self.assertEqual(command[command.index("-StartRow") + 1], "7")
+        self.assertEqual(command[command.index("-RowCount") + 1], "306")
+
+    def test_chain_worker_backfills_ean_range_from_first_step(self):
+        steps = [
+            {"name": "①", "profile": "Mainline"},
+            {"name": "②", "profile": "Req03"},
+            {"name": "③", "profile": "Req04", "write_start_row": None},
+            {"name": "④", "kind": "ean", "start_row": None, "row_count": None},
+        ]
+        payloads = [
+            {"success": True, "writeStartRow": 7, "rowsWritten": 4},
+            {"success": True},
+            {"success": True},
+            {"success": True, "eanUsed": 4, "eanRemaining": 6},
+        ]
+        captured = []
+
+        def fake_step(step):
+            captured.append(dict(step))
+            return payloads[len(captured) - 1], 0
+
+        with patch.object(self.window, "_run_chain_step", side_effect=fake_step):
+            with patch.object(self.window, "_schedule_chain_log"):
+                with patch.object(self.window, "after", side_effect=lambda *a: None):
+                    self.window._run_chain_worker(steps, Path("final.xlsx"), Path("middle.xls"))
+        self.assertEqual(len(captured), 4)
+        self.assertEqual(captured[2]["write_start_row"], 7)
+        self.assertEqual(captured[3]["start_row"], 7)
+        self.assertEqual(captured[3]["row_count"], 4)
+
+    def test_chain_worker_skips_ean_when_batch_is_empty(self):
+        steps = [
+            {"name": "①", "profile": "Mainline"},
+            {"name": "②", "profile": "Req03"},
+            {"name": "③", "profile": "Req04", "write_start_row": None},
+            {"name": "④", "kind": "ean", "start_row": None, "row_count": None},
+        ]
+        payloads = [
+            {"success": True, "writeStartRow": 7, "rowsWritten": 0},
+            {"success": True},
+            {"success": True},
+        ]
+        captured = []
+
+        def fake_step(step):
+            captured.append(dict(step))
+            return payloads[len(captured) - 1], 0
+
+        finished = []
+        with patch.object(self.window, "_run_chain_step", side_effect=fake_step):
+            with patch.object(self.window, "_schedule_chain_log"):
+                with patch.object(self.window, "after", side_effect=lambda *a: finished.append(a)):
+                    self.window._run_chain_worker(steps, Path("final.xlsx"), Path("middle.xls"))
+        # 没有新增行时不启动 Excel，也不消耗文件 C。
+        self.assertEqual(len(captured), 3)
+        results = finished[0][2]
+        self.assertTrue(results[3][1]["skipped"])
+        self.assertEqual(results[3][1]["eanUsed"], 0)
+
+    def test_finish_chain_shows_ean_shortage_message(self):
+        results = [
+            ({"name": "① 商品基础数据"}, {"success": True, "rowsWritten": 4}, 0),
+            ({"name": "② 获取价格数据"}, {"success": True, "rowsWritten": 4}, 0),
+            ({"name": "③ 上传价格数据"}, {"success": True, "rowsWritten": 4}, 0),
+            ({"name": "④ EAN 编码分配", "kind": "ean"}, {
+                "success": False, "errorCode": "EAN_INSUFFICIENT",
+                "message": EAN_INSUFFICIENT_MESSAGE,
+                "detail": "文件 C 可用 2 条，本次需要 4 条。",
+            }, 1),
+        ]
+        with patch.object(self.window, "_restore_idle_ui"):
+            with patch.object(self.window, "_write_log"):
+                with patch.object(self.window, "_auto_show_log"):
+                    with patch("app.MessageDialog.showwarning") as warning:
+                        with patch("app.MessageDialog.showerror") as error:
+                            self.window._finish_chain(results, Path("final.xlsx"), Path("middle.xls"))
+        # 不足时必须原样弹出需求指定文案，而不是通用失败提示。
+        self.assertEqual(warning.call_args[0][1], EAN_INSUFFICIENT_MESSAGE)
+        error.assert_not_called()
+        self.assertIn("EAN 编码不足", self.window.summary_var.get())
+        # C35：EAN 不足时「前三个过程的输出已保留」，last_output 应指向 final_output
+        # （让「打开输出位置」按钮可用），而不是被清空。
+        self.assertEqual(self.window._profile_last_outputs[CHAIN_LABEL], Path("final.xlsx").resolve())
+
+
+if __name__ == "__main__":
+    unittest.main()

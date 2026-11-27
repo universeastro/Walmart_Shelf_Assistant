@@ -1,5 +1,494 @@
 # 任务清单
 
+## 当前工作：T126 一键生成常量弹窗高度对齐上架全流程（只露第一组）（2026-11-27）
+
+两项诉求：
+
+1. **调顺序**：一键生成页三个任务改为 ① 上架全流程 → ② 自定义SKU → ③ 物流数据（C31 原为 自定义SKU → 物流数据 → 上架全流程）。
+2. **常量同步**：经查「同店常量按店铺隔离 + 同店多页同字段同步」**已实现**（三组常量各只有一份变量，且随店铺记忆走），未写新逻辑，只补显式契约 + 聚焦测试。
+
+**改动**：
+
+- `app.py`：`_build_triple_page` 三块重排（上架→自定义→物流），标题序号改 ①②③；`TRIPLE_TASKS` 改为 `(CHAIN_LABEL, "自定义SKU", "物流数据")`；`_run_triple_mapping` 先插 CHAIN 再插另外两个（日志顺序）；`_triple_cross_checks` 互斥报错、`_collect_triple_chain_job` / `_run_triple_mapping` docstring 里的序号一并改。
+- `tests/test_triple_page.py`：新增 `test_triple_task_order_is_chain_then_sku_then_shipping`（递归扫区块标题，锁定 C32 顺序）、`test_triple_constants_share_the_single_profile_variables`（锁定 C33 常量同源 + 重启持久化）。
+
+**验证**：unittest **157/157**（155 + 2）；`e2e_t101` PASS；`probe_ui_tier_a` 38/38；截图确认 ① 上架全流程、② 自定义SKU 在前（③ 物流数据在滚动下方）。
+
+**契约**：`PROJECT.md` 新增 C32（任务顺序）+ C33（常量共享，标注"已实现、补契约"）；C31 裁决④处标注顺序被 C32 取代。
+
+---
+
+## 上一工作：T124 新增「一键生成」方案（三任务并行，排第一）（2026-11-27）
+
+新增方案「一键生成」，排方案顺序第一（启动默认页）。页面 = 顶部一行共用「文件 A（初始数据）」+ 三个任务竖排（① 自定义SKU / ② 物流数据 / ③ 上架全流程，之间一条分隔线），点「开始填充」三任务并行；常量列在「商品基础数据 22 + 上传价格数据 4」后追加「物流数据 3」，共 29 项，滑窗滚动。
+
+**用户裁决**：① 方案名「一键生成」；② ③ 含 EAN 分配（读法 A）；③ 路径与常量共享现有五方案那一份（无第二套配置、无迁移）；④ 一个任务失败其余继续。
+
+**改动**：
+
+- `app.py`：`TRIPLE_LABEL/TRIPLE_CODE/TRIPLE_TASKS/TRIPLE_MEMBERS/TRIPLE_DROP_TARGETS` 常量；`PROFILE_ORDER` 首位插入；集合断言、`PROFILE_CODE_BY_LABEL`、`_profile_path_vars/_row_mode/_req05/_output_labels[TRIPLE_LABEL]` 别名；`_build_triple_page`（九框 + 三范围 + ②行内常量折叠）；常量弹窗 `triple_constants_panel`（三组 canvas）；`_triple_path_variables` / `_choose_triple_path/_output` / `_sync_triple_shared_source` / `_toggle_triple_constants` 等；`_refresh_ready_status` 三任务分支；`_apply_row_mode_row` / `_show_profile_page` / `_set_busy_ui` 纳入新页；`_run_triple_mapping` + `_collect_triple_chain_job` + `_triple_cross_checks`；`_build_chain_steps` 抽出共用四步；`_run_chain_worker`/`_finish_chain_job` 支持 job_id 并入 `_finish_parallel`；`_show_parallel_summary` 文案按条数走。
+- 共用 A 只在「用户编辑那一行」+「开跑前」同步，**不在**进页/启动同步——避免打开程序就把 ① ② 各自保存的 source 覆盖掉（路径记忆五方案独立）。
+- 测试：`tests/test_triple_page.py`（7 项，含三任务登记、输出互撞拦截、三组常量）；`test_path_settings` / `test_parallel_fill` / `test_ui_layout` / `verify_path_settings` 的「首页=上架全流程」断言改为 `PROFILE_ORDER[0]`，B 行标签测试补三行。
+
+**验证**：unittest **155/155**（148 + 7）；`measure_ui_budget` PASS；`verify_path_settings` 9/9；`e2e_t101` PASS；`probe_ui_tier_a` 38/38；截图 `%TEMP%\t124\`（三档 + 常量弹窗三组）。
+
+**契约**：`PROJECT.md` 新增 C31。
+
+**未做/遗留**：真实三任务 Excel 并发未能自动化验证——沙箱禁止并行起 PowerShell 子进程；但 ① ② 并行沿用已在产的合并页两线程，③ 的四步串行已由 `test_chain_flow` 覆盖，三线程登记/汇总已单测。真机三实例内存峰值待打包后实测。
+
+---
+
+## 上一工作：T123 合并页 ① 的 B 行统一叫「自定义模板」（2026-11-27）
+
+T120 曾按用户要求让合并页 ① 单叫「文件 B（自定义SKU）」、与单方案页「（自定义模板）」刻意不同，为此单列了 `COMBO_TARGET_LABELS`。用户现在要求统一。
+
+**结构裁决**（在 A/B/C 三个方案中选 A）：改名后两张表内容完全重合，合并成一张 `TARGET_LABELS`，删除 `COMBO_TARGET_LABELS`。
+
+**改动**：
+
+- `app.py`：删 `COMBO_TARGET_LABELS` 定义；`_build_combo_page` 与 `_collect_parallel_job` 两处引用改查 `TARGET_LABELS`；表头注释改写（说明 C30 为何收表、以及不要为合并页再造表）。`run_mapping` 在合并页提前 return，故表里不加 `COMBO_LABEL` 键。
+- `tests/test_ui_layout.py`：删 `COMBO_TARGET_LABELS` 断言与 import，合并页期望改为 `sorted(TARGET_LABELS[m] for m in COMBO_MEMBERS)`；docstring 更新为「共用一张表」。
+- `tests/test_parallel_fill.py`：grid 注释里的旧名同步（「文件 B（自定义模板）」仍是 129px）。
+
+**实测**：新名与旧名同宽（129px，A 行 117px），合并页五行 `winfo_x=151`、`winfo_width=761` 完全一致；报错前缀变「自定义SKU 文件 B（自定义模板）：未填写路径」，重复感比原来轻。
+
+**验证**：unittest **148/148**；`measure_ui_budget` PASS；`verify_path_settings` 9/9；`e2e_t101` PASS；截图 `%TEMP%\t123\c30_1100.png` / `c30_720.png`。
+
+**契约**：`PROJECT.md` 新增 C30，并在 C27 裁决①处标注被取代（原文不改写）。
+
+---
+
+## 上一工作：T122 链页「输出文件」补上缺项橙框（2026-11-27）
+
+同一页里四行路径框空着是橙框，最后一行「输出文件」却是灰框。根因不是样式没定义，是这个框没被登记进缺项刷新：它用 `register=False` 创建，既不在 `_path_vars` 遍历里，也不在 `_refresh_ready_status` 的链页特例（`ean`／`price_target`）里；`chain_final_output_var` 上又没有 trace，自动命名也带不动它。
+
+**用户裁决**：① 空 → 橙框（与上面四行同规则），不是把四行改成灰框；② 输出文件同时纳入「就绪」判断与提示（消除「橙框 + 就绪」矛盾）。
+
+**改动**：
+
+- `app.py`：`_refresh_ready_status` 链页特例加 `("final_output", self.chain_final_output_var)`；`chain_final_output_var.trace_add("write", self._on_chain_output_changed)`——自动命名发生在 `_mark_paths_dirty` 刷新之后，必须有这条回调才不会慢一拍；`ready` 增加输出文件一条，未齐文案改「请补全文件 A、文件 B、文件 C、文件 D 和输出文件」。
+- `tests/test_chain_flow.py`：新增 `test_chain_final_output_gets_the_same_missing_style`（空→橙、自动填→白、清空→橙 + 状态回「请补全」）。
+- `tests/test_ui_layout.py`：新增 `test_every_path_entry_carries_a_missing_or_normal_style`，七个页面全扫，`ttk.Entry`（`Constant.TEntry` 除外）的 style 不允许为空串。
+
+**验证**：unittest **148/148**（146 + 2）；`measure_ui_budget` PASS；`verify_path_settings` 9/9；`e2e_t101` PASS；`probe_ui_tier_a` 38/38；截图 `%TEMP%\t122\c29_*.png` 三种状态（空全橙 / 填齐全白 / 清输出只最后一行橙）。
+
+**契约**：`PROJECT.md` 新增 C29。
+
+---
+
+## 上一工作：T121 启动固定停在第一页（2026-11-27）
+
+原来「有 `last_profile` 就恢复上次方案」，用户要求每次打开都在同一个起点：方案排序里的第一项。
+
+**改动**：
+
+- `app.py`：`profile_var` 初值与 `_active_profile_label` 都取 `PROFILE_ORDER[0]`（不再写死 `CHAIN_LABEL`）；删掉 `_load_paths` 里读取 `last_profile` 并切页的整段分支（含合并页/链页两个特判），也删掉随之失效的 `legacy_parallel` 迁移；v1 顶层路径迁移仍照旧，只是不再顺带切页。
+- `last_profile` 继续写入，只作降级兼容（老便携包还能回到上次页面），本版本读到不用。
+- 测试：`test_path_settings` 五个「重启回到上次页」的断言改为「停第一页 + 切过去看数据仍在」；新增 `test_startup_always_lands_on_first_page_of_profile_order`（七个 code 轮流）；`test_parallel_fill` 的合并页恢复用例改为「不恢复」+ 旧并行开关失效；`verify_path_settings` 同步。
+
+**验证**：unittest **146/146**；`verify_path_settings` 9/9；`e2e_t101` PASS；`probe_ui_tier_a` 38/38；截图确认配置写 `last_profile: Req05` 时仍打开「上架全流程」。
+
+**契约**：`PROJECT.md` 新增 C28（并标注 C19 ③ 与 C19 边界 3 被取代）。
+
+---
+
+## 上一工作：T120 文件 B 按模板命名（2026-11-27）
+
+七个位置的「文件 B（目标文件）」看不出该填哪份模板，只能靠记。按各方案实际模板命名，共五种叫法。
+
+**用户裁决**：① 合并页 ① 用「（自定义SKU）」、单方案页用「（自定义模板）」，**刻意不同名，不要统一**；② 开跑校验的报错前缀跟随新名；③ 接受含「自定义」的标签宽 13px（输入框右移 12px）。
+
+**改动**：
+
+- `app.py`：新增 `TARGET_LABELS`（单方案 5 条）与 `COMBO_TARGET_LABELS`（合并页 2 条）；`_build_single_profile_page`、`_build_combo_page`、`run_mapping` 校验、`_collect_parallel_job` 校验四处改为查表。链页不动。
+- `tests/test_ui_layout.py`：新增 `test_every_profile_labels_file_b_by_its_template`——先锁两张常量表，再逐页扫 `ttk.Label` 比对（合并页两行），同时保留 A 行断言。
+- `tests/test_parallel_fill.py`：grid 注释更新为「T120 之后 ① 的 B 行又比 A 行宽 12px」，说明这条不变量仍在起作用。
+
+**实测**：新标签 129px（自定义SKU／自定义模板）、116px（上架/价格/物流模板），A 行 117px。720×620 下合并页目标输入框 366px、单方案 381–393px；`measure_ui_budget` PASS（Combo 1100×800 内容 459 = 视口 459）。
+
+**验证**：unittest **145/145**（144 + 新增 1）；`verify_path_settings` 9/9；四页截图核对（合并页 720/1100、商品基础数据、自定义SKU、物流数据）。
+
+**契约**：`PROJECT.md` 新增 C27（并注明 C25 边界 3「A 与 B 等宽」不再成立）。
+
+---
+
+## 上一工作：T119 全过程测试 + 超载抗压（2026-11-27）
+
+用户要求「进行软件开发全过程测试，超载数据抗压测试」。八层逐层跑，全绿；发现的 3 处失败全部是**测试脚本滞后于 C17 ⑦ 契约**，产品代码未改。
+
+**执行**：
+
+- 静态：`py_compile` 全部 py + 32 个 `.ps1` 用 `Parser::ParseFile` 解析。
+- 单元：`unittest discover` **144/144**（54.0s）。
+- 配置/UI：`verify_path_settings` 9/9；`measure_ui_budget` PASS。
+- Excel 黑盒 12 个脚本（真实 COM）：`verify_alignment` / `append` / `autofilter` / `mainline_constants` / `multirow` / `req02` / `req03` / `req04` / `req04_constants` / `req05` / `blackbox_boundary`（45/45）/ `verify_ean`（PASSED）。
+- GUI 7 个探针：e2e_t101、verify_ui_integration、probe_ui_tier_a（38/38）、probe_chain_constants、smoke_completion_dialog、probe_source_label、probe_t101_screens。
+- 性能契约：3000 行 12/12（Mainline 13.04s / Req04 10.28s / Req05 6.97s，门槛 40s）；5000 行 20/20（14.91 / 4.65 / 9.07 / 12.67 / 5.35s，上限 60s，线性质控无告警）。
+- 超载抗压（新增 `tests/probe_stress_overload.py`）：**35/35**。行数阶梯 1000→20000（14.66s→32.78s，20000/10000 = 1.34）；EAN 文件 2 万 / 5 万条只消耗 5000 条并保序；越界 0.51s 拒绝、5 万条重复 8.20s 报行号、空行 10.95s 报行号；超长单元格 3000/32767/40000；合并页两任务并发 6000 行 6.45s。
+
+**修的问题（全部在测试侧）**：
+
+- `verify_req02`：Append 起点 12 → 9，删掉「间隔行为空」改为「写入块之后无数据」；继续写入 13/14 → 10/11；公式冲突 A22 → A13。
+- `verify_append`：公式冲突 H20 → H17（追加位置是 16+1=17）。
+- `verify_req04_constants`：校验区间 13..318 → 10..315，抽查 13/318 → 10/315。
+- 新增探针自身的 4 个支架缺陷：逐格造夹具太慢（改整块写）、EAN 目标复用了带 Product ID 的映射产物（改独立造）、子进程 Quit 导致父进程 Excel RCW 失效（改自愈 `ExcelProxy`）、`End(xlUp)` 取到表头导致夹具全变表头（改 `UsedRange` 边界 + 整行判空 + 唯一后缀写 D 列）。
+
+**观察项**：单元格 > 32767 字符被 Excel 静默截断（40000 → 32767），映射器报成功、不告警——业务上不可达，记录在报告风险表。
+
+**产物**：`docs/TEST_REPORT_2026-11-27.md`（用例矩阵、耗时、缺陷与覆盖缺口）、`tests/probe_stress_overload.py`。
+
+**未改**：`app.py`、`excel_mapper.ps1`、`excel_ean.ps1`（本轮只改测试脚本与新增探针）。
+
+---
+
+## 上一工作：T118 文件 C 不再留备份，回滚改为就地插回（2026-11-27）
+
+C18 的实现把文件 C 整本复制到同目录 `EAN备份\{原名}_{时间戳}.xlsx`，每跑一次堆一份，要用户自己清理。文件 C 是「一列编码、用完即删」的消耗品，整本快照过重。
+
+**用户裁决**：「不需要备份」。
+
+**改动**：
+
+- `excel_ean.ps1`：删除 `-BackupDir` 参数、`backupPath` 结果字段、「备份文件 C」阶段与流式复制代码；改为删行前把 `EAN编码` 表头行 + 1 起共 N 行、跨该行已用全部列读进 `$consumedBlock`。失败分支从「关掉 C 用备份覆盖」改为 `Rows().Insert(xlShiftDown)` 插回原位 → EAN 列设 `@` → 写回矩阵 → 重新保存 C；`rollback` 仍是 `restored`/`failed`/`not-needed`。新增常量 `$XL_TO_LEFT`/`$XL_SHIFT_DOWN`。
+- `app.py`：删掉两处「文件 C 备份：…」日志（成功与失败分支各一处）。
+- `tests/verify_ean.ps1`：去掉四处 `BackupDir` 传参；「恰好一份备份」改为「`EAN备份` 目录不存在」，拒绝批次同样断言。
+- `README.md`（消耗与回滚段 + 脚本表）、`AGENTS.md`（脚本表 + 已知缺口）、`PROJECT.md`（新增 C26，并在 C18 标注被取代的部分）、`TASKS.md`、`HANDOFF.md`。
+
+**不改**：先存 C 后存输出的顺序（反过来会出现重复上架）、`Product ID` 文本写入、只填本批、EAN 不足语义、`settings.json`、链页其他步骤。
+
+**验证**：`tests/verify_ean.ps1` 全绿（**PASSED**，4 个 case，全程无 `EAN备份`）；回滚 COM 手法用带第二列的探针单独验证（删 5 行 → 保存 → 插回 → 写回 → 保存，编码与旁列逐字恢复、EAN 单元格仍是文本格式）；unittest 全量 144/144。
+
+**契约**：`PROJECT.md` 新增 C26。
+
+---
+
+## 上一工作：T117 文件 A 全方案统一叫「初始数据」并抽成常量（2026-11-27）
+
+C24 只改了链页，其余六个方案页仍叫「文件 A（源数据）」，同一个文件两种称呼；标签字面量在 `app.py` 里散落 7 处，改一次要记得改全。
+
+**用户裁决**：① 抽 `SOURCE_LABEL` 常量统一引用（推荐）；② 校验提示一并改为「文件 A（初始数据）」（推荐）；③ 合并页日志叙述句改为「已按共用文件 A 同步物流数据的初始数据。」
+
+**改动**：
+
+- `app.py`：新增模块级 `SOURCE_LABEL = "文件 A（初始数据）"`（放在 `CHAIN_EAN_LABEL` 之后，注释说明改名理由）。
+- 7 处引用改为常量：`_build_single_profile_page`（5 个单方案页共用）、`_build_combo_page`、`_build_chain_page`、`run_mapping` 开跑校验、`_collect_parallel_job` 并行校验、`_run_chain_mapping` 的路径校验与启动日志。
+- `_sync_combo_shared_source` 的日志与 docstring：「同步物流数据的源数据」→「同步物流数据的初始数据」。
+- 合并页那段「A 比 B 少一个字」的注释重写：两句现在等宽，但「五行同属一张 grid」这条不变量与文案无关，仍要保留。
+
+**不改**：`PATH_KEYS`、`settings.json` 路径键、`excel_mapper.ps1`、`excel_ean.ps1`、行序、常量列面板、浮窗定位。
+
+**验证**：unittest 全量 **144/144**（新增 1 项：七方案 A 行标签一致）；`measure_ui_budget.py` PASS（1100×800 Combo 内容 459/视口 459）；`verify_path_settings.py` 9/9；`tests/probe_source_label.py` 七页逐页打印 `OK` 并落图 `%TEMP%\t117_*.png`，截图确认合并页五行左边缘齐平。
+
+**契约**：`PROJECT.md` 新增 C25。
+
+---
+
+## 上一工作：T116 链页字段改 A→B→C→D 字母序并去掉一条分隔线（2026-11-27）
+
+链页五行路径框原名混杂（文件 A（源数据）/ 文件 B（上架模板）/ 文件 C（EAN编码）/ 价格计算模板 B / 输出文件），字母顺序与行序对不上；输入区与「输出文件」之间还有一条横线把本属一组的路径行切开。
+
+**用户裁决**：① 只删「输入行 → 输出文件」那条横线；② 上架模板与价格模板互换位置，C 夹在两者之间；③ 改名只作用于链页，单方案页保持「文件 A（源数据）」「文件 B（目标文件）」（**③ 已被 T117 取代**：A 行七个方案统一叫「初始数据」，「文件 B（目标文件）」不变）。
+
+**改动**：
+
+- `_build_chain_page`：行序改为 A（初始数据）→ B（价格模板）→ C（EAN编码）→ D（上架模板）→ 输出文件；三处标签改名；删掉价格模板行之后那句 `ttk.Separator`，只留「输出文件 / 导出范围」之间那条。
+- `_chain_entries` 的键（`source`/`price_target`/`ean`/`target`/`final_output`）保持原名 → 浏览按钮、拖拽接收、红框标记、就绪判定、`_run_chain_mapping` 取值零改动。
+- 连带文案：状态栏缺省「请补全文件 A、文件 B、文件 C 和文件 D」；开跑校验报错前缀、处理记录四行日志（顺序也改为 A→B→C→D）、两个浏览对话框标题同步。
+- 顺手修：`price_target` 不在 `_path_vars` 里，空着不标红，与 A/D 不一致；`_update_ready_status` 的链页分支改为按变量为空设 `Missing.TEntry`。
+
+**不改**：`excel_mapper.ps1`、`excel_ean.ps1`、`settings.json` 与店铺记忆结构、常量列面板、浮窗定位、四个步骤定义。
+
+**验证**：unittest 全量 **143/143**（新增 2 项：行序 + 标签、分隔线只剩一条）；`measure_ui_budget.py` PASS（链页页面需求高 326px）；`verify_path_settings.py` 9/9；截图核对五行标签、单条横线、状态栏与红框。
+
+**契约**：`PROJECT.md` 新增 C24。
+
+---
+
+## 上一工作：T115 上架全流程常量列高度收到「只露第一组」（2026-11-27）
+
+T114 定的 577 高会露出第二组标题约 14px（画布 495，② 组边框顶 481），用户要求"不得露出第二组方案的信息"。
+
+**改动**：
+
+- `CONSTANTS_WINDOW_SIZE["上架全流程"]`：`(900, 577)` → `(900, 560)`。两侧夹出来的取值：① 组边框底 **475px** 必须可见，② 组边框顶 **481px** 必须不可见，画布只能落在 475~481；560 给出画布 **478px**，两侧各 3px 容差。
+- 用户给的截图（外框 579）不能照抄：那张客户区只有 548、画布 466，第一组最后一行输入框下边缘已被压掉 4px，与"第一组完整"冲突。
+- `tests/test_chain_flow.py`：尺寸断言改 560，并新增两条边界断言——① 组边框底 ≤ 画布高、② 组边框顶 > 画布高。
+- `tests/probe_chain_constants.py`：打印两组边框相对画布的位置；截图改为只抓客户区（`winfo_rootx/rooty` + `winfo_width/height`），避免把 Windows 阴影区一起抓进来、左边混入主窗口画面。
+
+**不改**：`excel_mapper.ps1`、`excel_ean.ps1`、`settings.json`、滚动回顶与滚轮绑定、`FloatWindow` 居中/跟随。
+
+**验证**：unittest 全量 141/141；探针 画布 478 / ① 组底 475 / ② 组顶 481 / 滚到底 ② 组底 463，`yview` 顶部 `(0.0, 0.807)`、底部 `(0.193, 1.0)`；截图确认第一组完整、底部不露第二组；`measure_ui_budget.py` PASS；`verify_path_settings.py` 9/9。
+
+**契约**：`PROJECT.md` C23 的尺寸段已改为 560 与 475/481 的夹取依据。
+
+---
+
+## 上一工作：T114 上架全流程常量列改为「第一组刚好放完 + 内部滚动」（2026-11-27）
+
+链页常量列弹窗 900×676 把两组 26 项一屏摊开，几乎占满主窗口高度，也比其它方案高一截；压到 486 又会裁掉第一组最后 4 行。用户要求改成截图那一档——**第一组 22 项刚好完整可见**，剩下的第二组靠内部滚动查看。
+
+**改动**：
+
+- `CONSTANTS_WINDOW_SIZE["上架全流程"]`：`(900, 676)` → `(900, 577)`。按实测反推，不拍脑袋：① 组最后一行输入框底边距画布顶 **470px**，577 给出画布 **495px**（余 25px）；486 只有 404px，会裁掉最后 4 行。
+- `_select_constants_panel()`：切到链页时 `chain_constants_canvas.yview_moveto(0.0)`。一处覆盖三条路径——首次打开、关掉重开、切到别的方案再切回；否则会停在上次滚到的中段，看着像上半部分丢了。
+- 滚轮补绑画布、说明行、两个分组 `LabelFrame`：鼠标停在组间空隙、边框、画布底色上也能滚，不再只有压着输入框才动。
+- 探针 `tests/probe_chain_constants.py` 截图取景修正：`geometry` / `winfo_height` 是**客户区**高度，`winfo_y()` 是外框顶，只抓 `winfo_height` 会漏掉 31px 标题栏，图像看起来像底边把最后一行切了（实际没有）。
+
+**不改**：`excel_mapper.ps1`、`excel_ean.ps1`、`settings.json`、常量变量与取值链路、`FloatWindow` 的居中/跟随逻辑（577 仍在 760 主窗口内居中）。
+
+**验证**：unittest **141/141**（新增 2 项：弹窗尺寸 900×577、滚到底后重开/切回回顶部；原「一屏放完」断言反转为「第一组完整可见 + 内容高于画布 + 滚到底第二组完整」）；探针实测 `yview` 顶部 `(0.0, 0.836)` / 底部 `(0.164, 1.0)`，① 组底 470、② 组底 480，均 < 画布 495；截图核对两端无裁切；`measure_ui_budget.py` PASS；`verify_path_settings.py` 9/9。
+
+**契约**：见 `PROJECT.md` 顶部 C23（C22 尺寸里的 676 随之作废）。
+
+---
+
+## 上一工作：T113 常量列宽度统一 + 弹窗固定居中并跟随主窗口（2026-11-27）
+
+「上传价格数据」「物流数据」的常量列弹窗宽 780，与「商品基础数据」「上架全流程」的 900 不一致，切方案时窗口左右边缘会跳；浮窗虽已居中，但主窗口在屏幕上移动时不跟随（C21 只在打开时算一次）。
+
+**改动**：
+
+- `CONSTANTS_WINDOW_SIZE`：「上传价格数据」「物流数据」→ `(900, 200)`。宽 900 与其它方案、与主窗口默认宽一致；高 168 → 200 是顺带修的缺陷 —— 4 项/3 项面板需求高 101px，168 高时客户区 137px 减内边距 24 与顶栏 35 只剩 78px，第三行输入框会被窗口底边切掉。
+- `FloatWindow` 跟随主窗口：`show()` 前总是居中（**取消拖动记忆**）；主窗口 `<Configure>` → `after_idle` 合并 → `_follow_master()` 重新居中；`_visible=False` 或主窗口不可见时跳过；`_place_centered` 在几何未变时直接 return，避免拖动中反复重设。
+- **修掉一个既有隐患**：主窗口原来由模态对话框直接 `bind` + `unbind($funcid)`，Python 3.8 的 `unbind(seq, funcid)` 会清空该序列的**全部**回调。浮窗也挂监听后，对话框一关就把浮窗的跟随删了（`test_warning_and_error_follow_parent` 立刻失败）。改为主窗口统一 `_dispatch_configure` + `add/remove_configure_listener`，`CompletionDialog` 与 `FloatWindow` 都走订阅。
+
+**不改**：`excel_mapper.ps1`、`excel_ean.ps1`、`settings.json`、常量取值链路、主窗口布局。
+
+**验证**：unittest **139/139**（新增 4 项：四方案宽 900、窄窗不裁切、跟随移动/缩放、重开回中心取代拖动记忆）；实测主窗口 `+120+80 → +520+300` 弹窗位移 (400,220)、中心偏差 (0,0)；截图确认两个窄窗 3/4 个字段完整可见；`measure_ui_budget.py` PASS；`verify_path_settings.py` 9/9。
+
+**契约**：见 `PROJECT.md` 顶部 C22（修改 C21 的拖动记忆与尺寸）。
+
+---
+
+## 上一工作：T112 处理记录与常量列弹窗改为相对主窗口居中（2026-11-27）
+
+两个浮窗原先钉在主窗口左上角（`x = 主窗 rootx`、`y = 主窗 rooty + 96`），四种常量列尺寸都从同一点向右下展开：宽窗看起来铺满上半屏、168 高的窄窗看起来偏在一角。用户要求改为相对主窗口居中，处理记录一并居中，窄窗遮挡主窗口中段可接受。
+
+**改动**：
+
+- `FloatWindow` 去掉 `_place_near_master()`，新增 `_place_centered()` / `_master_geometry_now()` / `_clamp_to_screen()`；`_place_centered` 用**外框坐标**（`winfo_x/y`）算中心，与 `geometry` 同度量。实测：用 `winfo_rootx/rooty`（客户区）凑 `winfo_width`（外框）会让中心偏 8px 边框、垂直偏 31px 标题栏。
+- `_sync_position()`：`show()` 时若「从未摆过」或「主窗口外框几何变了」就重新居中；否则保留当前位置 —— 拖动记忆不丢。
+- `set_size()`：打开态按当前中心重设宽高（切方案不再歪到左上）；关闭态置 `_placed = False`，下次打开按新尺寸居中；宽度一律 `min(方案宽, 主窗宽)`。
+- 常量 `FLOAT_WINDOW_TOP = 96` → `FLOAT_WINDOW_MIN_TOP = 8`，语义由「顶边下移量」变为「距屏幕边缘的最小留白」。
+- 顺手修 `tests/probe_chain_constants.py` 的截图 bbox：原用 `winfo_rootx/rooty` + 外框宽高，会把标题栏与右边框截掉。
+
+**不改**：`excel_mapper.ps1`、`excel_ean.ps1`、`settings.json`、常量取值链路。
+
+**验证**：unittest **136/136**（浮窗测试重写 1 项 + 新增 2 项）；主窗口 900×760 实测四种尺寸中心偏差均 `(0, 0)`，上架全流程上下留白各 42px；`probe_chain_constants.py` 打印「居中偏差 (0, 0)」；`measure_ui_budget.py` PASS；`verify_path_settings.py` 9/9；截图核对弹窗完整、两组常量无截断。
+
+**契约**：见 `PROJECT.md` 顶部 C21（取代 C15 的位置部分）。
+
+---
+
+## 上一工作：T111 链页补回「常量列」并区分两组常量（2026-11-27）
+
+「上架全流程」页此前**没有「常量列」入口**：`_constants_panels()` 只登记了三个单方案面板，切页时 `_select_constants_panel(CHAIN_LABEL)` 取不到面板即返回 `False`，工具条按钮被 `pack_forget()`、弹窗被关掉。第①步与第③步读的常量变量一直都在（与两个单方案页同一份），但用户在链页既看不到也改不了。
+
+**改动**：
+
+- `CONSTANTS_WINDOW_SIZE` 增 `"上架全流程": (900, 676)`（实测内容 592 + 边框/标题 82，两组一屏放完不滚）。
+- 新增面板 `chain_constants_panel`：一个滚动区里上下两块 `LabelFrame` ——「① 商品基础数据 常量列（22 项，写入最终输出的基础列）」与「② 上传价格数据 常量列（4 项，写入同一批行的单位列 AO / AQ / AS / AU）」。
+- 输入框绑的还是 `_mainline_constant_vars` / `_req04_unit_vars`，**不是第二份配置**：链页改即单方案页改、即链式运行参数（与合并页「物流数据 常量列」同一做法）。
+- `_update_chain_constants_count`：工具条与弹窗标题旁显示「商品基础数据 已填 n/22 · 上传价格数据 已填 m/4」；链页「待填」高亮按两组之和判定。
+- 顺手修：工具条计数标签原先固定挂 `mainline_constants_count_var`，在上传价格数据 / 物流数据页也显示 22 项；现在随方案切换绑各自的计数变量。
+- `_build_constant_grid` 增 `scroll_canvas` 参数，滚轮可滚指定的常量画布（链页两块共用一个）。
+
+**不改**：`excel_mapper.ps1`、`excel_ean.ps1`、`settings.json` 结构、路径记忆结构。
+
+**验证**：unittest **134/134**（新增 3 项：链页两组可见且一屏放完、链页改值同步到单方案页与计数、计数标签随方案切换）；`tests/probe_chain_constants.py` 实测 22+4 输入框、`yview=(0.0, 1.0)` 并截图核对；`measure_ui_budget.py` PASS；`verify_path_settings.py` 9/9。
+
+**契约**：见 `PROJECT.md` 顶部 C20。
+
+---
+
+## 上一工作：T110 方案改名、下拉重排与说明文案修正（2026-11-27）
+
+把界面上的七个方案按业务先后重排，并统一改名；同时修正输出方式弹窗里「在末尾留 3 行后追加」的过时说明（实际已是紧贴末行追加）。
+
+**下拉顺序**（`PROFILE_ORDER`，唯一来源）：
+
+```
+上架全流程 → 自定义SKU/物流数据 → 商品基础数据 → 获取价格数据 → 上传价格数据 → 自定义SKU → 物流数据
+```
+
+**改名**：上架选品信息→商品基础数据、代入价格计算→获取价格数据、上架价格信息→上传价格数据、填充物流信息→物流数据、自定义SKU + 填充物流信息→自定义SKU/物流数据；`自定义SKU` 与 `上架全流程` 不变。
+
+**改动**：`app.py`（`PROFILE_ORDER` + 集合断言、默认页改 `CHAIN_LABEL`、318 处名称替换、弹窗文案、日志数量词）、`excel_mapper.ps1`（19 处方案名文案，4 处「自定义SKU」列名保留）、`README.md`（方案表重排与工序名）、约 23 个测试/探针脚本的名称字面量。
+
+**契约**：见 `PROJECT.md` 顶部 C19。内部 code、配置键、映射契约全部不变，旧 `settings.json` 直接可用。
+
+**顺手修正**：状态栏与日志里「三个过程」与实际四步不符的表述（第④步 EAN 分配）。
+
+---
+
+## 更早：T109「上架全流程」第④步 EAN 分配（2026-11-27）
+
+在链页「文件 B（上架模板）」下面新增「文件 C（EAN编码）」，三个过程产出最终输出后，新增第④步：把文件 C 的 `EAN编码` 列按顺序写入最终输出 `Product ID` 列的本批新增行，并从文件 C 删除已用行，避免 EAN 重复上架。文件 C 条数不足时提示「匹配商品上架模板EAN不足，请更新EAN编码文件。」。
+
+**数据流**（第④步接在 C17 的三步之后）：
+
+```
+选品.xls（A，只填一次）
+   ├─① 上架选品信息 ──→ 最终输出.xlsx（基础列）
+   ├─② 代入价格计算 ──→ {MMDD}{店铺名}沃尔玛价格计算.xls（中间产物，保留）
+   ├─③ 上架价格信息 ──→ 最终输出.xlsx（价格列，与①同批行对齐）
+   └─④ EAN 编码分配 ──→ 最终输出.xlsx 的 Product ID（本批行）+ 删除文件 C 已用行
+```
+
+**关键设计**：
+- 第④步的目标区间直接取第①步 JSON 的 `writeStartRow` + `rowsWritten`，**不扫描输出**：输出里可能留着历史批次行，扫描会误伤。
+- 新增独立脚本 `excel_ean.ps1`（与映射器同款契约：末行 JSON、成功 0/失败 1），便于单测与黑箱验证。
+- 目标列与源表头都**按名称**定位（`Product ID` / `EAN编码`），不认列字母；只写值，不改数字格式与对齐。
+- 安全顺序：校验全部前置 → 备份文件 C → 内存删行 → 保存 C → 保存输出；输出保存失败时用备份自动回滚 C，保证「已消耗」与「已写入」不漂移。
+- 文件 C 路径随「路径记忆」保存（顶层 `chain_ean` 兜底旧配置，每套店铺记忆里存 `ean_path`）。
+
+**改动**：`app.py`（链页第 4 行、就绪条件、第④步编排与汇总）、`excel_ean.ps1`（新增）、`build.ps1` / `build-win7.ps1`（打包进 `_internal`）、`tests/test_chain_flow.py`、`tests/test_path_memories.py`、`tests/test_path_settings.py`、`tests/verify_ean.ps1`（新增）。
+
+**验证**：unittest **131/131**；`tests/verify_ean.ps1` 3 行/50 行两档共 29 项断言全过（正常分配、不足、区间已占用、历史批次隔离），产物逐格比对、备份与顺序保留均实测。
+
+## 当前工作：T108「上架全流程」串联方案（2026-11-27）
+
+新增方案「上架全流程」，把「上架选品信息 → 代入价格计算 → 上架价格信息」串成一条流水线，点击一次「开始填充」顺序执行三步，最终得到「商品上架模板.xlsx」。
+
+**数据流**（用户裁决：中间产物保留存档 / 最终输出默认命名 `{MMDD}{店铺名}商品上架模板.xlsx` / 导出范围统一一份）：
+
+```
+选品.xls（A，只填一次）
+   ├─① 上架选品信息 ──→ 最终输出.xlsx（填基础信息列）
+   ├─② 代入价格计算 ──→ {MMDD}{店铺名}沃尔玛价格计算.xls（中间产物，A 同目录，保留，不在界面显示）
+   └─③ 上架价格信息 ──→ 最终输出.xlsx（填价格列，与①同批行对齐）
+```
+
+**关键设计**：
+- 链方案只在界面层存在（`CHAIN_LABEL`/`CHAIN_CODE`），复用三个子方案的路径/范围/常量变量，不进入 `PROFILE_LABELS`。
+- 链页字段：A、上架模板 B（选品+价格信息共用）、价格计算模板 B（价格计算专用）、输出文件（可编辑，默认日期+店铺名）、统一导出范围。
+- 第③步价格列必须写在与第①步**相同的行区间**（同一批 SKU），不能隔三行追加——映射器新增 `-WriteStartRow` 参数（默认 0 = 原语义，>0 时 Req04 显式指定写入起点），第③步从第①步的 `writeStartRow` 回填。
+
+**改动**：`app.py`（+链方案页/编排）、`excel_mapper.ps1`（+`-WriteStartRow`）、`tests/test_chain_flow.py`（新增）。**验证**：unittest 全量通过、`verify_req04` EXIT=0、`blackbox_boundary` 通过、端到端实测最终输出第 7 行同时含基础列（H/Y）与价格列（J/K）且同 SKU 对齐。
+
+## 当前工作：T108 需求变更（取消隔三行 + 换图标 + 输出文件样式，2026-11-27）
+
+用户附 6 张截图提出 5 项修改，经 3 项 AskUserQuestion 裁决后开发：
+
+1. **取消各方案「隔三行追加」**：映射器三处 `existingLastRow + 4` → `existingLastRow + 1`（Req05 line 1182 / Req04 line 1354 / Mainline·Req02·Req03 line 1532），紧贴末行继续写入。同步更新全部 verify/probe 黑箱脚本的 +4 期望值（`blackbox_boundary`/`verify_append`/`verify_req02`/`verify_req03`/`verify_req04`/`verify_req04_constants`/`verify_req05`/`verify_mainline_constants`/`verify_ui_integration`）。
+2. **程序图标换成皮卡丘**：`文件/照片/090900e6de9f86e84bbcc33e662e7e45_compress.jpg`（1080×1070）用 Pillow 转多尺寸（16/24/32/48/64/128/256）`assets/app_icon.ico` + `app_icon.png`，`app.py` 图标代码零改动。
+3. **链页去前缀、输出文件可编辑**：删「输出前缀」框及 `chain_prefix_var`（状态变量/trace/持久化全删）；「最终输出文件」只读框改为「输出文件」可编辑样式（`_file_row` output kind，含浏览按钮）。
+4. **中间产物自动命名**：`{当天MMDD}{店铺名}沃尔玛价格计算.xls`（`_chain_default_stem`），店铺名取 `_active_path_memory`（顶部「店铺管理」下拉当前项），为「默认路径」时省略店铺名；不在界面显示，生成在 A 同目录保留。
+5. **最终输出默认命名**：`{当天MMDD}{店铺名}商品上架模板.xlsx`，`_update_chain_final_output` 在输出框为空时自动填，可手动改。
+
+**验证**：unittest **124/124**（`test_chain_flow.py` 8 项）；端到端黑箱实测 Req04 `Replace` 首次 `existingLastRow=9→writeStartRow=10`（原 13）、`AppendExisting` `315→316`（原 319），均 = 末行 + 1，紧贴追加正确。
+
+## 当前工作：回退后全量测试（5000 行压测 + 黑箱 + 全过程回归，2026-11-26）
+
+「上架全流程」回退（已清除串联实现，`app.py` 净减约 590 行、`excel_mapper.ps1` 零改动）之后做一次完整软件测试。三部分：
+
+1. **5000 行压力测试**（`tests/probe_performance_5000.py`，新增）：5 个 profile 各写 5000 行，墙钟 < 60s + 线性质控（比值 < 2.0）。结果 **20/20**：主线 14.04s / Req02 5.00s / Req03 8.06s / Req04 11.84s / Req05 5.14s，三组可比比值 0.49x/0.74x/0.50x，无超线性退化。
+2. **黑箱边界测试**（`tests/blackbox_boundary.ps1`，新增）：只经 `excel_mapper.ps1` 命令行接口，覆盖参数边界/文件身份/数据边界/模式矩阵（5 profile × Visible/All × Replace）/常量边界/幂等追加 6 节。结果 **45/45，退出码 0**。关键修正：重复 SKU 的 fail-closed 检测只存在于 **Req04**（`Get-Req04SourceRows`），主线/Req02/Req03 不做去重，首版误用 Mainline 触发已改为 Req04。
+3. **全过程回归**：unittest **116/116**（Python 3.14.7 带 tkinter）；`verify_mapping.ps1` 12/12；`verify_mainline_constants`/`req02`/`req03`/`req03_real`/`req04`/`req04_constants`/`req05`/`multirow`/`autofilter`/`alignment`/`append`/`visible_rows` 全 EXIT=0；`probe_performance_3000` 12/12、`profile_equivalence` 27/27、`req05_sheet_fallback` 15/15、`b01_letter_guard` 11/11、`warranty_alignment` 18/18、`ui_tier_a` 38/38、`measure_ui_budget`/`smoke_completion_dialog`/`verify_path_settings`/`probe_t101_screens`/`e2e_t101_floating_windows` 全 PASS；`probe_c10_startup_view` 为**已作废历史证据脚本**（预期 AttributeError，非回归）；跑完残留 `EXCEL.EXE` **0**。**未发现产品缺陷。**
+
+详见 `docs/TEST_REPORT_2026-11-26.md`。
+
+## 当前工作：T105 共用 A 的路径框与下面四行对齐（2026-11-26）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T105 | Claude | 已完成 | `app.py`、`tests/test_parallel_fill.py`、`PROJECT.md`、`TASKS.md`、`HANDOFF.md` | 合并页共用 A 的输入框比 ①② 的四行左移 12px（实测 143 vs 155，右边缘相同）：原因是 A 行与 ①② 各自 `grid` 在自己的 Frame 里，而 grid 的列宽只在同一容器内共享，标签列按各自最长标签算。改为**五行画在同一张 grid 上**（0 列标签、1 列输入框 `weight=1`、2 列「浏览...」），标题 / 分隔线 / 导出范围 / 常量面板一律 `columnspan=3`。五个框现在同父、同 x、同宽。**验证**：unittest 116/116（新增 `test_all_path_rows_share_one_grid_column`）、`measure_ui_budget` PASS（内容仍 459px）、1000×800 与 720×620 截图复核。 |
+
+**T105 接口约定**
+
+- 合并页的路径行**不要**再包 Frame：`_file_row(page, row, ...)` 直接画在页面容器上，行号是整页行号。
+- 页面容器：0 列标签（不拉伸）、1 列输入框（唯一 `weight=1`）、2 列「浏览...」；标签列宽度按本页最长标签自动，不设 `minsize`。
+- 除路径行外的所有子控件都跨三列；区块标题用 `header` Frame（`columnspan=3`），折叠按钮放它内部第 1 列 —— 直接放页面第 2 列会把该列撑到 247px，五行输入框一起窄掉 130px。
+- `_apply_combo_constants_state` 重新 grid 常量面板时必须带 `columnspan=3`，否则展开后面板被挤进标签列。
+
+## 当前工作：T104 合并页两个文件 A 合为一行（2026-11-26）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T104 | Claude | 已完成 | `app.py`、`tests/test_parallel_fill.py`、`tests/e2e_t101_floating_windows.py`、`tests/measure_ui_budget.py`、`PROJECT.md`、`README.md`、`TASKS.md`、`HANDOFF.md` | 合并页两个任务读同一份选品表，①② 各有一行「文件 A（源数据）」却指向同一路径：把两行合为**顶部一行共用 A**，放在「① 自定义SKU」之上，样式与其它路径行完全一致。合并页里物流的 A 在**进页 / 改值 / 开跑前**三个时刻单向覆盖为自定义SKU 的 A（覆盖时记一行日志），单方案页仍各填各的。合并页路径框由 6 个减为 5 个；状态栏缺省文案改为「请补全文件 A、两个方案的文件 B 和输出位置」。顺带修 `_mark_paths_dirty` 在合并页不刷新状态栏/红框的缺陷（`_shares_active_paths`）。**验证**：unittest 115/115（`test_parallel_fill.py` 19 项）、`measure_ui_budget` 门限全过（合并页 1100×800 内容 459px 恰好不需滚动）、`e2e_t101_floating_windows` PASS（`shared_source_ok: True`）、1000×800 与 720×620 截图复核。`excel_mapper.ps1` 零改动。 |
+
+**T104 接口约定**
+
+- 数据层仍是两个 `source` 变量（`_profile_path_vars["自定义SKU"]["source"]` 与 `["填充物流信息"]["source"]`），**不合并变量、不加配置键**；只在合并页共用一行。
+- 同步只有一个入口：`_sync_combo_shared_source(log=False)`，方向固定为「自定义SKU → 填充物流信息」，不做反向。调用点是 `_combo_source_changed`（trace）、`_choose_combo_path` 的 `source` 分支、`_show_profile_page` 进合并页（`log=True`）、`_run_parallel_mapping` 校验前（`log=True`）。
+- 共用 A 那一行绑定自定义SKU 的 A；`_combo_entries` 只有 5 项，键是 `(label, kind)`，A 只有 `("自定义SKU", "source")`。
+- `COMBO_MEMBERS` 是合并页的两个构成方案；判断「这次写入影响不影响当前页」用 `_shares_active_paths()`，不要再写 `profile_label == self._active_profile_label`。
+- 状态栏缺省文案按页面分叉：合并页「请补全文件 A、两个方案的文件 B 和输出位置」，单方案页维持「请选择文件 A、文件 B 和输出位置」。
+
+## 当前工作：T103 窗口内标题改为「店铺管理」（2026-11-26）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T103 | Claude | 已完成 | `app.py`、`tests/test_ui_layout.py`、`TASKS.md`、`HANDOFF.md` | 窗口内大标题（`app.py:1180`，紧邻店铺/路径记忆下拉）由「沃尔玛上架助手」改为「店铺管理」，样式 `Title.TLabel`（22px 粗体）不变。窗口标题栏、任务栏、处理记录窗口标题、`路径记忆管理` 按钮及其菜单、exe 名与快捷方式均不变。新增 1 条断言防止以后误改。**验证**：unittest 113/113；截图确认标题区为「店铺管理」且标题栏仍为「沃尔玛上架助手」。 |
+
+**T103 接口约定**
+
+- 窗口内的标题文案是「店铺管理」，应用名只保留在窗口标题栏与处理记录窗口标题里；不要在两处重复应用名。
+- 该标签与右侧「路径记忆」下拉是同一行语义（选店铺），不要再把标题改回应用名。
+- 只换文案，不动 `Title.TLabel` 样式与 `pack` 参数。
+
+## 当前工作：T102 处理记录与常量列同位置 + 互斥（2026-11-26）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T102 | Claude | 已完成 | `app.py`、`tests/test_detail_window.py`、`tests/test_ui_layout.py`、`PROJECT.md`、`README.md`、`TASKS.md`、`HANDOFF.md` | 处理记录窗口从「贴右下角、760×360」改为与常量列**同一位置**：`x = 主窗 rootx`、`y = 主窗 rooty + 96`，宽度取主窗宽度、高度 440。位置相同必然互相遮挡，因此两个窗口改为**互斥**：打开一个先收起另一个（含校验失败自动弹日志时收起常量列）。只在首次打开定位一次，拖动后保留，主窗口移动/缩放不跟随。**验证**：unittest 112/112（`test_detail_window.py` 13 项，新增同位置/互斥/拖动记忆/自动弹互斥 4 条）、`measure_ui_budget` PASS、截图复核两窗坐标均为 (136,238)。`excel_mapper.ps1` 零改动。 |
+
+**T102 接口约定**
+
+> **定位部分已被 T112 / C21 取代**（2026-11-27）：`_place_near_master` 与 `FLOAT_WINDOW_TOP` 已删除，改为 `_place_centered` + 外框居中；`set_size` 打开态保持的是**中心**而不是左上角。下面第 1、4 条已废，只作历史记录。
+
+- 位置公式只有一处：`FloatWindow._place_near_master`，`FLOAT_WINDOW_TOP = 96`；不要再给某个窗口加 `anchor` 分支。
+- 处理记录窗口用 `match_master_width=True` 取主窗宽度；常量列窗口用 `CONSTANTS_WINDOW_SIZE` 的固定尺寸。
+- 互斥只发生在「打开」时（`_toggle_detail` / `_auto_show_log`）；关闭动作不影响另一个窗口。
+- `_placed` 保证只定位一次；尺寸变化（`set_size`）保持当前左上角不动。
+- 两个窗口仍不写盘、仍不占主窗口布局。
+
+## 当前工作：T101 处理记录与常量列改为独立浮窗（2026-11-26）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T101 | Claude | 已完成 | `app.py`、`tests/test_detail_window.py`（新增）、`tests/test_ui_layout.py`、`tests/test_parallel_fill.py`、`tests/test_path_memories.py`、`tests/test_path_settings.py`、`PROJECT.md`、`README.md`、`TASKS.md`、`HANDOFF.md` | 主窗口不再常驻「尚无处理结果」日志区与页内常量面板：新增 `FloatWindow`（`tk.Toplevel`，只 `withdraw`/`deiconify`，永不 destroy），处理记录一个窗口、常量列一个窗口，可同时打开对照。点同一按钮切换、`Esc`/× 只是收起；收起时写日志与填常量照常生效。「常量列」窗口标题带方案名、面板互斥显示、尺寸随方案切换；无常量方案隐藏按钮并强制收起。底部只留一行摘要 + 提示。自动弹处理记录只保留 4 个点（两处校验失败、`_finish` 失败、并行任务 failed）。删除 `_set_mainline_detail_layout`、`_show_*_detail`、`_*_detail_mode`、`log_frame`、`LOG_AREA_MIN_HEIGHT`。**验证**：unittest 108/108（新增 `test_detail_window.py` 9 项）、`verify_mapping.ps1` 12/12、`verify_req02` EXIT=0、真实 `mainloop()` 端到端并行一次跑通。`excel_mapper.ps1` 零改动。 |
+
+**T101 接口约定**
+
+- 两个浮窗都是 `Toplevel` + `withdraw`/`deiconify`，**禁止 destroy**：Tk 控件不能换父容器，日志 `Text` 与常量输入框销毁后无法重建回同一份 `StringVar`。
+- `FloatWindow.is_open()` 以显式 `_visible` 标记为准，不用 `state()`：`deiconify()` 后 WM 未处理 map 前 `state()` 仍是 `withdrawn`。
+- 无常量方案（自定义SKU、代入价格计算、合并项）隐藏「常量列」按钮与计数，`_toggle_detail("constants")` 直接返回、不弹窗。
+- 运行中「常量列」按钮禁用、「处理记录」保持可用；已打开的窗口不因开始填充被强制关闭。
+- 浮窗开合状态不写 `settings`；每次启动都从收起状态开始。旧键 `*_detail_mode` 继续忽略。
+- 自动弹处理记录只保留 4 个点：路径校验失败、并行任务校验失败、`_finish` 失败分支、`_finish_parallel` 中 `status == "failed"`。正常完成不弹。
+- 页面视口不再扣日志高度，下限改为 `PAGE_AREA_MIN_HEIGHT = 120`；进度条、工具条、摘要改为 `pack(side="bottom")` 固定在窗口底部，窗口拉高时空白落在表单与状态栏之间。浮窗开合不得改变主窗口布局。
+
+## 当前工作：T100 合并方案页（上下排列 + 内嵌常量，2026-11-26）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T100 | Claude | 已完成 | `app.py`、`tests/test_parallel_fill.py`、`tests/test_ui_layout.py`、`PROJECT.md`、`README.md`、`TASKS.md`、`HANDOFF.md` | 取代 T99 的左右双栏与勾选开关：方案下拉新增第 6 项「自定义SKU + 填充物流信息」，页面内两个方案**上下排列**，物流区块内嵌可折叠的 3 项常量；选中即并行，点「开始填充」直接启动两个任务。合并项**不进入** `PROFILE_LABELS` 枚举，直接复用两个子方案的路径、范围与常量变量，避免牵动五方案的初始化、保存与路径记忆遍历。页面容器改为滚动视口：其他五页内容不超出视口、外观不变；合并页在 720×620 下滚动查看。`excel_mapper.ps1` 仍零改动。**验证**：unittest 99/99（`test_parallel_fill.py` 重写为 17 项）、`verify_mapping.ps1` 12/12、`verify_req02`/`verify_req05` EXIT=0、真实 `mainloop()` 下端到端并行 14.7s 两任务均 `done`。 |
+
+**T100 接口约定**
+
+- 合并项的英文码 `Combo02_05` 只用于 `last_profile`，不写入 `profiles`，不进入 `PROFILE_KEYS`。
+- 合并页修改路径等同于在对应单方案页修改（同一 `StringVar`）；不新增配置键。
+- 物流常量区默认折叠，会话内记住展开状态，不写盘；折叠按钮放在「② 填充物流信息」标题右侧，展开后页面区滚到底。
+- 合并页隐藏底部的全局「导出范围」行（该行只服务五个单方案页）；两个区块各自带一套导出范围。
+- 滚动视口只改变承载容器，不改变任何方案的校验与写入语义；视口高度按各控件需求高度反推，处理记录区保留 `LOG_AREA_MIN_HEIGHT`（64px）。
+- 旧配置里的 `profiles.Req02.parallel_req05: true` 在启动时迁移为选中合并项，新配置不再写该键。
+
+## 当前工作：T99 自定义SKU 与填充物流信息并行执行（2026-11-26）
+
+| 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |
+|---|---|---|---|---|
+| T99 | Claude | 已完成（已被 T100 取代布局与入口） | `app.py`、`tests/test_parallel_fill.py`、`tests/test_ui_layout.py`、`PROJECT.md`、`README.md`、`TASKS.md`、`HANDOFF.md` | 在「自定义SKU」页新增「同时执行填充物流信息」复选框；勾选后页面切左右双栏（各自 A/B/输出与导出范围），物流 A 默认跟随自定义SKU 的 A 且可手改；一次点击并发启动两个 `powershell.exe` 子进程，各自独立 Excel 实例与私有副本。新增前置拦截：两个输出路径相同、输出与另一方案的 A 构成串行链。两个输出均已存在时合并为一次询问。任一任务失败不影响另一任务，全部结束才恢复界面并弹汇总。**`excel_mapper.ps1` 零改动**，英文 profile 码、JSON 摘要与既有五方案行为不变。**验证**：unittest 92/92（新增 10 项）、`verify_mapping.ps1` 12/12、`verify_req02`/`verify_req05` EXIT=0、并行与单跑逐格 1224 格 diff=0。 |
+
+**T99 接口约定**
+
+- 并行执行属 GUI 调度层：`excel_mapper.ps1` 不新增 profile、不新增参数，两个任务复用既有 `-Profile Req02` / `-Profile Req05` 调用方式。
+- 每个任务一个独立 `powershell.exe` 子进程与独立 Excel 实例；不得在同一进程内共享 COM 对象。
+- 启动前必须拒绝：两个输出路径相同、任一输出等于另一任务的 A 或 B、两个任务互为输入输出。
+- 失败互不影响：任一任务失败不终止另一任务；汇总以两个任务各自的 JSON 为准。
+- 同一 B 被两个实例只读打开已实测允许（2026-11-26，Excel 16.0），不作为阻断条件。
+- 未勾选并行时，`run_mapping` 走原有单任务路径，行为与本次改动前一致。
+
 ## 当前工作：T98 上架价格信息校验与数值格式（2026-10-08 归档）
 
 | 编号 | 负责人 | 状态 | 允许修改模块 | 内容 |

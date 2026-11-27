@@ -99,7 +99,7 @@ try {
     $output02 = Join-Path $temp 'mainline-02.xlsx'
     $first = Invoke-Mapper $target02 $output02 $json
     Assert-True ($first.rowsWritten -eq 1) 'B模板02 应写入 1 行。'
-    Assert-True ($first.existingLastRow -eq 9 -and $first.writeStartRow -eq 13) "B模板02 追加起点异常：$($first.existingLastRow)/$($first.writeStartRow)"
+    Assert-True ($first.existingLastRow -eq 9 -and $first.writeStartRow -eq 10) "B模板02 追加起点异常：$($first.existingLastRow)/$($first.writeStartRow)"
     Assert-True ($first.skipped.Count -eq 0) "B模板02 不应缺常量列：$($first.skipped -join '; ')"
     $columns = @($definitions.Values | ForEach-Object { $_.Column })
     $templateCells = Read-Cells $target02 $first.writeStartRow @('I', 'BS')
@@ -121,7 +121,7 @@ try {
 
     $second = Invoke-Mapper $target02 $output02 $json 'AppendExisting'
     Assert-True ($second.existingLastRow -eq $first.writeStartRow) '常量列不应单独改变追加末行。'
-    Assert-True ($second.writeStartRow -eq ($first.writeStartRow + 4)) 'AppendExisting 应保留 3 个空行。'
+    Assert-True ($second.writeStartRow -eq ($first.writeStartRow + 1)) 'AppendExisting 应紧贴末行写入。'
     $appendCells = Read-Cells $output02 $second.writeStartRow @('E', 'O', 'BS', 'BV', 'BW')
     Assert-True ($appendCells['E'].Value -ceq 'Test Type' -and $appendCells['O'].Value -eq 12) '追加批常量值不正确。'
     Assert-True ($appendCells['BS'].HorizontalAlignment -eq 5) '追加批 Warranty Text 写入单元格必须使用水平对齐“填充”。'

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import ShelfAssistant
+from app import PROFILE_CODE_BY_LABEL, PROFILE_ORDER, ShelfAssistant
 
 
 class PathSettingsTests(unittest.TestCase):
@@ -57,6 +57,21 @@ class PathSettingsTests(unittest.TestCase):
         window.destroy()
         restored = self.open_app()
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, paths)
+
+    def test_startup_always_lands_on_first_page_of_profile_order(self):
+        """C28：无论 last_profile 指的是哪一页，启动都停在方案顺序第一页。"""
+        first = PROFILE_ORDER[0]
+        for code in PROFILE_CODE_BY_LABEL.values():
+            with self.subTest(last_profile=code):
+                self.seed(json.dumps({"version": 2, "last_profile": code, "profiles": {}}))
+                window = self.open_app()
+                try:
+                    self.assertEqual(window.profile_var.get(), first)
+                    self.assertEqual(window._active_profile_label, first)
+                    self.assertEqual(window.profile_combo.get(), first,
+                                     "下拉显示的文字也要跟着停在第一页")
+                finally:
+                    window.destroy()
 
     def test_changes_and_clearing_are_saved(self):
         paths = self.input_paths()
@@ -113,7 +128,8 @@ class PathSettingsTests(unittest.TestCase):
         window._save_paths()
         self.assertFalse(window._paths_dirty)
 
-    def test_profiles_keep_independent_paths_and_restore_last_page(self):
+    def test_profiles_keep_independent_paths_and_start_on_first_page(self):
+        """C28：启动固定停在方案顺序第一页；各方案路径仍按方案各自恢复。"""
         mainline = self.input_paths()
         req_source = Path(self.temporary.name) / "req-source.xls"
         req_target = Path(self.temporary.name) / "req-target.xls"
@@ -131,19 +147,36 @@ class PathSettingsTests(unittest.TestCase):
         self.switch(window, "自定义SKU")
         for key, value in req02.items():
             window._path_vars[key].set(value)
-        self.switch(window, "上架选品信息")
+        self.switch(window, "商品基础数据")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, mainline)
         self.switch(window, "自定义SKU")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, req02)
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "自定义SKU")
-        self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req02)
-        self.switch(restored, "上架选品信息")
+        # 第一页「一键生成」同样复用「商品基础数据」的路径变量（_path_vars 别名），
+        # 所以看到的就是 mainline 那一份。
+        self.assertEqual(restored.profile_var.get(), PROFILE_ORDER[0])
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, mainline)
+        self.switch(restored, "自定义SKU")
+        self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req02)
 
-    def test_legacy_req02_paths_migrate_to_req02_page(self):
+    def test_chain_ean_path_is_restored_from_legacy_single_config(self):
+        source = Path(self.temporary.name) / "source.xls"
+        target = Path(self.temporary.name) / "B模板01.xlsx"
+        ean = Path(self.temporary.name) / "WAL_EAN.xlsx"
+        for path in (source, target, ean):
+            path.touch()
+        self.seed(json.dumps({
+            "version": 2,
+            "profiles": {"Mainline": {"source": str(source), "target": str(target), "output": ""}},
+            "chain_ean": str(ean),
+        }, ensure_ascii=False))
+
+        window = self.open_app()
+        self.assertEqual(window.chain_ean_var.get(), str(ean))
+
+    def test_legacy_req02_paths_migrate_to_req02_profile(self):
         source = Path(self.temporary.name) / "source.xls"
         target = Path(self.temporary.name) / "02" / "B模板.xls"
         source.touch()
@@ -153,13 +186,15 @@ class PathSettingsTests(unittest.TestCase):
         self.seed(json.dumps(legacy))
 
         window = self.open_app()
-        self.assertEqual(window.profile_var.get(), "自定义SKU")
+        # C28：旧版顶层配置迁到「自定义SKU」方案里，但页面停在第一页。
+        self.assertEqual(window.profile_var.get(), PROFILE_ORDER[0])
+        self.assertEqual(window.source_var.get(), "")
+        self.switch(window, "自定义SKU")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, legacy)
-        self.switch(window, "上架选品信息")
-        self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, dict.fromkeys(("source", "target", "output"), ""))
         window.destroy()
         data = json.loads(self.settings.read_text(encoding="utf-8"))
-        self.assertEqual(data["last_profile"], "Mainline")
+        # last_profile 仍按「保存时所在的页面」写入，只是启动不再读取它。
+        self.assertEqual(data["last_profile"], "Req02")
         self.assertEqual(data["profiles"]["Req02"], {**legacy, "row_mode": "Visible"})
 
     def test_profiles_keep_independent_row_modes_and_restore_them(self):
@@ -167,16 +202,17 @@ class PathSettingsTests(unittest.TestCase):
         self.assertEqual(window.row_mode_var.get(), "Visible")
         self.switch(window, "自定义SKU")
         window.row_mode_var.set("All")
-        self.switch(window, "上架选品信息")
+        self.switch(window, "商品基础数据")
         self.assertEqual(window.row_mode_var.get(), "Visible")
         self.switch(window, "自定义SKU")
         self.assertEqual(window.row_mode_var.get(), "All")
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "自定义SKU")
+        self.assertEqual(restored.profile_var.get(), PROFILE_ORDER[0])
+        self.switch(restored, "自定义SKU")
         self.assertEqual(restored.row_mode_var.get(), "All")
-        self.switch(restored, "上架选品信息")
+        self.switch(restored, "商品基础数据")
         self.assertEqual(restored.row_mode_var.get(), "Visible")
 
     def test_missing_or_invalid_profile_row_mode_defaults_to_visible(self):
@@ -191,7 +227,7 @@ class PathSettingsTests(unittest.TestCase):
         self.seed(json.dumps(settings))
         window = self.open_app()
         self.assertEqual(window.row_mode_var.get(), "Visible")
-        self.switch(window, "上架选品信息")
+        self.switch(window, "商品基础数据")
         self.assertEqual(window.row_mode_var.get(), "Visible")
 
     def test_req03_paths_and_row_mode_are_independent_and_persisted(self):
@@ -206,18 +242,19 @@ class PathSettingsTests(unittest.TestCase):
         }
 
         window = self.open_app()
-        self.switch(window, "代入价格计算")
+        self.switch(window, "获取价格数据")
         for key, value in req03.items():
             window._path_vars[key].set(value)
         window.row_mode_var.set("All")
-        self.switch(window, "上架选品信息")
+        self.switch(window, "商品基础数据")
         self.assertEqual(window.source_var.get(), "")
-        self.switch(window, "代入价格计算")
+        self.switch(window, "获取价格数据")
         self.assertEqual({key: var.get() for key, var in window._path_vars.items()}, req03)
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "代入价格计算")
+        self.assertEqual(restored.profile_var.get(), PROFILE_ORDER[0])
+        self.switch(restored, "获取价格数据")
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req03)
         self.assertEqual(restored.row_mode_var.get(), "All")
 
@@ -234,32 +271,33 @@ class PathSettingsTests(unittest.TestCase):
         }
 
         window = self.open_app()
-        self.switch(window, "上架价格信息")
+        self.switch(window, "上传价格数据")
         for key, value in req04.items():
             window._path_vars[key].set(value)
         window.row_mode_var.set("All")
         window._req04_unit_vars["AssembledProductDepthUnit"].set("in")
         window._req04_unit_vars["AssembledProductWeightUnit"].set("lb")
-        window._show_req04_detail("log")
         window._update_row_mode_controls()
         self.assertEqual(window.row_mode_var.get(), "All")
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "上架价格信息")
+        self.assertEqual(restored.profile_var.get(), PROFILE_ORDER[0])
+        self.switch(restored, "上传价格数据")
         self.assertEqual({key: var.get() for key, var in restored._path_vars.items()}, req04)
         self.assertEqual(restored.row_mode_var.get(), "All")
         self.assertEqual(restored._req04_unit_vars["AssembledProductDepthUnit"].get(), "in")
         self.assertEqual(restored._req04_unit_vars["AssembledProductWeightUnit"].get(), "lb")
         self.assertEqual(restored.req04_constants_count_var.get(), "已填 2/4")
-        self.assertEqual(restored._req04_detail_mode_pref, "log")
+        # 弹窗开合状态不写盘：重启后常量列窗口是关闭的。
+        self.assertFalse(restored.constants_window.is_open())
 
     def test_req04_restarts_in_log_and_ignores_saved_detail_mode(self):
         window = self.open_app()
-        self.switch(window, "上架价格信息")
+        self.switch(window, "上传价格数据")
         window._req04_unit_vars["AssembledProductDepthUnit"].set("in")
-        window._show_req04_detail("constants")
-        self.assertEqual(window._req04_detail_mode, "constants")
+        window._toggle_detail("constants")
+        self.assertTrue(window.constants_window.is_open())
         window.destroy()
 
         data = json.loads(self.settings.read_text(encoding="utf-8"))
@@ -268,8 +306,7 @@ class PathSettingsTests(unittest.TestCase):
         self.seed(json.dumps(data))
         restored = self.open_app()
         self.assertEqual(restored._req04_unit_vars["AssembledProductDepthUnit"].get(), "in")
-        self.assertEqual(restored._req04_detail_mode_pref, "log")
-        self.assertEqual(restored._req04_detail_mode, "log")
+        self.assertFalse(restored.constants_window.is_open())
         self.assertFalse(restored.req04_constants_panel.winfo_ismapped())
 
     def test_req05_parameters_are_independent_and_persisted(self):
@@ -280,34 +317,34 @@ class PathSettingsTests(unittest.TestCase):
         target.touch()
 
         window = self.open_app()
-        self.switch(window, "填充物流信息")
+        self.switch(window, "物流数据")
         window.source_var.set(str(source))
         window.target_var.set(str(target))
         window.output_var.set(str(Path(self.temporary.name) / "req05-output.xlsx"))
         window.shipping_template_var.set("shipping-1")
         window.fulfillment_center_var.set("center-2")
         window.action_type_var.set("Add")
-        window._show_req05_detail("constants")
+        window._toggle_detail("constants")
         window.destroy()
 
         restored = self.open_app()
-        self.assertEqual(restored.profile_var.get(), "填充物流信息")
+        # 第一页「一键生成」与「物流数据」共用 req05 变量，所以第一页就能读到这三项。
+        self.assertEqual(restored.profile_var.get(), PROFILE_ORDER[0])
         self.assertEqual(restored.shipping_template_var.get(), "shipping-1")
         self.assertEqual(restored.fulfillment_center_var.get(), "center-2")
         self.assertEqual(restored.action_type_var.get(), "Add")
         self.assertEqual(restored.req05_constants_count_var.get(), "已填 3/3")
-        self.assertEqual(restored._req05_detail_mode_pref, "log")
-        self.assertEqual(restored._req05_detail_mode, "log")
+        self.assertFalse(restored.constants_window.is_open())
         self.assertFalse(restored.req05_panel.winfo_ismapped())
-        self.switch(restored, "上架选品信息")
+        self.switch(restored, "商品基础数据")
         self.assertEqual(restored.shipping_template_var.get(), "")
 
     def test_req05_restarts_in_log_and_ignores_saved_detail_mode(self):
         window = self.open_app()
-        self.switch(window, "填充物流信息")
+        self.switch(window, "物流数据")
         window.shipping_template_var.set("shipping-1")
-        window._show_req05_detail("constants")
-        self.assertEqual(window._req05_detail_mode, "constants")
+        window._toggle_detail("constants")
+        self.assertTrue(window.constants_window.is_open())
         window.destroy()
 
         data = json.loads(self.settings.read_text(encoding="utf-8"))
@@ -316,8 +353,7 @@ class PathSettingsTests(unittest.TestCase):
         self.seed(json.dumps(data))
         restored = self.open_app()
         self.assertEqual(restored.shipping_template_var.get(), "shipping-1")
-        self.assertEqual(restored._req05_detail_mode_pref, "log")
-        self.assertEqual(restored._req05_detail_mode, "log")
+        self.assertFalse(restored.constants_window.is_open())
         self.assertFalse(restored.req05_panel.winfo_ismapped())
 
     def test_mainline_constant_values_are_persisted_and_type_checked(self):
@@ -340,10 +376,13 @@ class PathSettingsTests(unittest.TestCase):
 
     def test_mainline_restarts_in_log_and_ignores_saved_detail_mode(self):
         window = self.open_app()
-        self.assertEqual(window._mainline_detail_mode_pref, "log")
-        self.assertEqual(window._mainline_detail_mode, "log")
+        # 默认页是第一项（C31 起是「一键生成」）；这里显式切到「商品基础数据」，
+        # 确认单方案页「只在处理记录启动、忽略旧 detail_mode」的行为不变。
+        window.profile_var.set("商品基础数据")
+        self.assertFalse(window.constants_window.is_open())
         window.mainline_constant_vars["BrandName"].set("Brand X")
-        window._show_mainline_detail("constants")
+        window._toggle_detail("constants")
+        self.assertTrue(window.constants_window.is_open())
         window.destroy()
 
         data = json.loads(self.settings.read_text(encoding="utf-8"))
@@ -352,13 +391,13 @@ class PathSettingsTests(unittest.TestCase):
         self.seed(json.dumps(data))
         restored = self.open_app()
         self.assertEqual(restored.mainline_constant_vars["BrandName"].get(), "Brand X")
-        self.assertEqual(restored._mainline_detail_mode_pref, "log")
-        self.assertEqual(restored._mainline_detail_mode, "log")
+        self.assertFalse(restored.constants_window.is_open())
         self.assertFalse(restored.mainline_constants_panel.winfo_ismapped())
 
     def test_detail_view_selection_alone_does_not_write_settings(self):
         window = self.open_app()
-        window._show_mainline_detail("constants")
+        window._toggle_detail("constants")
+        window._toggle_detail("log")
         window.destroy()
         self.assertFalse(self.settings.exists())
 

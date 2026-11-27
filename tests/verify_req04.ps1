@@ -146,7 +146,7 @@ try {
     $first = $firstJson | ConvertFrom-Json
     Assert-True ($first.success -eq $true) '首次运行未返回 success=true。'
     Assert-True ($first.rowsRead -eq 306 -and $first.rowsWritten -eq 306) "首次行数不正确：$($first.rowsRead)/$($first.rowsWritten)。"
-    Assert-True ($first.writeStartRow -eq 13) "首次写入起点不正确：$($first.writeStartRow)。"
+    Assert-True ($first.writeStartRow -eq 10) "首次写入起点不正确：$($first.writeStartRow)。"
     Assert-True ($first.rowsHiddenSkipped -eq 0) "真实模板隐藏行计数不正确：$($first.rowsHiddenSkipped)。"
     Assert-True ($first.warnings.Count -eq 0) '真实模板不应产生数值转换警告。'
     Assert-True (($first.mappings.targetColumn -join ',') -eq 'K,AN,AP,AT,J,CR,AR') "目标映射列不正确：$($first.mappings.targetColumn -join ',')。"
@@ -158,7 +158,7 @@ try {
     Assert-True ($LASTEXITCODE -eq 0) "Req04 追加运行失败：$secondJson"
     $second = $secondJson | ConvertFrom-Json
     Assert-True ($second.success -eq $true) '追加运行未返回 success=true。'
-    Assert-True ($second.existingLastRow -eq 318 -and $second.writeStartRow -eq 322) "追加起点不正确：末行 $($second.existingLastRow)，起点 $($second.writeStartRow)。"
+    Assert-True ($second.existingLastRow -eq 315 -and $second.writeStartRow -eq 316) "追加起点不正确：末行 $($second.existingLastRow)，起点 $($second.writeStartRow)。"
     Assert-True ($second.rowsWritten -eq 306) "追加写入行数不正确：$($second.rowsWritten)。"
     $excel = New-Object -ComObject Excel.Application
     $excel.Visible = $false
@@ -192,7 +192,7 @@ try {
 
     for ($index = 0; $index -lt 306; $index++) {
         $sourceRow = $index + 2
-        $targetRow = $index + 13
+        $targetRow = $index + 10
         $sku = Normalize $units.Cells.Item($sourceRow, 1).Value2
         $item = $expected[$sku]
         Assert-Number $firstWs.Cells.Item($targetRow, 11).Value2 $item.Weight "首次 K$targetRow"
@@ -203,9 +203,9 @@ try {
         Assert-Number $firstWs.Cells.Item($targetRow, 10).Value2 $item.SellingPrice "首次 J$targetRow"
         Assert-Number $firstWs.Cells.Item($targetRow, 96).Value2 $item.MSRP "首次 CR$targetRow"
         Assert-True ([string]$firstWs.Cells.Item($targetRow, 4).Value2 -eq [string]$templateWs.Cells.Item($targetRow, 4).Value2) "首次 D$targetRow 被修改，Req04 不应写入 SKU。"
-        Assert-Number $secondWs.Cells.Item($index + 322, 11).Value2 $item.Weight "追加 K$($index + 322)"
+        Assert-Number $secondWs.Cells.Item($index + 316, 11).Value2 $item.Weight "追加 K$($index + 316)"
     }
-    foreach ($row in @(13, 318)) {
+    foreach ($row in @(10, 315)) {
         foreach ($column in @('J', 'K', 'AN', 'AP', 'AR', 'AT', 'CR')) {
             Assert-True ((Get-StyleSignature $firstWs "${column}${row}") -eq (Get-StyleSignature $templateWs "${column}${row}")) "首次 ${column}${row} 的非数字格式发生变化。"
             $cell = $firstWs.Range("${column}${row}")
@@ -220,13 +220,12 @@ try {
             finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
         }
     }
-    foreach ($address in @('D13', 'BS13', 'K4')) {
+    foreach ($address in @('D10', 'BS10', 'K4')) {
         Assert-True ((Get-FormatSignature $firstWs $address) -eq (Get-FormatSignature $templateWs $address)) "未写入单元格 $address 的格式发生变化。"
     }
-    for ($row = 319; $row -le 321; $row++) {
-        foreach ($column in @(10, 11, 40, 42, 44, 46, 96)) {
-            Assert-True ([string]$secondWs.Cells.Item($row, $column).Value2 -eq '') "追加间隔行 $row/$column 不为空。"
-        }
+    # 紧贴末行追加（T108 取消「隔三行」）：追加首行 316 必须直接接在首次末行 315 之后。
+    foreach ($column in @(10, 11, 40, 42, 44, 46, 96)) {
+        Assert-True ([string]$secondWs.Cells.Item(316, $column).Value2 -ne '') "追加首行 316/$column 应紧贴末行，不能留空。"
     }
     $sourceWb.Close($false)
     $firstWb.Close($false)
@@ -403,12 +402,13 @@ try {
     $excel.Visible = $false
     $edgeWb = $excel.Workbooks.Open($edgeOutput, 0, $true)
     $edgeWs = $edgeWb.Worksheets.Item('Product Content And Site Exp')
-    Assert-True ([string](Get-Value $edgeWs 'K13') -eq 'bad-number') '数值转换失败后 K13 未按文本写入。'
-    Assert-True ([string](Get-Value $edgeWs 'AR13') -eq 'bad-number') '数值转换失败后 AR13 未按文本写入。'
-    foreach ($address in @('AT13', 'J13', 'CR13')) {
+    # 紧贴末行追加（T108）：模板自带数据末行 9，本批首条数据落在第 10 行。
+    Assert-True ([string](Get-Value $edgeWs 'K10') -eq 'bad-number') '数值转换失败后 K10 未按文本写入。'
+    Assert-True ([string](Get-Value $edgeWs 'AR10') -eq 'bad-number') '数值转换失败后 AR10 未按文本写入。'
+    foreach ($address in @('AT10', 'J10', 'CR10')) {
         Assert-True ([string](Get-Value $edgeWs $address) -eq '') "$address 应保持空值。"
     }
-    Assert-True ([string](Get-Value $edgeWs 'AN13') -ne '' -and [string](Get-Value $edgeWs 'AP13') -ne '') '同一 SKU 的其他字段不应受空字段影响。'
+    Assert-True ([string](Get-Value $edgeWs 'AN10') -ne '' -and [string](Get-Value $edgeWs 'AP10') -ne '') '同一 SKU 的其他字段不应受空字段影响。'
     $edgeWb.Close($false)
     $excel.Quit()
     foreach ($item in @($edgeWs, $edgeWb, $excel)) {
@@ -429,10 +429,11 @@ try {
     $reorderedOutputWb = $excel.Workbooks.Open($reorderedOutput, 0, $true)
     $reorderedPrices = $reorderedSourceWb.Worksheets.Item('价格')
     $reorderedWs = $reorderedOutputWb.Worksheets.Item('Product Content And Site Exp')
-    Assert-Number (Get-Value $reorderedWs 'J13') (Get-Value $reorderedPrices 'I3') '价格表乱序 J13'
-    Assert-Number (Get-Value $reorderedWs 'CR13') (Get-Value $reorderedPrices 'Q3') '价格表乱序 CR13'
-    Assert-Number (Get-Value $reorderedWs 'J14') (Get-Value $reorderedPrices 'I2') '价格表乱序 J14'
-    Assert-Number (Get-Value $reorderedWs 'CR14') (Get-Value $reorderedPrices 'Q2') '价格表乱序 CR14'
+    # 第 10、11 行分别是本批第 1、2 条数据（T108 紧贴末行追加）。
+    Assert-Number (Get-Value $reorderedWs 'J10') (Get-Value $reorderedPrices 'I3') '价格表乱序 J10'
+    Assert-Number (Get-Value $reorderedWs 'CR10') (Get-Value $reorderedPrices 'Q3') '价格表乱序 CR10'
+    Assert-Number (Get-Value $reorderedWs 'J11') (Get-Value $reorderedPrices 'I2') '价格表乱序 J11'
+    Assert-Number (Get-Value $reorderedWs 'CR11') (Get-Value $reorderedPrices 'Q2') '价格表乱序 CR11'
     $reorderedSourceWb.Close($false)
     $reorderedOutputWb.Close($false)
     $excel.Quit()
@@ -445,7 +446,7 @@ try {
 
     $testStage = '拒绝型边界验证'
     foreach ($negative in @(
-        @{ Label = '误选选品表'; Source = (Join-Path $root 'tests/fixtures/A_sample.xls'); Target = $TargetPath; Output = (Join-Path $tempRoot 'wrong-source.xlsx'); RowMode = 'Visible'; Pattern = '请选择“代入价格计算”生成的价格计算结果文件' },
+        @{ Label = '误选选品表'; Source = (Join-Path $root 'tests/fixtures/A_sample.xls'); Target = $TargetPath; Output = (Join-Path $tempRoot 'wrong-source.xlsx'); RowMode = 'Visible'; Pattern = '请选择“获取价格数据”生成的价格计算结果文件' },
         @{ Label = '重复 SKU'; Source = $duplicateSource; Target = $TargetPath; Output = (Join-Path $tempRoot 'duplicate.xlsx'); RowMode = 'Visible'; Pattern = '重复 SKU' },
         @{ Label = '无法匹配 SKU'; Source = $unmatchedSource; Target = $TargetPath; Output = (Join-Path $tempRoot 'unmatched.xlsx'); RowMode = 'Visible'; Pattern = '未找到匹配项' },
         @{ Label = '缺失 SKU'; Source = $missingSkuSource; Target = $TargetPath; Output = (Join-Path $tempRoot 'missing.xlsx'); RowMode = 'Visible'; Pattern = 'SKU 为空' },
