@@ -2616,17 +2616,25 @@ class ShelfAssistant(tk.Tk):
         return f"{mmdd}{store}"
 
     def _update_chain_final_output(self):
-        """根据文件 B 所在目录与默认命名，在输出文件框为空时自动填入默认路径。"""
+        """根据文件 A（初始数据）所在目录与默认命名，在输出文件框为空时自动填入默认路径。
+
+        输出文件的默认目录跟随「文件 A」，而不是文件 D（上架模板）：用户确认（C37 追加），
+        与中间产物「沃尔玛价格计算」一样落在文件 A 目录，便于在同一文件夹里找到全部产物。
+        扩展名仍取「文件 D（上架模板）」的扩展名——输出本身就是上架模板，扩展名应跟模板走，
+        而不是跟源文件 A。
+        """
         if self.chain_final_output_var.get().strip():
             return
-        target = self._profile_path_vars["商品基础数据"]["target"].get().strip()
-        if not target:
+        source = self._profile_path_vars["商品基础数据"]["source"].get().strip()
+        template = self._profile_path_vars["商品基础数据"]["target"].get().strip()
+        if not source:
             self.chain_final_output_var.set("")
             return
-        target_path = Path(target)
-        suffix = target_path.suffix or ".xlsx"
+        source_path = Path(source)
+        # 扩展名跟「上架模板」（文件 D）走，而不是源文件 A；模板未选时用 .xlsx 兜底。
+        suffix = Path(template).suffix if template else ".xlsx"
         final_name = f"{self._chain_default_stem(suffix)}商品上架模板{suffix}"
-        self.chain_final_output_var.set(str(target_path.with_name(final_name)))
+        self.chain_final_output_var.set(str(source_path.with_name(final_name)))
 
     def _choose_chain_final_output(self):
         """「输出文件」浏览按钮：选择最终输出的保存路径（默认 .xlsx）。"""

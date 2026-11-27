@@ -343,7 +343,8 @@ class ChainFlowTests(unittest.TestCase):
         paths = self._fill_chain_paths()
         # 店铺名默认为「默认路径」，去掉店铺名部分，只保留日期前缀。
         final_name = f"{self.window._chain_default_stem('.xlsx')}商品上架模板.xlsx"
-        expected = str(paths["template"].with_name(final_name))
+        # 输出默认落在文件 A（初始数据）目录，而非文件 D（上架模板）目录。
+        expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
 
     def test_chain_final_output_name_includes_store(self):
@@ -356,7 +357,8 @@ class ChainFlowTests(unittest.TestCase):
         mmdd = self.window._chain_default_stem(".xlsx")
         self.assertIn("奇点店铺", mmdd)
         final_name = f"{mmdd}商品上架模板.xlsx"
-        expected = str(paths["template"].with_name(final_name))
+        # 输出默认落在文件 A（初始数据）目录。
+        expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
 
     def test_chain_step_command_builds_write_start_and_constants(self):
