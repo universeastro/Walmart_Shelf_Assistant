@@ -178,6 +178,26 @@ Excel 会合并条件相同的相邻列规则（48 条 → 43 条），覆盖范
   没有 `-BackupDir` 参数，JSON 也没有 `backupPath` 字段。看到旧日志或旧文档提到备份，
   按 `PROJECT.md` C26 理解。
 
+## 表头定位必须走批量读取（T150）
+
+`excel_mapper.ps1` 的 11 处表头扫描统一调 `Get-HeaderCellText`：每张工作表整块读
+一次 `Value2`（表头区约 25 行 × 200 列），之后按行列从内存取。改动前是每格一次
+`Cells.Item().Text`，主线要扫「12 行 × 140 列 × 每张可见表」，约 1700 次跨进程
+往返，**固定烧掉 5.5 秒且与行数无关**（1000 行 9.9s、5000 行 13.5s 里的同一块）。
+
+四条维护规则：
+
+1. 新增表头/表头区扫描一律用 `Get-HeaderCellText`，不要再直接 `Cells.Item`。
+2. **合并行仍逐格取**：组标题被合并时，组名要铺到组内每一列，`Path` 拼接
+   （`Additional Image URL > Additional Image URL 1 (+)`）依赖 `MergeArea`。
+   取到的文本按「行|列」缓存在 `MergedText` 里，别删这个缓存——同一格会被
+   工作表评分、找叶表头、拼 Path 反复问三到四次。
+3. 判断「这行有没有合并」只能查表头块覆盖的列（`Test-HeaderRowMerged`），
+   **不要用 `Rows.Item($row).MergeCells`**：整行一百万格，每行几十毫秒。
+4. `Range.Value(11)`（SpreadsheetML）能一次拿到 MergeAcross/MergeDown，
+   读 57ms、解析 6ms，看着更省，但整次任务反而更慢（实测 6184ms vs 5147ms），
+   别再走这条路。
+
 ## 两个必须知道的实测结论
 
 **1. 源表中间的空行会被丢弃（压缩），不是复制成空行。**
@@ -259,6 +279,20 @@ Req05 在写完数据、进入保存段之前 `Close` 掉那份模板（`Apply-R
 
 把判断写成「输出框非空就不动」会退化成「换模板后输出仍是旧名字」：扩展名不同时被开跑前校验拦住，**扩展名相同时更糟——校验只比扩展名，程序会静默写到旧模板名（甚至上一批次）的文件里**。`tests/test_ui_layout.py::test_auto_output_follows_new_template_name_and_extension`、`test_auto_output_follows_source_directory`、`test_restored_default_output_still_follows_after_restart` 与 `tests/test_chain_flow.py::test_chain_final_output_follows_new_template` 锁这几个方向。
 
+### 店铺记忆里的输出名口径（C40）
+
+切换「路径记忆」会重算输出框，规则只有两条：
+
+1. **用户手填的输出名随记忆保存、随记忆恢复**（`_snapshot_memory` 写 `output` / `chain_output`，`_apply_memory_paths` 恢复后按 `auto=False` 写回）；
+2. **自动生成的名字不随记忆搬**——它是「模板名 + 文件 A 目录」当场算出来的，各店铺模板名不同，搬过去就会写进别的店铺的文件。
+
+所以切换后一定是「先清空、按当前 A/B 重算默认值，再把手填值盖回去」，最后 `_remember_default_outputs()` 刷新「上一次默认值」。把顺序写反（先恢复手填再重算），或让 `_apply_memory_paths` 原样恢复整格 output，都会复现 T151 修的问题：手填名被默认名顶掉，用户以为在写 A 文件、实际写向另一个文件。`tests/test_path_memories.py::test_manual_output_survives_switching_path_memories` 锁这条。
+
+### 测试入口必须两条都跑
+
+`unittest discover -p "test_*.py"` **不包含** `tests/verify_*.py`。`verify_ui_integration.py`（真起 Excel 的 GUI→映射器端到端）与 `verify_path_settings.py` 都在这个空档里，T151 就是「单测 171 全绿但 GUI 端到端一直红」漏了半个月的：
+`py -m unittest tests.verify_ui_integration tests.verify_path_settings -v` 必须一起跑。
+
 ## 另一个必须避开的坑：逗号比减号结合得更紧
 
 **二维数组下标里的减法必须加括号。**
@@ -326,6 +360,11 @@ $block[($r - 1), ($c - 1)] = $value  # ✅
 
 ## 测试工具
 
+- `tests/probe_stage_profile.py` —— **阶段级耗时归因**（T150）。把映射器复制到临时
+  目录并在每个 `$stage = ...` 处注入秒表，输出「启动 Excel / 读取文件 A / 读取模板
+  副本 / 匹配并写入数据 / 写入追加数据 / 保存输出文件」的毫秒与占比；仓库里的产品
+  代码不动。`--patch cellcache|calc` 可在临时副本上做 A/B 原型。
+  用法 `py tests/probe_stage_profile.py --rows 1000,5000 [--fixture-dir <已有夹具目录>]`。
 - `tests/compare_ooxml.py` —— 比较模板与输出的 OOXML 部件、数据验证、
   条件格式覆盖范围与公式。用法 `py tests/compare_ooxml.py <模板> <输出>`。
 - `tests/make_formula_fixture.ps1` —— 生成含公式的模板夹具。

@@ -323,7 +323,10 @@ class UIIntegrationTests(unittest.TestCase):
         self.window.source_var.set(str(SAMPLE))
         self.window.target_var.set(str(TEMPLATE))
         self.window.update()
-        self.assertIn("请选择", self.window.status_var.get(), "只填两个还不算就绪")
+        # C37 之后输出框会随 A/B 自动生成默认名（模板名 + 文件 A 目录），
+        # 所以填完 A、B 就已经就绪——这里钉住「自动值由谁生成」与「就绪的口径」。
+        self.assertTrue(self.window.output_var.get().strip(), "输出框应自动填好默认名")
+        self.assertEqual(self.window.status_var.get(), "就绪")
 
         self.window.output_var.set(str(Path(self.temporary.name) / "o.xlsx"))
         self.window.update()

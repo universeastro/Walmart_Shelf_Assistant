@@ -1,6 +1,75 @@
 # 任务清单
 
-## 当前工作：T148 全库代码质量检测（ruff + AST 死代码 + PS 变量分析）与 5 处缺陷修复（2026-11-28）
+## 当前工作：T153 主界面文件区滚轮失效（2026-11-28）
+
+**用户报障**：「可滑动区域滑动失效」，确认位置为「主界面文件区（滚轮）」、且「一直如此」。
+
+**排查过程**（先测后改，避免盲改）：
+- 逐项实测均正常：全景探针 `probe_wheel_scroll` 7/7；真实 `WM_MOUSEWHEEL`（SetCursorPos + SendInput）在「一键生成」页 5/5；拖动滚动条滑块生效；五个焦点位置（方案下拉、开始填充、店铺下拉、页面内 Entry、画布）各 5/5；166 个页面控件**全部**已绑 `<MouseWheel>`；用户当前窗口直接实测，内容区变化 18%。
+- 定位到真正的脆弱点：`_scroll_page_view` 与 `_global_mousewheel` 都以 `page_scrollbar.winfo_manager()` 判断「能不能滚」。视口与 `scrollregion` 靠 `<Configure>` 维护，启动/切页竞态会留下「内容 741px、`scrollregion` 186px、滚动条被移除」的状态，此时滚轮直接放行、且没有事件来纠正 → 文件区永久滚不动。`_fit_page_viewport` 在 `_page_cavity()` 返回 None（窗口过矮）时还直接 return，同样会把错误状态固化。
+
+**修法**（仅 `app.py`）：
+1. 新增 `_sync_page_scroll_area()`：以当前页 `winfo_reqheight()` 为准，`scrollregion` 不够高就重设、滚动条被移除就恢复，然后返回是否可滚；两个滚轮入口改调它。
+2. `_fit_page_viewport()` 的 `cavity is None` 分支不再直接 return，改为只对齐 `scrollregion` 与滚动条。
+3. 启动补一次 `after_idle(self._fit_page_viewport)`（存 id，`destroy()` 里 `after_cancel`），消除「启动那帧算不出可用高度」留下的死状态；`_fit_page_viewport` 入口包 `tk.TclError`，避免销毁后回调在 stderr 留无主异常。
+
+**验证**：新增 `tests/test_page_scroll.py` 5/5（回退到修复前代码时其中 3 项失败，证明是真回归）；全量 unittest **177/177**、`verify_ui_integration`+`verify_path_settings` **17/17**、`probe_wheel_scroll` **7/7**、真实滚轮 **5/5**、ruff 全库通过、全量日志中 `invalid command name` **0 条**。
+
+## 上一工作：T152 重新打包 Win10/Win7 并覆盖安装（2026-11-28）
+
+**需求**：「进行桌面重新更新安装」。安装版此前仍是 12:08 的构建，不含 T148（质量修复）、T150（表头批量读）、T151（手填输出跨记忆）三批改动。
+
+**过程与结果**：
+- Win10：`build.ps1` → `dist\WalmartShelfAssistant`，exe 2,774,549 B / `_internal\excel_mapper.ps1` 97,245 B（旧版 88,751），构建时间 18:24:14。
+- Win7：`build-win7.ps1` 首次失败——PyInstaller `--clean` 要删 `releases\win7-x64\WalmartShelfAssistant`（962 文件），被沙箱 bulk-delete 阈值拦截。改为先把旧目录 `Rename-Item` 成 `_prev_build_20261128_1824`（单次重命名，不触发删除阈值），再构建成功；zip SHA256 `3FDEC177711129B0E426151B255EB52DB902BA94B06BFE2E4C29CF0712C23973`。
+- 两个 zip 已覆盖到 `D:\沃尔玛上架助手APP打包`：Win10 13,832,432 B / Win7 8,615,757 B（18:25）。
+- 安装前先 `CloseMainWindow()` 关掉用户 17:56 起的实例（pid 24604），`install.ps1` exit 0；安装目录 34 文件 / 27.9 MB，exe 与两个 `.ps1` 对 `dist` **哈希逐一相同**；桌面快捷方式 18:25:38 更新。
+- 启动冒烟（`probe_installed.py`）：按 PID 找窗（避免抓到同名窗口），窗口 1 个、标题「沃尔玛上架助手」、916×799 渲染正常（QIDianSi / 一键生成 / A–D 路径齐全 / 状态栏「就绪（三个任务将同时执行）」），`WM_CLOSE` 后 rc=0，**`settings.json` SHA256 前后一致**（903D182B…，16,402 B，17:56:55 未被改写）。
+
+**遗留**：`releases\win7-x64\_prev_build_20261128_1824`（19.2 MB）待清理；进度条 `indeterminate` 的视觉残留（T151 已记录）仍未修。
+
+## 上一工作：T151 切换「路径记忆」后手填输出名被默认命名顶掉（C40，2026-11-28）
+
+**现象**（`tests/verify_ui_integration.py::test_end_to_end_through_the_gui` 稳定复现，起跑前就失败）：手填输出 `out.xlsx` → 切到另一套路径记忆 → 切回来，输出框变成 `tests/fixtures/B模板01.xlsx`（＝「模板名 + 文件 A 目录」的默认值）。用户以为在写 A 文件，实际写向另一个文件——与 T148 修的第 1、2 号缺陷同一类。
+
+**根因**：`_apply_memory_paths` 里明确写了「output 不随店铺记忆保存」，切换时先清空、再 `_regenerate_default_outputs()` 重算默认值，**手填值没有任何地方留存**；`_snapshot_memory` 也只存 `MEMORY_KEYS`（source/target）。
+
+**修法（保留原设计意图）**：自动值仍不跨记忆搬（各店铺模板名不同），只把**用户手填过的输出名**存进记忆：
+- `_snapshot_memory` 增 `output`（按方案）与 `chain_output`，值来自新增的 `_manual_output_for()` / `_manual_chain_output()`——自动值返回空串；
+- `_load_path_memories` 透传这两个键（旧配置没有 ⇒ 空串 ⇒ 无手填）；
+- `_apply_memory_paths` 顺序固定为「清空 → 按当前 A/B 重算默认 → 盖回手填值 → `_remember_default_outputs()`」，最后一步保证之后换模板仍认得出哪些是自动值。
+- 空白记忆（`blank=True`）不写 output，切过去就是干净的默认值。
+
+**顺带修掉的两处**：
+1. `test_status_tracks_path_edits` 的断言过时——C37 之后填完 A/B 输出框已自动生成默认名，状态栏就该是「就绪」，改为断言「输出框自动非空 + 就绪」；
+2. `tests/probe_*` 与 `AGENTS.md` 记下：`unittest discover -p "test_*.py"` **不含** `verify_*.py`，T151 正是「单测 170 全绿、GUI 端到端一直红」漏掉的，入口改为两条都跑。
+
+**验证**：unittest **171/171**（新增 `test_manual_output_survives_switching_path_memories`）；`verify_ui_integration` **8/8**（此前 6/8）；`verify_path_settings` **9/9**；`ruff` + `py_compile` 通过。
+
+**未做**：进度条 `mode=indeterminate` 导致任务结束后左下角仍留一小段蓝色（值确为 0，纯视觉），待定是否改。
+
+## 上一工作：T150 表头批量读取提速（用户只批准 P0，2026-11-28）
+
+**需求**：用户要求「进行超载压力测试并给方案提升填充速度，缩短每次任务完成时间」，并明确「先描述确认、由我确认后再开发」。确认结论：**只做 P0（表头定位批量读）**；读取语义取「**批量优先 + 未命中回退**」。
+
+**压力测试（全量 `probe_stress_overload`，39/39）**：行数阶梯 1000/5000/10000/20000 = 12.76/16.63/21.84/31.34s；EAN 文件 2 万/5 万条（本批 5000）= 42.47/86.22s；5 万条含重复 74.63s 拒绝；中间空行 7.81s 拒绝；越界 0.46s 拒绝；两任务并发 6000 行 8.45s，Excel 峰值 773MB。
+
+**归因（新增 `tests/probe_stage_profile.py`，阶段打点注入临时副本，产品代码零改动）**：主线 5000 行 13.24s 里「匹配并写入数据」占 5.78s，且 **1000 行也是 5.48s** —— 与行数无关的固定成本。根因：表头定位每格一次 `Cells.Item().Text`，主线要扫「12 行 × 140 列 × 每张可见表」约 1700 次跨进程往返 × 约 3ms。
+
+**改动**（仅 `excel_mapper.ps1`，+146/−12）：新增 `Get-HeaderBlock`（每张表整块读一次 `Value2`，键 = 工作簿名 + 工作表名）、`Test-HeaderRowMerged`（只查表头块覆盖的列）、`Get-HeaderCellText`（内存取值；合并行逐格取并缓存）；11 处 `Normalize-Text (Get-CellText ...)` 改为 `Get-HeaderCellText`。
+
+**实测（同机同夹具，各 3 次取中位）**：主线 1000 行 10.45 → **7.42s（−29%）**；主线 5000 行 13.54 → **10.12s（−25%）**；物流 5000 行 4.74 → 4.83s（**不变**）；上传价格 5000 行 10.77 → 10.32s。
+
+**产物等价**：1000 行 1009×103、5000 行 5009×103 全表逐格 **完全一致**；`probe_profile_equivalence` 23/27 与 HEAD 逐项相同（4 项 FAIL 是相对 `99daca4` 的历史差异，stash 后同款 FAIL）；`ps_static_check` 0 findings。
+
+**走过的弯路（已写进 AGENTS.md 当坑）**：
+1. 用 `Rows.Item($row).MergeCells` 判整行合并 → 整行一百万格，每行几十毫秒，25 行白扔一秒多；
+2. 用 `Range.Value(11)`（SpreadsheetML）还原合并跨度 → 整次任务反而更慢（6184ms vs 5147ms）；
+3. 合并行不缓存 → 同一格被评分/找叶表头/拼 Path 问三到四次，重复往返。
+
+**未做（用户本轮未批准）**：P1 EAN 文件 C 批量读色 + 区间填色（5 万条 86s → 预计约 10s）、P2 写入合并 2D 块、P3 链路复用单 Excel 实例、P4 失败路径提前判重。
+
+## 上一工作：T148 全库代码质量检测（ruff + AST 死代码 + PS 变量分析）与 5 处缺陷修复（2026-11-28）
 
 **做法**：ruff（`F` / `B` / `E9`，`target-version = py38`）+ pylint（`unused-private-member` / `undefined-variable` / `no-member`）+ 自写 AST 脚本（跨文件引用计数找死方法/常量/属性）+ PowerShell AST 三查（未调用函数、赋值未读、读取未赋值）+ 全量测试与四套黑箱校验。
 

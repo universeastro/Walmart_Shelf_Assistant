@@ -63,10 +63,12 @@
 2. **命中顺序**：先用 `winfo_containing(event.x_root, event.y_root)` 取鼠标下的控件，取不到才回退 `event.widget`。反过来（T133 修的那次）会让「焦点在滚动区外、鼠标在框内」的目标场景继续失效。
 3. **只处理已知画布**：链页 / 一键生成 / 首栏三个常量画布、主页面 `page_canvas`。其它区域返回 `None` 放行，日志 Text 与下拉框保留自带滚动。
 4. **不可滚动时放行**：画布没有可滚动空间（`_canvas_scrollable` 为 False）时返回 `None` 而不是 `break`，让事件继续冒泡，别把别的控件的滚动一起吞掉。
+5. **可滚性以内容高度为准，不看滚动条是否显示**（2026-11-28 修）：视口高度与 `scrollregion` 靠 `<Configure>` 维护，启动或切页时事件顺序会留下「内容 741px、`scrollregion` 还是 186px、滚动条被 `grid_remove` 掉」的组合；旧实现里 `_scroll_page_view` / `_global_mousewheel` 都以 `page_scrollbar.winfo_manager()` 判断，遇到这种状态直接放行——文件区怎么滚都不动，且没有新事件来纠正。现在统一走 `_sync_page_scroll_area()`：先按当前页 `winfo_reqheight()` 修好 `scrollregion` 与滚动条，再决定能不能滚；`_fit_page_viewport()` 在推不出可用高度（窗口过矮）时也不再直接 return，而是只对齐滚动范围。启动时补一次 `after_idle(self._fit_page_viewport)`，`destroy()` 里 `after_cancel` 掉，避免销毁后触发 Tcl「invalid command name」。
 
 ## 验收标准
 
 - `probe_wheel_scroll.py` 7/7（含「日志 Text 滚轮放行」一条）。
+- `tests/test_page_scroll.py` 5/5：滚动条被误隐藏 + `scrollregion` 停在旧值时，滚轮仍能滚并顺手恢复滚动条；内容不超出时放行不吞事件；`_page_cavity()` 返回 None 时滚动范围仍跟当前页一致。
 - 新增可滚动区域时，滚动目标画布要同时覆盖容器、内部 label、entry 与画布空白处四个位置。
 
 ---

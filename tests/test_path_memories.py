@@ -41,7 +41,8 @@ class PathMemoryTests(unittest.TestCase):
     def _memory_inputs(self, window=None):
         """返回当前窗口里「输入路径」（source/target）的快照，与 fill 对齐。
 
-        output 不再纳入店铺记忆，故从记忆快照里只取 MEMORY_KEYS。
+        店铺记忆里还带「用户手填的输出名」，但它不属于输入路径，故这里只取
+        MEMORY_KEYS；手填输出由 test_manual_output_survives_switching_path_memories 覆盖。
         """
         window = window or self.window
         snapshot = window._snapshot_memory()
@@ -50,6 +51,47 @@ class PathMemoryTests(unittest.TestCase):
             for profile in snapshot
             if profile in PROFILE_LABELS.values()
         }
+
+    def test_manual_output_survives_switching_path_memories(self):
+        """手填的输出名不能因为切换路径记忆而丢掉（C40）。
+
+        自动生成的输出名相反：它由「模板名 + 文件 A 目录」当场算出，各店铺模板
+        不同，绝不能跨记忆搬——搬过去就会写进别的店铺的文件。
+        """
+        w = self.window
+        self.fill("first")
+        manual = str(Path(self.temp.name) / "手填-1128批次.xlsx")
+        w.output_var.set(manual)
+        w.update()
+        self.assertFalse(w._output_auto["商品基础数据"], "手填后应标记为非自动值")
+
+        self.assertTrue(w._add_path_memory("second", blank=True))
+        self.assertNotEqual(w.output_var.get(), manual, "切到空白记忆后不应沿用上一家的输出名")
+        self.assertTrue(w._switch_path_memory("默认路径"))
+        self.assertEqual(w.output_var.get(), manual, "切回原记忆应恢复手填的输出名")
+        self.assertFalse(w._output_auto["商品基础数据"])
+
+        w.destroy()
+        restored = self.open_app()
+        self.assertEqual(restored.output_var.get(), manual, "重启后仍应恢复手填的输出名")
+        self.assertFalse(restored._output_auto["商品基础数据"])
+
+    def test_auto_output_inside_memory_still_follows_template_change(self):
+        """自动值不能被记忆固化成手填值——换模板后仍要跟着改名。"""
+        w = self.window
+        self.fill("first")
+        auto_output = w.output_var.get()
+        self.assertTrue(auto_output, "填完 A/B 应自动生成输出名")
+        self.assertTrue(w.output_var.get().endswith("-Mainline-target.xlsx"), auto_output)
+
+        self.assertTrue(w._add_path_memory("second", blank=True))
+        self.assertTrue(w._switch_path_memory("默认路径"))
+        self.assertEqual(w.output_var.get(), auto_output, "自动值在记忆往返后应保持一致")
+
+        renamed = Path(self.temp.name) / "换过的模板.xlsx"
+        w._profile_path_vars["商品基础数据"]["target"].set(str(renamed))
+        w.update()
+        self.assertEqual(w.output_var.get(), str(renamed), "自动值换模板后应跟随新名字")
 
     def test_four_memories_switch_all_five_profiles_and_restart(self):
         w = self.window

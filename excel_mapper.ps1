@@ -75,6 +75,142 @@ function Get-CellText($Worksheet, [int]$Row, [int]$Column) {
     }
 }
 
+# 表头定位的批量读取缓存。
+#
+# 表头扫描原来每格一次 `Cells.Item().Text`：主线要扫「12 行 × 140 列 × 每张可见表」，
+# 约 1700 次跨进程往返，实测固定花掉 5.5 秒，且与数据行数无关（1000 行与 5000 行
+# 几乎一样慢）。这里把表头区整块读一次 `Value2`，之后按行列从内存取值。
+#
+# 合并单元格是唯一不能直接用 `Value2` 的形态：组标题被合并时只有左上格有值，而
+# `Path` 拼接（如 `Additional Image URL > Additional Image URL 1 (+)`）要求组名在
+# 组内每一列都出现，原实现靠逐格 `MergeArea` 拿到这个效果。所以「有合并的行」
+# 仍逐格读，只是把读到的文本按「行|列」记住：同一格会被工作簿评分、找叶表头、
+# 拼 Path 反复问三到四次，第二次起不再往返。
+#
+# （试过用 `Range.Value(11)` 的 SpreadsheetML 一次还原合并跨度：读取 57ms、解析 6ms，
+#  看起来更省，但整次任务反而更慢（实测 1000 行 6184ms vs 本实现 5147ms），故弃用。）
+#
+# 键取「工作簿名 + 工作表名」：同一 Excel 实例内不允许两个同名文档，所以这个组合
+# 在本进程内唯一，不会把 A 文件的表头块串到 B 文件上。
+$script:headerBlocks = @{}
+# 每个单元格都去算一次键要两次 COM 属性取值，扫 1700 格就白扔 1.5 秒。
+# 扫描循环传下来的是同一个 Worksheet 引用，先用引用相等做一级命中，
+# 未命中才去算「工作簿名 + 工作表名」这个跨文件安全的键。
+$script:headerLastSheet = $null
+$script:headerLastEntry = $null
+
+# 只查表头块覆盖的列，不查整行：整行是一百万格，Excel 要为它做一次全行合并判定，
+# 每行几十毫秒，扫 25 行就白扔一秒多。
+function Test-HeaderRowMerged($Entry, $Worksheet, [int]$Row) {
+    if ($Entry.MergedRows.ContainsKey($Row)) { return $Entry.MergedRows[$Row] }
+    $rowRange = $null
+    $merged = $true
+    try {
+        $firstLetter = Get-ColumnLetter $Entry.StartColumn
+        $lastLetter = Get-ColumnLetter ($Entry.StartColumn + $Entry.Columns - 1)
+        $rowRange = $Worksheet.Range("${firstLetter}${Row}:${lastLetter}${Row}")
+        $merged = ($rowRange.MergeCells -ne $false)
+    } catch {
+        $merged = $true
+    } finally {
+        if ($null -ne $rowRange) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
+    }
+    $Entry.MergedRows[$Row] = $merged
+    return $merged
+}
+
+function Get-HeaderBlock($Worksheet) {
+    if ($null -ne $script:headerLastEntry -and
+        [object]::ReferenceEquals($script:headerLastSheet, $Worksheet)) {
+        return $script:headerLastEntry
+    }
+    $parent = $null
+    $key = ''
+    try {
+        $parent = $Worksheet.Parent
+        $key = [string]$parent.Name + '|' + [string]$Worksheet.Name
+    } finally {
+        if ($null -ne $parent) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($parent) }
+    }
+    if ($script:headerBlocks.ContainsKey($key)) {
+        $script:headerLastSheet = $Worksheet
+        $script:headerLastEntry = $script:headerBlocks[$key]
+        return $script:headerLastEntry
+    }
+
+    $entry = [pscustomobject]@{
+        Block = $null; Rows = 0; Columns = 0
+        StartRow = 1; StartColumn = 1
+        MergedText = @{}; MergedRows = @{}
+        AllUnmerged = $false; Failed = $false
+    }
+    $used = $null
+    $corner = $null
+    $range = $null
+    try {
+        $used = $Worksheet.UsedRange
+        $startRow = [math]::Max(1, [int]$used.Row)
+        $startColumn = [math]::Max(1, [int]$used.Column)
+        $lastRow = [math]::Min([int]($used.Row + $used.Rows.Count - 1), $startRow + 24)
+        $lastColumn = [math]::Min([int]($used.Column + $used.Columns.Count - 1), $startColumn + 199)
+        if ($lastRow -ge $startRow -and $lastColumn -ge $startColumn) {
+            $corner = $Worksheet.Cells.Item($startRow, $startColumn)
+            $range = $corner.Resize(($lastRow - $startRow + 1), ($lastColumn - $startColumn + 1))
+            $entry.Block = $range.Value2
+            $entry.StartRow = $startRow
+            $entry.StartColumn = $startColumn
+            $entry.Rows = $lastRow - $startRow + 1
+            $entry.Columns = $lastColumn - $startColumn + 1
+            # 整块先问一次：只要整块没有合并（常见情形），后续每格判断都免了。
+            # 逐行问 25 次的话，多工作表的工作簿（物流数据的 A 有十来张表）
+            # 光这一项就要好几秒。
+            $blockMerged = $true
+            try { $blockMerged = ($range.MergeCells -ne $false) } catch { $blockMerged = $true }
+            $entry.AllUnmerged = (-not $blockMerged)
+        }
+    } catch {
+        # 整块读失败不改变行为：所有取值退回逐格 .Text。
+        $entry.Failed = $true
+    } finally {
+        if ($null -ne $range) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
+        if ($null -ne $corner) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($corner) }
+        if ($null -ne $used) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used) }
+    }
+    $script:headerBlocks[$key] = $entry
+    $script:headerLastSheet = $Worksheet
+    $script:headerLastEntry = $entry
+    return $entry
+}
+
+function Get-HeaderCellText($Worksheet, [int]$Row, [int]$Column) {
+    $entry = Get-HeaderBlock $Worksheet
+    if ($entry.Failed -or $null -eq $entry.Block) { return Get-CellText $Worksheet $Row $Column }
+    $rowIndex = $Row - $entry.StartRow + 1
+    $columnIndex = $Column - $entry.StartColumn + 1
+    if ($rowIndex -lt 1 -or $columnIndex -lt 1 -or
+        $rowIndex -gt $entry.Rows -or $columnIndex -gt $entry.Columns) {
+        return Get-CellText $Worksheet $Row $Column
+    }
+    $mergedKey = '' + $Row + '|' + $Column
+    if ($entry.MergedText.ContainsKey($mergedKey)) {
+        return [string]$entry.MergedText[$mergedKey]
+    }
+    # 合并行只能逐格取（合并区的显示文本要靠 MergeArea）。同一格会被评分、
+    # 找叶表头、拼 Path 反复问三到四次，取到就记住，避免重复往返。
+    if (-not $entry.AllUnmerged -and (Test-HeaderRowMerged $entry $Worksheet $Row)) {
+        $text = Get-CellText $Worksheet $Row $Column
+        $entry.MergedText[$mergedKey] = $text
+        return $text
+    }
+    $value = if ($entry.Block -is [System.Array]) {
+        $entry.Block.GetValue($rowIndex, $columnIndex)
+    } else {
+        $entry.Block
+    }
+    if ($null -eq $value) { return '' }
+    return [string]$value
+}
+
 # Read one mapped source column with a single COM round trip.  Excel returns a
 # scalar for a one-cell range and a 1-based object[,] for larger ranges; the
 # accessor below handles both forms.
@@ -144,7 +280,7 @@ function Find-SourceColumn($Worksheet, [string[]]$HeaderNames, [string]$Fallback
     $wanted = @($HeaderNames | ForEach-Object { Normalize-Text $_ } | Where-Object { $_ })
     $matches = New-Object System.Collections.Generic.List[int]
     for ($column = $used.Column; $column -le $maxColumn; $column++) {
-        $text = Normalize-Text (Get-CellText $Worksheet $headerRow $column)
+        $text = Normalize-Text (Get-HeaderCellText $Worksheet $headerRow $column)
         if ($text -and $wanted -contains $text) {
             $matches.Add($column)
         }
@@ -168,7 +304,7 @@ function Find-Req05SourceColumn($Worksheet) {
         $wanted = @('自定义sku', '自定义')
         $matches = New-Object System.Collections.Generic.List[int]
         for ($column = $used.Column; $column -le $maxColumn; $column++) {
-            if ($wanted -contains (Normalize-Text (Get-CellText $Worksheet $headerRow $column))) {
+            if ($wanted -contains (Normalize-Text (Get-HeaderCellText $Worksheet $headerRow $column))) {
                 $matches.Add($column)
             }
         }
@@ -181,7 +317,7 @@ function Find-Req05SourceColumn($Worksheet) {
             return [pscustomobject]@{ Column = $column; Header = Get-ColumnLetter $column; Method = 'header' }
         }
         $fallbackColumn = Get-ColumnNumber 'D'
-        $fallbackHeader = Normalize-Text (Get-CellText $Worksheet $headerRow $fallbackColumn)
+        $fallbackHeader = Normalize-Text (Get-HeaderCellText $Worksheet $headerRow $fallbackColumn)
         if ($wanted -contains $fallbackHeader) {
             return [pscustomobject]@{ Column = $fallbackColumn; Header = 'D'; Method = 'fallback-column' }
         }
@@ -273,7 +409,7 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
                 for ($row = $used.Row; $row -le $maxRow; $row++) {
                     $found = @{}
                     for ($column = $used.Column; $column -le $maxColumn; $column++) {
-                        $text = Normalize-Text (Get-CellText $worksheet $row $column)
+                        $text = Normalize-Text (Get-HeaderCellText $worksheet $row $column)
                         if ($required -contains $text) { $found[$text] = $true }
                     }
                     if ($found.Count -eq $required.Count) {
@@ -305,7 +441,7 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
                     $skuFound = $false
                     $platformSkuFound = $false
                     for ($column = $used.Column; $column -le $maxColumn; $column++) {
-                        $text = Normalize-Text (Get-CellText $worksheet $row $column)
+                        $text = Normalize-Text (Get-HeaderCellText $worksheet $row $column)
                         if ($text -eq 'sku') { $skuFound = $true }
                         if ($text -eq '平台sku') { $platformSkuFound = $true }
                     }
@@ -338,7 +474,7 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
         $scanCols = [math]::Min(140, $used.Column + $used.Columns.Count - 1)
         for ($row = $used.Row; $row -le $scanRows; $row++) {
             for ($column = $used.Column; $column -le $scanCols; $column++) {
-                $text = Normalize-Text (Get-CellText $worksheet $row $column)
+                $text = Normalize-Text (Get-HeaderCellText $worksheet $row $column)
                 if ($text -eq 'sku') { $score += 3 }
                 if ($text -eq 'product name') { $score += 3 }
                 if ($text -eq 'site description') { $score += 2 }
@@ -378,7 +514,7 @@ function Find-TargetColumns($Worksheet, [string]$MappingProfile = 'Mainline') {
             $parts = New-Object System.Collections.Generic.List[string]
             $matched = $null
             for ($row = $used.Row; $row -le [math]::Min($maxRow, $used.Row + 5); $row++) {
-                $text = Normalize-Text (Get-CellText $Worksheet $row $column)
+                $text = Normalize-Text (Get-HeaderCellText $Worksheet $row $column)
                 if ($text -and ($parts.Count -eq 0 -or $parts[$parts.Count - 1] -ne $text)) {
                     $parts.Add($text)
                 }
@@ -418,7 +554,7 @@ function Find-TargetColumns($Worksheet, [string]$MappingProfile = 'Mainline') {
         for ($row = $used.Row + 4; $row -le [math]::Min($maxRow, $used.Row + 10); $row++) {
             $keywordHits = 0
             for ($column = $used.Column; $column -le $maxColumn; $column++) {
-                $sample = Normalize-Text (Get-CellText $Worksheet $row $column)
+                $sample = Normalize-Text (Get-HeaderCellText $Worksheet $row $column)
                 if ($sample -match 'alphanumeric,|decimal,|closed list -|dateonly,|number,|boolean,') { $keywordHits++ }
             }
             if ($keywordHits -ge 5) {
@@ -430,7 +566,7 @@ function Find-TargetColumns($Worksheet, [string]$MappingProfile = 'Mainline') {
         for ($column = $used.Column; $column -le $maxColumn; $column++) {
             $parts = New-Object System.Collections.Generic.List[string]
             foreach ($row in $headerRows) {
-                $text = Normalize-Text (Get-CellText $Worksheet $row $column)
+                $text = Normalize-Text (Get-HeaderCellText $Worksheet $row $column)
                 if ($text -and ($parts.Count -eq 0 -or $parts[$parts.Count - 1] -ne $text)) {
                     $parts.Add($text)
                 }
@@ -464,7 +600,7 @@ function Find-TargetColumns($Worksheet, [string]$MappingProfile = 'Mainline') {
         $platformSkuFound = $false
         $req03Headers = @{}
         for ($column = $used.Column; $column -le $maxColumn; $column++) {
-            $text = Normalize-Text (Get-CellText $Worksheet $row $column)
+            $text = Normalize-Text (Get-HeaderCellText $Worksheet $row $column)
             if ($text -eq 'sku') { $skuFound = $true }
             if ($text -eq 'product name') { $productNameFound = $true }
             if ($text -eq '平台sku') { $platformSkuFound = $true }
@@ -501,7 +637,7 @@ function Find-TargetColumns($Worksheet, [string]$MappingProfile = 'Mainline') {
     for ($row = $headerLastRow + 1; $MappingProfile -eq 'Mainline' -and $row -le [math]::Min($maxRow, $headerLastRow + 3); $row++) {
         $keywordHits = 0
         for ($column = $used.Column; $column -le $maxColumn; $column++) {
-            $sample = Normalize-Text (Get-CellText $Worksheet $row $column)
+            $sample = Normalize-Text (Get-HeaderCellText $Worksheet $row $column)
             if ($sample -match 'alphanumeric,|decimal,|closed list -|dateonly,|number,|boolean,') {
                 $keywordHits++
             }
@@ -519,7 +655,7 @@ function Find-TargetColumns($Worksheet, [string]$MappingProfile = 'Mainline') {
     for ($column = $used.Column; $column -le $maxColumn; $column++) {
         $parts = New-Object System.Collections.Generic.List[string]
         foreach ($row in $headerRows) {
-            $text = Normalize-Text (Get-CellText $Worksheet $row $column)
+            $text = Normalize-Text (Get-HeaderCellText $Worksheet $row $column)
             if ($text -and ($parts.Count -eq 0 -or $parts[$parts.Count - 1] -ne $text)) {
                 $parts.Add($text)
             }

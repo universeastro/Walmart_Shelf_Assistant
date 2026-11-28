@@ -1003,7 +1003,9 @@ class ShelfAssistant(tk.Tk):
         )
 
     def _snapshot_memory(self, *, blank=False):
-        # 记忆只存「输入路径」（source/target）；output 是产物路径，不随店铺记忆保存。
+        # 记忆存「输入路径」（source/target）与**用户手填过的输出名**。
+        # 自动生成的输出名不存：它是「模板名 + 文件 A 目录」当场算出来的，各店铺
+        # 模板名不同，沿用旧店铺的自动名会把结果写进别的店铺文件。
         snapshot = {
             profile: {
                 key: "" if blank else self._profile_path_vars[label][key].get()
@@ -1011,6 +1013,9 @@ class ShelfAssistant(tk.Tk):
             }
             for label, profile in PROFILE_LABELS.items()
         }
+        for label, profile in PROFILE_LABELS.items():
+            snapshot[profile]["output"] = "" if blank else self._manual_output_for(label)
+        snapshot["chain_output"] = "" if blank else self._manual_chain_output()
         # 文件 C 是链页私有路径，不挂在任何单方案下；随同一套店铺记忆保存，
         # 因此每个店铺可以有自己的 EAN 池。
         snapshot["ean_path"] = "" if blank else self.chain_ean_var.get()
@@ -1019,6 +1024,28 @@ class ShelfAssistant(tk.Tk):
                 key: "" if blank else variable.get() for key, variable in variables.items()
             }
         return snapshot
+
+    def _manual_output_for(self, profile_label):
+        """这一格若是用户手填/手选的输出名就返回它；自动生成的返回空串。
+
+        判据与 `_set_default_output` 保持一致：「没有自动标记 **且** 内容不等于当前
+        默认值」才算手填。第二个条件专治旧配置——从 settings 读回的输出框没有自动
+        标记，但内容就是默认命名，不能被当成手填存进记忆（否则以后换模板不再跟随）。
+        """
+        if self._output_auto.get(profile_label, False):
+            return ""
+        value = self._profile_path_vars[profile_label]["output"].get().strip()
+        if not value or value == self._default_output_for(profile_label):
+            return ""
+        return value
+
+    def _manual_chain_output(self):
+        if self._chain_output_auto:
+            return ""
+        value = self.chain_final_output_var.get().strip()
+        if not value or value == self._chain_default_output():
+            return ""
+        return value
 
     def _load_path_memories(self, settings):
         memories = settings.get("path_memories")
@@ -1035,6 +1062,15 @@ class ShelfAssistant(tk.Tk):
                     key: values[key] if isinstance(values.get(key), str) else ""
                     for key in MEMORY_KEYS
                 }
+                # 用户手填的输出名（旧配置没有这个键，读成空串＝没有手填）。
+                remembered_output = values.get("output")
+                paths[profile]["output"] = (
+                    remembered_output if isinstance(remembered_output, str) else ""
+                )
+            paths["chain_output"] = (
+                profiles.get("chain_output")
+                if isinstance(profiles.get("chain_output"), str) else ""
+            )
             paths["ean_path"] = (
                 profiles.get("ean_path") if isinstance(profiles.get("ean_path"), str) else ""
             )
@@ -1075,9 +1111,19 @@ class ShelfAssistant(tk.Tk):
                     variable.set(constants.get(key, ""))
         finally:
             self._applying_paths = False
-        # output 不随店铺记忆保存：恢复输入路径后，按当前店铺的模板名 + 文件 A 目录
-        # 重新生成默认输出（各店铺模板名不同，不能沿用旧店铺的输出）。
+        # 输出框不跟着「输入路径」原样恢复：先清空、按当前店铺的模板名 + 文件 A 目录
+        # 重算默认值，再把**这套记忆里用户手填过的输出名**盖回去（C40）。
+        # 自动值不恢复——各店铺模板名不同，沿用旧店铺的自动名会写错文件。
         self._regenerate_default_outputs()
+        for label, profile in PROFILE_LABELS.items():
+            remembered = paths.get(profile, {}).get("output", "")
+            if isinstance(remembered, str) and remembered.strip():
+                self._set_output_path(label, remembered.strip(), auto=False)
+        remembered_chain = paths.get("chain_output", "")
+        if isinstance(remembered_chain, str) and remembered_chain.strip():
+            self._set_chain_output_path(remembered_chain.strip(), auto=False)
+        # 记下「这套 A/B 对应的默认值」，之后换模板/换目录才认得出输出框是否仍是自动值。
+        self._remember_default_outputs()
 
     def _regenerate_default_outputs(self):
         """清空所有输出框并按当前店铺的模板名 + 文件 A 目录重新生成默认输出。
@@ -1382,20 +1428,30 @@ class ShelfAssistant(tk.Tk):
         """
         if getattr(self, "_closing", False) or getattr(self, "_fitting_viewport", False):
             return
-        if not hasattr(self, "page_canvas") or not self.page_view.winfo_manager():
+        if not hasattr(self, "page_canvas"):
+            return
+        try:
+            if not self.page_view.winfo_manager():
+                return
+        except tk.TclError:
+            # 窗口已销毁（测试用 tk.Tk.destroy 绕过了本类的 destroy）：
+            # 别让排队的 after 回调在 stderr 留一条「invalid command name」。
             return
         self._fitting_viewport = True
         try:
             self.update_idletasks()
             current = int(float(self.page_canvas.cget("height") or 0))
-            cavity = self._page_cavity()
-            if cavity is None:
-                return
             page = self._current_page()
             content = page.winfo_reqheight() if page is not None else self.pages.winfo_reqheight()
             self.page_canvas.configure(
                 scrollregion=(0, 0, self.page_canvas.winfo_width() or 1, content)
             )
+            cavity = self._page_cavity()
+            if cavity is None:
+                # 窗口太矮，推不出可用高度：不动视口高度，但滚动范围与滚动条必须
+                # 跟当前页对齐，否则会留下「内容溢出却滚不动」的死状态。
+                self._sync_page_scrollbar(content > current)
+                return
             target = max(PAGE_AREA_MIN_HEIGHT, min(content, cavity))
             if abs(target - current) > 1:
                 self.page_canvas.configure(height=target)
@@ -1411,8 +1467,41 @@ class ShelfAssistant(tk.Tk):
             self.page_scrollbar.grid_remove()
             self.page_canvas.yview_moveto(0)
 
-    def _scroll_page_view(self, event):
+    def _sync_page_scroll_area(self):
+        """滚轮前把滚动范围与滚动条对齐到当前页；返回当前页内容是否可滚。
+
+        视口高度与 `scrollregion` 靠 `<Configure>` 事件维护，启动或切页时事件
+        顺序偶尔会留下「内容 741px、`scrollregion` 还停在 186px、滚动条被移除」
+        这个组合。此时若只按「滚动条是否显示」判断可滚性，滚轮会被直接放行，
+        表现为文件区怎么滚都不动，而且不会自愈（没有新事件来纠正）。
+        这里一律以当前页的请求高度为准，先把状态修好再决定能不能滚。
+        """
+        if getattr(self, "_closing", False):
+            return False
+        if not hasattr(self, "page_canvas") or not self.page_view.winfo_manager():
+            return False
+        page = self._current_page()
+        if page is None:
+            return False
+        content = page.winfo_reqheight()
+        view = self.page_canvas.winfo_height()
+        if content <= view:
+            return False
+        try:
+            parts = [int(float(value)) for value in str(self.page_canvas.cget("scrollregion")).split()]
+        except (tk.TclError, ValueError):
+            parts = []
+        region_height = parts[3] - parts[1] if len(parts) == 4 else 0
+        if region_height < content:
+            self.page_canvas.configure(
+                scrollregion=(0, 0, self.page_canvas.winfo_width() or 1, content)
+            )
         if not self.page_scrollbar.winfo_manager():
+            self._sync_page_scrollbar(True)
+        return True
+
+    def _scroll_page_view(self, event):
+        if not self._sync_page_scroll_area():
             return None
         self.page_canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
         return "break"
@@ -1478,8 +1567,10 @@ class ShelfAssistant(tk.Tk):
                 canvas.yview_scroll(step, "units")
                 return "break"
         # 主页面表单区：命中 pages 子树（或画布本身）滚 page_canvas。
+        # 可滚性以内容高度为准（_sync_page_scroll_area 会顺手修好滚动条状态），
+        # 不能只看滚动条是否显示——那正是「文件区滚不动」的来路。
         if self._is_descendant(target, self.page_canvas) or self._is_descendant(target, self.pages):
-            if self.page_scrollbar.winfo_manager():
+            if self._sync_page_scroll_area():
                 self.page_canvas.yview_scroll(step, "units")
             return "break"
         # 其它区域（日志 Text、下拉框等）放行，不吞事件。
@@ -1641,6 +1732,14 @@ class ShelfAssistant(tk.Tk):
         if hasattr(self, "progress"):
             self.progress.stop()
         self._hide_field_tip()
+        if getattr(self, "_fit_after_id", None) is not None:
+            # 启动补算的 after_idle 还没跑就关窗：不取消会在销毁后触发
+            # Tcl「invalid command name」，在 stderr 留一条无主异常。
+            try:
+                self.after_cancel(self._fit_after_id)
+            except tk.TclError:
+                pass
+            self._fit_after_id = None
         self._terminate_active_subprocesses()
         self._save_paths()
         super().destroy()
@@ -1892,6 +1991,10 @@ class ShelfAssistant(tk.Tk):
         # 在别处时滚轮会失效，这里按鼠标实际坐标命中并滚动所属画布（C38）。
         self.bind_all("<MouseWheel>", self._global_mousewheel, add="+")
         self._show_profile_page(self._active_profile_label)
+        # 启动那一刻布局还没跑完，_page_cavity() 可能拿不到可用高度而早退，
+        # 视口与滚动条就停在初始值。布局稳定后补算一次，避免留下「内容溢出
+        # 却没有滚动条、滚轮也判定为不可滚」的死状态。
+        self._fit_after_id = self.after_idle(self._fit_page_viewport)
 
     def _build_log_window(self):
         """处理记录弹窗。日志 Text 从启动起就存在，_write_log 随时可写。"""
