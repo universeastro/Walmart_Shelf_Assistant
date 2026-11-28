@@ -1,4 +1,4 @@
-> 当前界面方案名（2026-11-27，C19）：上架全流程（Chain01_03_04）→ 自定义SKU/物流数据（Combo02_05）→ 商品基础数据（Mainline）→ 获取价格数据（Req03）→ 上传价格数据（Req04）→ 自定义SKU（Req02）→ 物流数据（Req05）。上一版名称见 PROJECT.md 顶部 C19。
+> 当前界面方案名（2026-11-27，C19 改名与排序；C31 新增「一键生成」排第一）：一键生成（Triple02_05_010304）→ 上架全流程（Chain01_03_04）→ 自定义SKU/物流数据（Combo02_05）→ 商品基础数据（Mainline）→ 获取价格数据（Req03）→ 上传价格数据（Req04）→ 自定义SKU（Req02）→ 物流数据（Req05）。上一版名称见 PROJECT.md 顶部 C19。
 > 历史版清单（2026-09-21，旧称）：主线 01 → 上架选品信息（Mainline）；支线 02 → 自定义SKU（Req02）；支线 03 → 代入价格计算（Req03）；支线 04 → 上架价格信息（Req04）；支线 05 → 填充物流信息（Req05）。下文历史记录及需求原文中的旧称保留，英文 profile、配置键与映射契约不变；当前操作说明见 README.md。
 
 # AGENTS.md
@@ -82,6 +82,17 @@ powershell -NoProfile -ExecutionPolicy Bypass `
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/verify_ean.ps1 -Rows 3 -Extra 2
 ```
+
+**改动着色逻辑（C36 的三色循环）后还要跑着色专项探针**（覆盖红→黄→蓝→红→黄 的
+完整循环、只染 EAN 列、表头与旁列不染、不删行、已填色行内容不校验、下一批颜色
+取自最后一条填色行、表头按名称定位）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/probe_ean_colors.ps1
+```
+
+`verify_ean.ps1` 的 case E 只跑到「红 → 黄」，蓝色与回绕、以及旁列/表头是否被
+误染，只有这个探针会拦。
 
 **改动 `excel_mapper.ps1` 的映射表后，必须同步更新脚本里的 `$Pairs`**，
 否则会拿旧契约校验新实现，得出假阳性。
@@ -191,6 +202,35 @@ Color 按目标表头名称识别，不按固定列号。上传价格数据 的�
 原因未定位（最小复现脚本重现不出来），但现象稳定。
 `excel_mapper.ps1` 第 329 行把 `$null` 转成 `''` 正是因此**必须保留**。
 
+## 另一个必须避开的坑：SaveAs 撞上「已打开的同名文档」
+
+**Excel 不允许同一个实例里存在两个同名工作簿**，即使它们在不同文件夹。而
+`excel_mapper.ps1` 保存用的是 `SaveAs`，输出默认名又是模板文件名（C37）。
+
+Req05 为了读 D:G 格式基准，会用**同一实例**另外只读打开原始模板。于是保存时
+`SaveAs` 直接抛「要保存的文件不能与已打开的文档重名。有一个打开的文档使用了当前
+指定的名称」，且是在**整批数据写完之后**才失败——白跑几分钟。这个组合让「物流数据」
+在默认命名下 100% 失败（T142 才修）。
+
+规则：**`SaveAs` 之前，实例里不能有任何工作簿与目标文件名同名。** 现有做法是
+Req05 在写完数据、进入保存段之前 `Close` 掉那份模板（`Apply-Req05WriteFormat`
+已取完基准，其后无引用）。以后若新增「先打开某个参照工作簿再保存到同名路径」的
+逻辑，必须先关参照工作簿，或干脆改读 GUID 临时副本，不要赌 Excel 会放行。
+
+注意区分两种保存失败：**重名**与**被占用**的处置完全不同，前者关 WPS 没用。
+`tests/verify_req05.ps1` 的 `same-name` 用例会拦这个回归。
+
+## 输出框的「自动生成 / 用户手填」两种来源不能混
+
+输出默认名 = 模板同名 + 文件 A 目录（C37）。**这个默认值必须能跟着模板改名，但绝不能覆盖用户手填的名字**，所以输出框带一个来源标记：`_output_auto[label]`（单方案）与 `_chain_output_auto`（链页）。
+
+- 程序写输出框一律走 `_set_output_path()` / `_set_chain_output_path()`：它们会置 `_setting_output` 屏蔽 trace，再登记来源。
+- **别再用 `var.set()` 直接写输出框**——那样会被当成用户手填，之后换模板就不再跟随。
+- `_set_default_output()` 只在「空」或「自动生成」时重算；手填值直接 return。
+- 换文件 B 由 `_target_changed` 触发（挂在 target 变量的 trace 上，键入/浏览/拖放都覆盖）。
+
+把判断写成「输出框非空就不动」会退化成「换模板后输出仍是旧名字」：扩展名不同时被开跑前校验拦住，**扩展名相同时更糟——校验只比扩展名，程序会静默写到旧模板名（甚至上一批次）的文件里**。`tests/test_ui_layout.py::test_auto_output_follows_new_template_name_and_extension` 与 `tests/test_chain_flow.py::test_chain_final_output_follows_new_template` 锁这两个方向。
+
 ## 另一个必须避开的坑：逗号比减号结合得更紧
 
 **二维数组下标里的减法必须加括号。**
@@ -271,7 +311,11 @@ $block[($r - 1), ($c - 1)] = $value  # ✅
 - `tests/verify_autofilter.ps1` —— 对夹具施加**真实 AutoFilter**（README 让用户
   做的第一步），断言筛掉的行被跳过、唯一可见行落到目标。无参数直接跑。
 - `tests/verify_alignment.ps1` —— 断言主线写入单元格为水平对齐「填充」，
-  且表头区与写入区之外与模板**逐格一致**。改 `Set-CellValue` 后必跑。
+  且表头区与写入区之外与模板**逐格一致**。改写入路径（`Get-ColumnBlock` /
+  整块 `Range.Value2` 写入）后必跑。
+  注：逐格的 `Set-CellValue` / `Get-CellValue` 已在 T139 删除（无任何调用点），
+  `docs/CODE_REVIEW.md`、`docs/VERIFICATION_REPORT.md`、`HANDOFF.md` 里提到它们是
+  历史记录，写入早已改为整块 `Value2`。
 - `tests/smoke_completion_dialog.py` —— `CompletionDialog` 冒烟测试，
   用 `py` 跑。需可见桌面会话。
 - `tests/verify_ui_integration.py` —— **GUI 与映射器的真实集成验证**（Claude 侧）。

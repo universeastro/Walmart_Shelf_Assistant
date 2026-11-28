@@ -467,16 +467,14 @@ try {
         # 若之后输出保存失败，把这些行的颜色清掉再存一次，做到「已分配」与「已写
         # 入」不漂移。
         $stage = '填充文件 C 颜色'
-        $fillRange = $null
-        try {
-            foreach ($row in $filledRows) {
-                $cell = $null
-                try {
-                    $cell = $eanWs.Cells.Item($row, $eanColumn)
-                    $cell.Interior.Color = $fillColor
-                } finally { Release-Com $cell }
-            }
-        } finally { Release-Com $fillRange }
+        # 逐格填色：每格单独取 Cells.Item 并立刻释放，没有整块 Range 需要释放。
+        foreach ($row in $filledRows) {
+            $cell = $null
+            try {
+                $cell = $eanWs.Cells.Item($row, $eanColumn)
+                $cell.Interior.Color = $fillColor
+            } finally { Release-Com $cell }
+        }
         $eanWb.Save()
         $eanCommitted = $true
 

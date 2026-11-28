@@ -5,7 +5,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from app import PATH_KEYS, PROFILE_LABELS, ShelfAssistant
+from app import MEMORY_KEYS, PROFILE_LABELS, ShelfAssistant
 
 
 class PathMemoryTests(unittest.TestCase):
@@ -32,11 +32,24 @@ class PathMemoryTests(unittest.TestCase):
         result = {}
         for label, profile in PROFILE_LABELS.items():
             result[profile] = {}
-            for key in PATH_KEYS:
+            for key in MEMORY_KEYS:
                 value = str(Path(self.temp.name) / f"{batch}-{profile}-{key}.xlsx")
                 self.window._profile_path_vars[label][key].set(value)
                 result[profile][key] = value
         return result
+
+    def _memory_inputs(self, window=None):
+        """返回当前窗口里「输入路径」（source/target）的快照，与 fill 对齐。
+
+        output 不再纳入店铺记忆，故从记忆快照里只取 MEMORY_KEYS。
+        """
+        window = window or self.window
+        snapshot = window._snapshot_memory()
+        return {
+            profile: {key: snapshot[profile][key] for key in MEMORY_KEYS}
+            for profile in snapshot
+            if profile in PROFILE_LABELS.values()
+        }
 
     def test_four_memories_switch_all_five_profiles_and_restart(self):
         w = self.window
@@ -44,11 +57,11 @@ class PathMemoryTests(unittest.TestCase):
         w.profile_var.set("获取价格数据")
         for name in ("第二批", "第三批", "第四批"):
             self.assertTrue(w._add_path_memory(name, blank=True))
-            self.assertTrue(all(not value for paths in w._snapshot_paths().values() for value in paths.values()))
+            self.assertTrue(all(not value for paths in self._memory_inputs(w).values() for value in paths.values()))
             expected[name] = self.fill(name)
         for name, paths in expected.items():
             self.assertTrue(w._switch_path_memory(name))
-            self.assertEqual(w._snapshot_paths(), paths)
+            self.assertEqual(self._memory_inputs(w), paths)
             self.assertEqual(w.profile_var.get(), "获取价格数据")
         w.destroy()
         restored = self.open_app()
@@ -56,8 +69,8 @@ class PathMemoryTests(unittest.TestCase):
         self.assertEqual(set(restored._path_memories), set(expected))
         for name, profiles in expected.items():
             for profile, paths in profiles.items():
-                self.assertEqual({key: restored._path_memories[name][profile][key] for key in PATH_KEYS}, paths)
-        self.assertEqual(restored._snapshot_paths(), expected["第四批"])
+                self.assertEqual({key: restored._path_memories[name][profile][key] for key in MEMORY_KEYS}, paths)
+        self.assertEqual(self._memory_inputs(restored), expected["第四批"])
         # A missing input is retained in named memories for later repair.
         self.assertTrue(restored.source_var.get())
         before = self.settings.read_bytes()
@@ -71,19 +84,19 @@ class PathMemoryTests(unittest.TestCase):
         original = self.fill("first")
         self.assertFalse(w.memory_selector.winfo_ismapped())
         self.assertTrue(w._add_path_memory("复制"))
-        self.assertEqual(w._snapshot_paths(), original)
+        self.assertEqual(self._memory_inputs(w), original)
         w.update()
         self.assertTrue(w.memory_selector.winfo_ismapped())
         self.fill("changed")
         self.assertTrue(w._rename_path_memory("新名称"))
         self.assertTrue(w._delete_path_memory())
         w.update()
-        self.assertEqual(w._snapshot_paths(), original)
+        self.assertEqual(self._memory_inputs(w), original)
         self.assertEqual(list(w._path_memories), ["默认路径"])
         self.assertFalse(w.memory_selector.winfo_ismapped())
         w.destroy()
         restored = self.open_app()
-        self.assertEqual(restored._snapshot_paths(), original)
+        self.assertEqual(self._memory_inputs(restored), original)
 
     def test_delete_last_clears_paths_without_deleting_files(self):
         w = self.window
@@ -93,7 +106,7 @@ class PathMemoryTests(unittest.TestCase):
         self.assertTrue(w._delete_path_memory())
         self.assertTrue(file.exists())
         self.assertEqual(len(w._path_memories), 1)
-        self.assertTrue(all(not value for paths in w._snapshot_paths().values() for value in paths.values()))
+        self.assertTrue(all(not value for paths in self._memory_inputs(w).values() for value in paths.values()))
 
     def test_blank_memory_clears_constants_but_not_row_modes_and_clears_results(self):
         w = self.window
@@ -125,7 +138,7 @@ class PathMemoryTests(unittest.TestCase):
         with patch("app.os.replace", side_effect=PermissionError("locked")), patch("app.MessageDialog.showwarning"):
             for action in actions:
                 self.assertFalse(action())
-                self.assertEqual(w._snapshot_paths(), expected)
+                self.assertEqual(self._memory_inputs(w), expected)
                 self.assertEqual(w._active_path_memory, "second")
                 self.assertEqual(list(w._path_memories), ["默认路径", "second"])
                 self.assertEqual(self.settings.read_bytes(), disk)
@@ -133,7 +146,7 @@ class PathMemoryTests(unittest.TestCase):
         self.assertEqual(list(self.settings.parent.glob("*.tmp")), [])
         self.assertTrue(w._switch_path_memory("默认路径"))
         for profile, paths in expected.items():
-            self.assertEqual({key: w._path_memories["second"][profile][key] for key in PATH_KEYS}, paths)
+            self.assertEqual({key: w._path_memories["second"][profile][key] for key in MEMORY_KEYS}, paths)
 
     def test_constants_are_independent_for_all_groups_and_survive_restart(self):
         w = self.window
@@ -260,21 +273,22 @@ class PathMemoryTests(unittest.TestCase):
         w.destroy()
         self.assertNotIn("path_memories", json.loads(self.settings.read_text(encoding="utf-8")))
         restored = self.open_app()
-        self.assertEqual(restored._snapshot_paths(), expected)
+        self.assertEqual(self._memory_inputs(restored), expected)
         self.assertTrue(restored._add_path_memory("new", blank=True))
         self.assertTrue(restored._switch_path_memory("默认路径"))
-        self.assertEqual(restored._snapshot_paths(), expected)
+        self.assertEqual(self._memory_inputs(restored), expected)
 
     def test_malformed_memory_fields_are_type_checked(self):
         self.settings.write_text(json.dumps({
-            "path_memories": {"bad": [], "valid": {"Mainline": {"source": 12, "target": [], "output": "keep.xlsx"}}},
+            "path_memories": {"bad": [], "valid": {"Mainline": {"source": 12, "target": []}}},
             "active_path_memory": [],
         }), encoding="utf-8")
         restored = self.open_app()
         self.assertEqual(restored._active_path_memory, "valid")
         self.assertEqual(restored.source_var.get(), "")
         self.assertEqual(restored.target_var.get(), "")
-        self.assertEqual(restored.output_var.get(), "keep.xlsx")
+        # output 不随店铺记忆保存：source/target 为空时，output 重生成后也为空。
+        self.assertEqual(restored.output_var.get(), "")
         self.assertEqual(restored._profile_path_vars["物流数据"]["output"].get(), "")
 
     def test_memory_controls_fit_minimum_window(self):

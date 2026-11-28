@@ -143,6 +143,32 @@ class TriplePageTests(unittest.TestCase):
         errors = self.window._triple_cross_checks(jobs)
         self.assertTrue(any("指向同一个文件" in e for e in errors))
 
+    def test_triple_chain_rejects_output_equal_to_template_in_same_directory(self):
+        """真实布局 `文件\\01\\`：A 与 D 同目录时默认输出等于 D，必须拦住（C37）。
+
+        原 `_fill_all` 把模板放进独立 `模板/` 子目录，正好绕开了这条路径；只在
+        链页做校验的话，一键生成页仍会跑到第③步才失败。
+        """
+        self._fill_all()
+        folder = Path(self.temp.name) / "01"
+        folder.mkdir(parents=True, exist_ok=True)
+        a = folder / "A模板01.xls"
+        a.touch()
+        template = folder / "B模板01.xlsx"
+        template.touch()
+        self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(a))
+        self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(template))
+        self.window.chain_final_output_var.set("")
+        self.window._update_chain_final_output()
+        self.window.update()
+        self.assertEqual(
+            Path(self.window.chain_final_output_var.get()).resolve(),
+            template.resolve(),
+        )
+        job, errors = self.window._collect_triple_chain_job()
+        self.assertIsNone(job)
+        self.assertTrue(any("文件 D（上架模板）" in e for e in errors), errors)
+
     def test_triple_constants_panel_has_three_groups(self):
         self.assertTrue(hasattr(self.window, "triple_constants_panel"))
         self.assertEqual(len(self.window.triple_mainline_controls), 22)
@@ -150,6 +176,37 @@ class TriplePageTests(unittest.TestCase):
         self.assertEqual(len(self.window.triple_req05_controls), 3)
         # 三组计数汇总进一个变量。
         self.assertIn("物流数据 已填 0/3", self.window.triple_constants_count_var.get())
+
+    def test_triple_page_has_no_inline_shipping_constants(self):
+        """③ 物流数据 旁边不再有「常量列」折叠按钮与行内面板（2026-11-28 用户裁决）。
+
+        物流常量在左下角「常量列」浮窗的「一键生成 常量列」面板里已经包含一份
+        （22 + 4 + 3），页面上再放一份会让用户以为要填两处。页面上重复的那份连同
+        按钮一起删除，③ 标题外观与 ② 一致。
+        """
+        self.assertFalse(hasattr(self.window, "_triple_constants_panel"))
+        self.assertFalse(hasattr(self.window, "_triple_req05_toggle"))
+        self.assertFalse(hasattr(self.window, "_triple_req05_toggle_var"))
+
+        def walk(widget):
+            yield widget
+            for child in widget.winfo_children():
+                yield from walk(child)
+
+        page = self.window._profile_pages[TRIPLE_LABEL]
+        texts = []
+        for widget in walk(page):
+            try:
+                texts.append(str(widget.cget("text")))
+            except tk.TclError:
+                continue
+        self.assertFalse(
+            [t for t in texts if "常量列" in t],
+            f"一键生成页面上不应再有常量列按钮：{texts}",
+        )
+        # 浮窗那三组仍在（物流组绑定的是单方案页那一份变量）。
+        self.assertEqual(len(self.window.triple_req05_controls), 3)
+        self.assertIn("物流数据 已填", self.window.triple_constants_count_var.get())
 
     def test_triple_constants_share_the_single_profile_variables(self):
         """一键生成页的三组常量 = 单方案页那一份变量，填哪边都同步（C33 补契约）。

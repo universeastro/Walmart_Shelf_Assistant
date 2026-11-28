@@ -34,9 +34,10 @@ def main():
         return abs(after[0] - before[0]) > 1e-6 or abs(after[1] - before[1]) > 1e-6
 
     # ===== 主页面（一键生成，内容溢出 880 > 视口 400）=====
+    # 一键生成页不再有行内物流常量面板（2026-11-28 裁决：物流常量只在「常量列」浮窗里填），
+    # 页面高度只由三块任务的行决定。滚轮向上验证需要先从底部开始，故先 moveto(1.0)。
     w._show_profile_page("一键生成"); w.update()
-    if not getattr(w, "_triple_constants_expanded", False):
-        w._toggle_triple_constants()
+    w.page_canvas.yview_moveto(1.0)
     w.update_idletasks()
 
     print("=== 主页面 ===")
@@ -56,12 +57,19 @@ def main():
     w.update_idletasks()
     check(f"全局兜底命中普通输入框 ({b}->{w.page_canvas.yview()})", scrolled(w.page_canvas, b))
 
-    # 全局兜底命中行内常量面板
-    panel_entry = w._triple_constants_panel.winfo_children()[1]
-    b = w.page_canvas.yview()
-    w._global_mousewheel(WheelEvent(120, panel_entry))
+    # ===== 一键生成常量弹窗（22 + 4 + 3，物流组在最下方，要能滚到）=====
+    w._select_constants_panel("一键生成"); w.update()
+    w.constants_window.show(); w.update(); w.update_idletasks()
+
+    print("\n=== 一键生成常量弹窗 ===")
+    tc = w.triple_constants_canvas
+    print("  triple canvas yview:", tc.yview())
+
+    # 全局兜底命中物流常量输入框（浮窗内第三组）→ 滚动该弹窗的画布
+    b = tc.yview()
+    w._global_mousewheel(WheelEvent(-120, w.triple_req05_controls[0]))
     w.update_idletasks()
-    check(f"全局兜底命中行内常量输入框 ({b}->{w.page_canvas.yview()})", scrolled(w.page_canvas, b))
+    check(f"全局兜底命中物流常量输入框 ({b}->{tc.yview()})", scrolled(tc, b))
 
     # ===== 常量弹窗（上架全流程，内容 592 > 视口 478）=====
     w._show_profile_page("上架全流程"); w.update()

@@ -697,6 +697,71 @@ class UILayoutTests(unittest.TestCase):
         worker.assert_not_called()
         self.assertFalse(self.window.running)
 
+    def test_auto_output_follows_new_template_name_and_extension(self):
+        """换文件 B 后，自动生成的输出名要跟着改——包括扩展名相同的情形。
+
+        C37 追加：`_set_default_output` 原先只在输出框为空时填，换模板后输出仍是旧
+        名字。扩展名不同会被开跑前校验拦住；扩展名相同则更隐蔽——校验只比扩展名，
+        程序会静默写到旧模板名（甚至上一批次）的文件里。这两种都要跟随新模板。
+        """
+        window = self.window
+        window.profile_var.set("获取价格数据")
+        window.update()
+        folder = Path(self.temp.name) / "task_out"
+        folder.mkdir()
+        source = folder / "A选品.xls"
+        source.touch()
+        tpl_dir = Path(self.temp.name) / "tpl_out"
+        tpl_dir.mkdir()
+        listing = tpl_dir / "上架模板.xlsx"
+        other_same_ext = tpl_dir / "另一个模板.xlsx"
+        price = tpl_dir / "价格计算.xls"
+        for path in (listing, other_same_ext, price):
+            path.touch()
+
+        window.source_var.set(str(source))
+        window.target_var.set(str(listing))
+        window._set_default_output("获取价格数据")
+        self.assertEqual(Path(window.output_var.get()).name, "上架模板.xlsx")
+
+        # 同扩展名换模板：必须改成新模板名。
+        window.target_var.set(str(other_same_ext))
+        window._set_default_output("获取价格数据")
+        self.assertEqual(Path(window.output_var.get()).name, "另一个模板.xlsx")
+
+        # 换不同扩展名：名字与扩展名都跟随，目录仍是文件 A 目录。
+        window.target_var.set(str(price))
+        window._set_default_output("获取价格数据")
+        output = Path(window.output_var.get())
+        self.assertEqual(output.name, "价格计算.xls")
+        self.assertEqual(output.suffix, ".xls")
+        self.assertEqual(output.parent, folder)
+
+    def test_manual_output_survives_template_change(self):
+        """用户手填的输出名不能被换模板覆盖（自动生成才跟随）。"""
+        window = self.window
+        window.profile_var.set("商品基础数据")
+        window.update()
+        folder = Path(self.temp.name) / "task_manual"
+        folder.mkdir()
+        source = folder / "A.xls"
+        source.touch()
+        tpl_a = Path(self.temp.name) / "模板A.xlsx"
+        tpl_b = Path(self.temp.name) / "模板B.xlsx"
+        tpl_a.touch()
+        tpl_b.touch()
+
+        window.source_var.set(str(source))
+        window.target_var.set(str(tpl_a))
+        window._set_default_output()
+        manual = folder / "我的输出名.xlsx"
+        window.output_var.set(str(manual))
+        window.update()
+
+        window.target_var.set(str(tpl_b))
+        window._set_default_output()
+        self.assertEqual(window.output_var.get(), str(manual))
+
     def test_req03_rejects_non_xls_output_drop(self):
         self.window.profile_var.set("获取价格数据")
         output = Path(self.temp.name) / "bad-output.xlsm"

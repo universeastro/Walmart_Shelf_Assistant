@@ -75,15 +75,6 @@ function Get-CellText($Worksheet, [int]$Row, [int]$Column) {
     }
 }
 
-function Get-CellValue($Worksheet, [int]$Row, [int]$Column) {
-    $cell = $Worksheet.Cells.Item($Row, $Column)
-    try {
-        return $cell.Value2
-    } finally {
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell)
-    }
-}
-
 # Read one mapped source column with a single COM round trip.  Excel returns a
 # scalar for a one-cell range and a 1-based object[,] for larger ranges; the
 # accessor below handles both forms.
@@ -143,16 +134,6 @@ function Get-VisibleRowLookup($Worksheet, [int[]]$Columns, [int]$StartRow, [int]
     } finally {
         if ($visible) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($visible) }
         if ($range) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
-    }
-}
-
-function Set-CellValue($Worksheet, [int]$Row, [int]$Column, [object]$Value, [int]$HorizontalAlignment = 5) {
-    $cell = $Worksheet.Cells.Item($Row, $Column)
-    try {
-        $cell.Value2 = $Value
-        $cell.HorizontalAlignment = $HorizontalAlignment
-    } finally {
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell)
     }
 }
 
@@ -1625,6 +1606,22 @@ try {
 
     }
 
+    # 「物流数据」的 D:G 格式基准是从**原始模板**读的，那份工作簿在本实例里一直
+    # 开到 finally。而输出默认名现在就是模板文件名（C37），Excel 不允许把一个
+    # 工作簿另存为与另一个**已打开文档同名**的文件（即使目录不同），于是每一批
+    # 都在「保存」这一步失败，报「要保存的文件不能与已打开的文档重名」。
+    # 基准在写入前已经取完（Apply-Req05WriteFormat），这里提前关闭并释放，
+    # 让 SaveAs 时实例内不再有同名文档。其它方案不打开模板，走不到这里。
+    if ($req05TemplateWb) {
+        try { $req05TemplateWb.Close($false) } catch {}
+        if ($req05TemplateWs) {
+            try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($req05TemplateWs) } catch {}
+        }
+        try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($req05TemplateWb) } catch {}
+        $req05TemplateWs = $null
+        $req05TemplateWb = $null
+    }
+
     $stage = '保存输出文件'
     $excel.EnableEvents = $true
     $excel.ScreenUpdating = $true
@@ -1641,7 +1638,14 @@ catch {
     $result.message = $_.Exception.Message
     $result.stage = $stage
     if ($stage -eq '保存输出文件') {
-        $result.message = "无法保存到 $resolvedOutput。请确认输出文件未在 Excel/WPS 中打开，或选择新的文件名。原始错误：" + $result.message
+        # 两种失败原因完全不同，提示不能混：重名是「同一实例里有同名文档」，
+        # 与用户是否开着 WPS 无关；占用才是「文件被锁」。混在一起会让人关错东西。
+        $hint = if ($result.message -match '重名|名称相同|same name') {
+            '该文件名与另一个已打开的工作簿同名，Excel 不允许同时打开两个同名文档。请改用不同的输出文件名，或关闭同名文档后重试。'
+        } else {
+            '请确认输出文件未在 Excel/WPS 中打开，或选择新的文件名。'
+        }
+        $result.message = "无法保存到 $resolvedOutput。" + $hint + '原始错误：' + $result.message
     }
     $result.errorLine = $_.InvocationInfo.ScriptLineNumber
     $result.errorType = $_.Exception.GetType().FullName

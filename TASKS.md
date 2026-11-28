@@ -1,6 +1,169 @@
 # 任务清单
 
-## 当前工作：T126 一键生成常量弹窗高度对齐上架全流程（只露第一组）（2026-11-27）
+## 当前工作：T146 输出名跟随新模板 + 删除「一键生成」页重复的物流常量（2026-11-28）
+
+### ① 换模板后输出名不跟随（方案 A：自动/手填来源标记）
+
+**现象**（用户截图）：「获取价格数据」页文件 B 换成 `…沃尔玛价格计算.xls` 后，输出框仍是旧值 `…1123\cuihuLUKA8商品上架模板.xlsx`，点开始被「输出扩展名必须…」拦住。
+
+**根因**：`_set_default_output` 只在输出框**为空**时填默认值（`if target and not output.strip()`），换 B 不重算。扩展名不同会被校验挡住；**扩展名相同时更隐蔽——校验只比扩展名，程序会静默写到旧模板名（甚至上一批次）的文件里**。
+
+**修复**：输出框带来源标记 `_output_auto[label]` / `_chain_output_auto`。
+- `_set_output_path()` / `_set_chain_output_path()` 程序性写入时置 `_setting_output` 屏蔽 trace，并登记 `auto=True`；
+- `output` 变量 trace → `_output_edited()`：非程序写入即认定手填，`auto=False`；
+- `target` 变量 trace → `_target_changed()` → `_set_default_output()`：空值或 `auto` 才重算（含同扩展名换模板）；
+- 链页 `_update_chain_final_output()` 同规则；A/D 缺失时只清空自动值，手填值保留；
+- `_sync_triple_shared_source()` 里共用 A 变化后，②③ 的自动输出也跟随新目录。
+
+**验证**：`test_auto_output_follows_new_template_name_and_extension`、`test_manual_output_survives_template_change`、`test_chain_final_output_follows_new_template`、`test_chain_final_output_survives_template_change_when_manual`；PROJECT.md C37 规则 1 改写，README「默认输出命名」段补一句，AGENTS.md 增加「输出框两种来源不能混」。
+
+### ② 删除「一键生成」页重复的物流常量（C39）
+
+**需求**（用户三张截图 + 确认）：物流常量已完整出现在左下角「常量列」浮窗（22+4+3），③ 区块右侧的「▶ 物流数据 常量列（已填 n/3）」按钮与行内面板是重复的，删除；③ 标题外观与 ② 一致；**合并页同类按钮保持不变**。
+
+**改动**：删 `_triple_constants_panel` / `_triple_req05_toggle` / `_triple_req05_toggle_var` / `_triple_constants_expanded`，删 `_toggle_triple_constants`、`_apply_triple_constants_state`、`_update_triple_constants_toggle`，`_show_profile_page` 里的调用一并移除；③ 标题改为与 ② 同款的纯 `Label`。变量绑定不变（仍是 `_profile_req05_vars["物流数据"]`），已填值不受影响。
+
+**验证**：新增 `test_triple_page_has_no_inline_shipping_constants`（递归扫页面控件，断言无「常量列」字样 + 三个属性不存在 + 浮窗仍 22/4/3）；`probe_wheel_scroll.py` 改为在「一键生成 常量列」浮窗里验证物流组滚轮（7/7）；界面预算 PASS；实机截图确认 ③ 与 ② 外观一致。
+
+**总计**：unittest **166/166**（连跑多轮稳定）；`py_compile` 3.14 + 3.8 通过。
+
+## 上一工作：T142 修复「物流数据」保存失败：输出与模板同名触发 Excel 同名限制（2026-11-28）
+
+**现象**（用户三张截图）：一键生成里 ① 上架全流程 921 行、② 自定义SKU 1098 行均完成，③ 物流数据报「无法保存到 `...\011\1127\QiDianSi物流模板.xlsx`」，原始错误「要保存的文件不能与已打开的文档重名。有一个打开的文档使用了当前指定的名称」。
+
+**根因**：不是文件被 WPS 占用。
+1. `_set_default_output` 的输出名 = 该方案模板文件名（C37/T137），所以物流数据的输出名与「文件 B（物流模板）」**完全同名**，只有目录不同；
+2. `excel_mapper.ps1:1114` 在**同一个 Excel 实例**里额外只读打开原始模板 B，用于读 D:G 格式基准，且一直开到 `finally`；
+3. `SaveAs` 到同名文件时，Excel 拒绝保存——同一实例不允许存在两个同名文档。
+
+**为什么只有 ③ 失败**：全脚本只有 3 处 `Workbooks.Open`（文件 A、GUID 工作副本、Req05 的模板）。①② 只操作 GUID 副本，不会与本方案模板撞名；只有 Req05 真的打开了模板。T137 之前输出名带 `MMDD+店铺名` 前缀，因此这个问题是命名规则的**回归**，且默认命名下 ③ 是 100% 失败。
+
+**复现**：临时目录内「模板 `templates\Tpl.xlsx` + 输出 `output\Tpl.xlsx`（同名不同目录）」→ exit=1、stage=保存输出文件、报错逐字一致；只把输出改名 `Tpl_out.xlsx` → exit=0、306 行成功。
+
+**修复**（`excel_mapper.ps1`，方案一）：
+1. 在 `$stage = '保存输出文件'` 之前关闭 Req05 的模板工作簿并释放（格式基准在 `Apply-Req05WriteFormat` 已取完，其后无引用），保存时实例内不再有同名文档；
+2. 保存失败的提示区分两种原因：命中「重名/名称相同」时改说「该文件名与另一个已打开的工作簿同名」，不再误导用户去关 WPS。
+
+**回归**：`tests/verify_req05.ps1` 新增同名场景（模板 `samename-tpl\SameName.xlsx` + 输出 `samename-out\SameName.xlsx`），断言 exit=0、306 行、输出存在、模板哈希未变；PASS 行加 `same-name=true`。
+
+**验证**：`verify_req05.ps1` PASS（含新用例）；`verify_mapping` 12/12 EXIT=0；`verify_ean.ps1` PASS；unittest **161/161**；`excel_mapper.ps1` 语法 0 错误、BOM 保留。
+
+**已重新打包**：Win10 13,827,240 B（SHA256 `F09AC02E…BBEDE`）、Win7 8,611,819 B（SHA256 `404DA309…94057`），包内 `excel_mapper.ps1` 与源码哈希一致，已覆盖 `D:\沃尔玛上架助手APP打包` 下的旧包。
+
+**遗留**：文件 A 也一直在同一实例打开，若 A 与模板 B 恰好同名同扩展名，其它方案理论上同样会撞名——当前未处理，属同一类边缘场景。
+
+---
+
+## 上一工作：T141 文件 C（EAN）规则与着色专项检测（2026-11-28）
+
+新增 `tests/probe_ean_colors.ps1`（49 项断言）：5 批验证 红→黄→蓝→红→黄 完整循环与回绕、每批同色且色值精确（255/65535/16711680）、相邻批不同色、历史批不被改写、**只染 EAN 单列**（表头与旁列 ColorIndex 仍 -4142）、不删行、已填色行内容不校验、下一批颜色取自最后一条填色行、表头按名称定位。真实文件 372 行（副本）耗时 17s、`used=372 remaining=9628`、文件 C 仍 10001 行；真实文件 `C2:C6` 与输出 `G7:G11` 逐条 MATCH。既有 `verify_ean.ps1` 的 case E 只跑到「红→黄」，蓝色与回绕此前无覆盖。
+
+---
+
+## 上一工作：T140 重新打包并交付 Win7 / Win10 两个版本（2026-11-28）
+
+Win10：`build.ps1`（Python 3.14.7 + PyInstaller 6.22.2）→ 13,825,872 B；Win7：`build-win7.ps1`（Python 3.8.10 + PyInstaller 5.13.2）→ 8,611,159 B。两个 zip 均复制到 `D:\沃尔玛上架助手APP打包`，包内 `.ps1` 与源码 SHA256 一致，包内 mapper 已无 `Set-CellValue`。运行时冒烟：两个 exe 均正常启动（窗口标题「沃尔玛上架助手」，42 MB / 32.3 MB），界面完整。
+
+---
+
+## 上一工作：T139 全库通读审查 + 高优先级缺陷修复（2026-11-28）
+
+用户要求「通读并审查所有文件」，随后「按这个顺序进行修」。审查对象：`app.py`（4735 行）、`excel_mapper.ps1`、`excel_ean.ps1`、构建/安装脚本、全部文档与 31 个 `.ps1` 校验脚本、157 项 unittest。
+
+**审查结论**：核心映射逻辑无写错数据/破坏模板格式的缺陷；问题集中在界面层校验缺失、一处 UI 行为错位，以及文档与代码系统性脱节。
+
+**本次修复**：
+
+1. **H1 链页缺覆盖校验**（高）：`_update_chain_final_output` 的默认输出 = 文件 A 目录 + 文件 D 文件名，用户真实布局 `文件\01\`（A 与 D 同目录）下默认输出**正好等于 D 本身**。一键生成页有 `_triple_cross_checks` 兜底，链页没有——要跑完前两步才在第③步被 `Assert-WriteRegion` 拦住。抽出 `_chain_input_files` / `_chain_output_conflict` 两个共用方法，链页入口开跑前拦截，报错点名是哪一个输入。**顺带补上同一类缺陷**：中间产物 = A 目录 + 价格模板文件名，A 与价格模板同目录时第②步会写坏用户的价格模板，两处入口同样前置拒绝。
+2. **M1 双击输出框打开错文件**（中）：`_open_output_from_entry` 硬用 `self.output_var`，而链页输出框绑 `chain_final_output_var`，双击打开的是主线输出。改为由 `_file_row` 把该行变量一起绑定进回调。
+3. **M3 契约缺登记**（中）：`app.py` 注释引用 C35/C37，`PROJECT.md` 无条目。补登记 C35（EAN 不足时 last_output 指向最终输出）、C37（输出默认路径 + 禁止覆盖输入）、C38（滚轮按坐标命中，原注释误标为 C37）。
+4. **M2 文档对齐**（中）：README 三处与实际行为相反（默认输出名、中间产物名、路径记忆范围）已改；补充「一键生成页约 760px 需滚动」；`TASKS.md` 补登 T127–T138（本文件此前停在 T126，其后 12 个任务只写进了 `HANDOFF.md` 与工作记忆）。
+5. **卫生修整**（低）：删 `_snapshot_paths`、`_select_profile_for_target`（无调用）、`Set-CellValue`/`Get-CellValue`（无调用）；`excel_ean.ps1` 去掉从未赋值的 `$fillRange`；`_global_mousewheel` 在画布不可滚动时放行而非 `break`。
+6. **回归测试**：新增 A/B/C/D 同目录布局的用例，防止 H1 复发（原 `test_chain_flow` / `test_triple_page` 都把模板放在独立 `模板/` 子目录，正好绕开了真实布局）。
+
+**未修（记录在案）**：`_finish_parallel` 只按最后完成任务决定 `_auto_show_log`（T130 遗留缺陷 8，低风险）；`measure_ui_budget` 仍未覆盖链页与一键生成页；一例 flaky（路径记忆迁移用例，TempDirectory 清理时序竞态，无法稳定复现）。
+
+**未提交改动**（本任务之前已在工作区）：`MEMORY_KEYS` 只存 source/target + `_regenerate_default_outputs()`，README 对应段落已同步。
+
+---
+
+## 上一工作：T138 分别打包 win7 / win10 压缩包（2026-11-28）
+
+两个版本各打一份到 `D:/沃尔玛上架助手APP打包/`：Win7 用 `build-win7.ps1`（Python 3.8.10 + PyInstaller 5.13.2，平铺 onedir，脚本自带打 zip，8.6MB）；Win10 用 `build.ps1`（Python 3.14 + PyInstaller 6.22，`_internal` 布局，只会生成 `dist\` 目录，需手动 `Compress-Archive`，13.8MB）。两个 zip 的 md5 已校验一致。
+
+---
+
+## 上一工作：T137 输出默认命名改为「模板同名 + 文件 A 目录」（2026-11-28）
+
+所有方案的输出默认名 = 该方案模板（文件 B / D）完全同名（含 `QiDianSi` 前缀）、扩展名跟模板，目录跟文件 A；链页中间产物沿用价格模板名，去掉 MMDD + 店铺名。`_set_default_output` 改为读 source 目录 + `target_path.name`，**source 未选时不生成**（否则输出会落回模板目录、同名同路径，触发「覆盖文件 B」）；`_update_chain_final_output` 要求 source 与 template 都就绪；删除死代码 `_chain_default_stem`。commit `45f1c7e`。
+
+**踩坑**：「输出与模板同名」+「目录跟文件 A」在测试夹具与真实场景里，若模板与文件 A 同目录就会撞名。夹具当时一律把 B/D 放进独立 `模板/` 子目录、A 放任务目录，**正好绕开了真实布局**——这就是 T139 补前置校验与同目录回归用例的由来。
+
+---
+
+## 上一工作：T136 链页最终输出文件名去掉 MMDD + 店铺名（2026-11-28）
+
+最终输出文件名从「MMDD[店铺名]商品上架模板.xlsx」改为固定「商品上架模板.xlsx」；中间产物仍保留 MMDD + 店铺名；目录仍跟文件 A。commit `49e4f42`。此前夹具里文件 D 也叫「商品上架模板.xlsx」，与输出默认名撞名，导致无头环境下 messagebox 阻塞、整轮测试 SIGTERM——夹具中的 D 已改名为「上架模板.xlsx」。
+
+---
+
+## 上一工作：T135 链页输出文件默认目录改为文件 A（2026-11-28）
+
+「上架全流程」的输出默认目录从文件 D 目录改为文件 A 目录，文件名规则不变；中间产物本来就在 A 目录。`_update_chain_final_output` 的目录依据从 target 改 source。commit `7c6d5d5`。
+
+**坑**：先选 source 时会触发一次默认命名（此时 target 还空），若扩展名回退用 source 的后缀会变成 `.xls`；因此扩展名只跟 target，target 为空时用 `.xlsx` 兜底。
+
+---
+
+## 上一工作：T134 EAN 码文件框缺项改浅黄（2026-11-28）
+
+链页「文件 C（EAN编码）」与其他路径框同样式，但缺项提示色单独区分为浅黄 `#fff3cd`（`EanMissing.TEntry`），其余框仍是 `#fff8eb`（`Missing.TEntry`）；有数据时白色。`_refresh_ready_status` 的链页分支按 key 区分，`test_ui_layout` 的样式白名单加 `EanMissing.TEntry`。commit `c6761c8`。
+
+---
+
+## 上一工作：T133 图标根治 + 滚轮坐标命中修复 + 全过程复测（2026-11-28）
+
+`_global_mousewheel` 原优先用 `event.widget`（Tk 把滚轮发给焦点控件），改为优先 `winfo_containing(x_root, y_root)`，`event.widget` 仅回退。图标从皮卡丘 jpg 重新生成并 commit（`2e6b62f`），根治 T108→T131 的图标回退。另查明「app 未更新」是用户运行旧安装目录（`%LOCALAPPDATA%\Programs\`），重跑 `install.ps1`。详见 `HANDOFF.md` T133。
+
+---
+
+## 上一工作：T132 可滚动区域「框内滚轮即可滑动」+ 保留滑动列（2026-11-28）
+
+新增全局兜底 `_global_mousewheel` + `bind_all("<MouseWheel>", add="+")`：按鼠标实际坐标命中画布，焦点在滚动区外时框内滚轮仍有效。行内常量面板 `passthrough_mousewheel` 改 `scroll_canvas`，LabelFrame/Label/entry/画布空白处四处都绑。契约补登记为 C38。验证：157/157、`probe_ui_tier_a` 38/38。
+
+---
+
+## 上一工作：T131 程序图标修复 + EAN 颜色填充替代删除（2026-11-27）
+
+EAN 分配从「物理删除已用行」改为「红→黄→蓝循环填色」，`EntireRow.Delete()` → 取用行 EAN 列 `Interior.Color`；回滚改为清色。`PROJECT.md` 新增 C36，取代 C18 ④ 与 C26 的删除执行方式。`verify_ean` 新增 case E。
+
+---
+
+## 上一工作：T130 代码质量检查 + 缺陷修复（2026-11-27）
+
+静态检查全过；子代理审查发现 8 处健壮性缺陷，修复 7 处，缺陷 8（`_finish_parallel` 只按最后完成任务决定 `_auto_show_log`）低风险未改。157/157。报告：`docs/code_quality_report_T130.md`。
+
+---
+
+## 上一工作：T129 各方案功能测试（2026-11-27）
+
+五个映射方案 + 通用写入/追加/EAN/边界黑盒，15 个 verify 脚本全部 exit 0。含 `verify_req03_real`（真实 306 行 1836 格）、`verify_multirow -Rows 372`（4464 格逐格比对）、`blackbox_boundary` 45/45。报告：`docs/functional_test_report_T129.md`。
+
+---
+
+## 上一工作：T128 程序可移植性检测（2026-11-27）
+
+可移植性通过，修 2 处缺陷：残留 Sep 21 的 `WalmartShelfAssistant.spec` 的 datas 漏 `excel_ean.ps1`（已删，打包统一走 `build.ps1` 的 `--add-data`）；`install.ps1` 漏校验 `_internal\excel_ean.ps1`（已补 fail-fast）。新增 `tests/portability_check.py`（17/17）。报告：`docs/portability_report_T128.md`。
+
+---
+
+## 上一工作：T127 全过程测试 + 超载数据抗压（2026-11-27）
+
+unit 157/157；GUI 布局/集成全过；性能契约 3000/5000 行 12/12 + 20/20；`probe_stress_overload` 35/35；新增 `probe_triple_concurrency` 补上 T124 的三任务真实并发空白（6/6，19.15s，Excel 峰值 780MB）。20000 行 30.8s、线性度 1.42。报告：`docs/test_report_T127.md`。
+
+---
+
+## 上一工作：T126 一键生成常量弹窗高度对齐上架全流程（只露第一组）（2026-11-27）
 
 两项诉求：
 

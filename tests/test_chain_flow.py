@@ -4,7 +4,8 @@
   · 方案下拉新增「上架全流程」项（末项），链页字段齐全（A / 上架模板 B /
     文件 C / 价格计算模板 B / 输出文件 / 统一导出范围）；
   · 就绪状态要求 A、上架模板 B、文件 C、价格计算模板 B 与最终输出五项齐备；
-  · 输出文件默认按「日期+店铺名」自动填，店铺名为默认值时去掉店铺名；
+  · 输出文件默认 = 文件 D 的文件名 + 文件 A 目录（与模板同名，与店铺名无关）；
+  · A 与 D 同目录（真实布局 `文件/01/`）时默认输出等于 D，开跑前必须拒绝；
   · 三个映射步骤的 mapper 命令行参数构造正确（含 -WriteStartRow 与常量）；
   · 第④步的 excel_ean.ps1 参数取第①步的 writeStartRow / rowsWritten；
   · 三步全成功与中途失败的汇总逻辑，以及 EAN 不足时的专用提示。
@@ -74,8 +75,9 @@ class ChainFlowTests(unittest.TestCase):
         self.window.update()
 
     def _fill_chain_paths(self):
-        # 模拟真实场景：文件 A 在任务目录（011/日期），模板在模板目录，二者不重叠，
-        # 这样输出「与模板同名」落在文件 A 目录时不会与模板撞名。
+        # 默认「模板放在独立模板目录」：A 在任务目录（011/日期）、D 在 模板/，
+        # 二者不重叠，因此默认输出落在 A 目录时不会与 D 撞名。真实同目录布局另由
+        # _fill_chain_paths_same_directory 覆盖（那条路径才是 C37 校验的触发条件）。
         task_dir = Path(self.temp.name) / "011" / "1127"
         tpl_dir = Path(self.temp.name) / "模板"
         task_dir.mkdir(parents=True, exist_ok=True)
@@ -355,16 +357,49 @@ class ChainFlowTests(unittest.TestCase):
         expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
 
-    def test_chain_final_output_name_includes_store(self):
+    def test_chain_final_output_ignores_store_name(self):
         self._open_chain_page()
         paths = self._fill_chain_paths()
-        # 最终输出文件名与模板同名，与店铺名无关。
+        # 最终输出文件名与模板同名，与店铺名无关（旧版曾用「日期+店铺名」命名）。
         self.window._active_path_memory = "奇点店铺"
         self.window.chain_final_output_var.set("")  # 清空后触发默认重填
         self.window._update_chain_final_output()
         final_name = "QiDianSi商品上架模板.xlsx"
         expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
+
+    def test_chain_final_output_follows_new_template(self):
+        self._open_chain_page()
+        paths = self._fill_chain_paths()
+        self.assertEqual(
+            Path(self.window.chain_final_output_var.get()).name,
+            "QiDianSi商品上架模板.xlsx",
+        )
+        # 换文件 D（上架模板）：自动生成的最终输出名要跟着改，否则会写到旧名字。
+        new_template = paths["template"].with_name("QiDianSi物流模板.xlsx")
+        new_template.touch()
+        self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(new_template))
+        self.window._update_chain_final_output()
+        self.assertEqual(
+            self.window.chain_final_output_var.get(),
+            str(paths["a"].with_name("QiDianSi物流模板.xlsx")),
+        )
+
+    def test_chain_final_output_survives_template_change_when_manual(self):
+        self._open_chain_page()
+        paths = self._fill_chain_paths()
+        manual = paths["a"].with_name("我指定的最终输出.xlsx")
+        self.window.chain_final_output_var.set(str(manual))
+        self.window.update()
+        new_template = paths["template"].with_name("另一个上架模板.xlsx")
+        new_template.touch()
+        self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(new_template))
+        self.window._update_chain_final_output()
+        # 手填值不被覆盖；清空文件 A 也不应清掉它。
+        self.assertEqual(self.window.chain_final_output_var.get(), str(manual))
+        self.window._profile_path_vars[MAINLINE_LABEL]["source"].set("")
+        self.window._update_chain_final_output()
+        self.assertEqual(self.window.chain_final_output_var.get(), str(manual))
 
     def test_chain_step_command_builds_write_start_and_constants(self):
         step = {
@@ -437,6 +472,90 @@ class ChainFlowTests(unittest.TestCase):
                         self.window._finish_chain(results, Path("final.xlsx"), Path("middle.xls"))
         self.assertEqual(self.window.status_var.get(), "处理失败")
         self.assertIsNone(self.window._profile_last_outputs[CHAIN_LABEL])
+
+    def _fill_chain_paths_same_directory(self, *, price_in_same_dir=False, template_in_same_dir=True):
+        """真实布局 `文件\\01\\`：文件 A 与文件 D（可选：价格模板）放在同一个文件夹。
+
+        这种布局下 `_update_chain_final_output` 的默认输出（A 目录 + D 文件名）
+        正好等于 D 本身——原测试一律把模板放进独立 `模板/` 子目录，因此长期
+        绕开了这条路径（C37）。`price_in_same_dir=True` 时价格模板也进同一个
+        文件夹，用于验证「中间产物撞价格模板」这条单独的分支。
+        """
+        folder = Path(self.temp.name) / "01"
+        folder.mkdir(parents=True, exist_ok=True)
+        tpl_dir = Path(self.temp.name) / "模板"
+        tpl_dir.mkdir(parents=True, exist_ok=True)
+        a = folder / "A模板01.xls"
+        a.touch()
+        template = (folder if template_in_same_dir else tpl_dir) / "B模板01.xlsx"
+        template.touch()
+        price_target = (folder if price_in_same_dir else tpl_dir) / "XPY沃尔玛价格计算.xls"
+        price_target.touch()
+        ean = self._touch("WAL_EAN.xlsx")
+        self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(a))
+        self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(template))
+        self.window._profile_path_vars[REQ03_LABEL]["target"].set(str(price_target))
+        self.window.chain_ean_var.set(str(ean))
+        self.window.chain_final_output_var.set("")
+        self.window._update_chain_final_output()
+        self.window.update()
+        return {"a": a, "template": template, "ean": ean, "price_target": price_target}
+
+    def test_chain_rejects_output_equal_to_template_in_same_directory(self):
+        """C37：默认输出 == 文件 D 时必须在开跑前拒绝，且点名是哪一个输入。"""
+        self._open_chain_page()
+        paths = self._fill_chain_paths_same_directory()
+        # 先确认默认值本身确实与 D 撞名——这是本用例的前提，不是实现细节。
+        self.assertEqual(
+            Path(self.window.chain_final_output_var.get()).resolve(),
+            paths["template"].resolve(),
+        )
+        with patch("app.MessageDialog.showwarning") as warning:
+            with patch.object(self.window, "_auto_show_log"):
+                with patch("app.threading.Thread") as thread:
+                    self.window._run_chain_mapping()
+        thread.assert_not_called()
+        message = warning.call_args[0][1]
+        self.assertIn("不能覆盖", message)
+        self.assertIn("文件 D（上架模板）", message)
+
+    def test_chain_rejects_middle_output_equal_to_price_template(self):
+        """中间产物 = A 目录 + 价格模板名；两者同目录时会把价格模板写坏（C37）。"""
+        self._open_chain_page()
+        paths = self._fill_chain_paths_same_directory(
+            price_in_same_dir=True, template_in_same_dir=False
+        )
+        self.assertNotEqual(
+            Path(self.window.chain_final_output_var.get()).resolve(),
+            paths["template"].resolve(),
+        )
+        with patch("app.MessageDialog.showwarning") as warning:
+            with patch.object(self.window, "_auto_show_log"):
+                with patch("app.threading.Thread") as thread:
+                    self.window._run_chain_mapping()
+        thread.assert_not_called()
+        message = warning.call_args[0][1]
+        self.assertIn("中间产物", message)
+        self.assertIn("文件 B（价格模板）", message)
+
+    def test_output_entry_double_click_uses_the_entries_own_variable(self):
+        """链页输出框双击要打开链页的输出，不能打开主线输出。
+
+        `_profile_path_vars[CHAIN_LABEL]` 与「商品基础数据」是同一个字典对象，
+        所以 `self.output_var` 在链页指向主线的输出——原先双击链页输出框会打开
+        主线输出所在目录。现在由 `_file_row` 把该行变量一起绑进回调。
+        """
+        self._open_chain_page()
+        self._fill_chain_paths()
+        chain_output = Path(self.window.chain_final_output_var.get())
+        chain_output.touch()
+        main_output = self._touch("main_out.xlsx")
+        self.window._profile_path_vars[MAINLINE_LABEL]["output"].set(str(main_output))
+        with patch.object(self.window, "_open_output_location") as opener:
+            self.window._open_output_from_entry(self.window.chain_final_output_var)
+        self.assertEqual(self.window.last_output, chain_output.resolve())
+        opener.assert_called_once()
+        self.assertNotEqual(chain_output.resolve(), main_output.resolve())
 
     def test_chain_rejects_read_only_ean_before_starting(self):
         # 文件 C 会被删行写回：只读或已被 Excel 占用时必须在开跑前拒绝，

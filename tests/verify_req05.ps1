@@ -298,10 +298,27 @@ try {
     Assert-Req05Failure $SourcePath $wrongTarget (Join-Path $temp 'wrong-out.xlsx') '错误 profile 模板'
     Assert-Req05Failure $zeroCandidateSource $TargetPath (Join-Path $temp 'zero-candidate-out.xlsx') '零个源工作表候选' '未找到包含“自定义SKU”或“自定义”表头的源工作表'
     Assert-Req05Failure $ambiguousSource $TargetPath (Join-Path $temp 'ambiguous-out.xlsx') '多个源工作表候选' '有多个源工作表包含“自定义SKU”或“自定义”表头'
+    # 回归（T142）：输出文件名与模板同名、只有目录不同。Excel 不允许同一实例内
+    # 存在两个同名文档，而 Req05 会用同一实例打开原始模板读 D:G 格式基准；
+    # 映射器必须在 SaveAs 之前关闭那份模板，否则整批写完后才在保存失败。
+    # C37「输出默认名 = 模板同名」把这个条件变成了默认路径，必须锁住。
+    $sameNameTplDir = Join-Path $temp 'samename-tpl'
+    $sameNameOutDir = Join-Path $temp 'samename-out'
+    New-Item -ItemType Directory -Force $sameNameTplDir, $sameNameOutDir | Out-Null
+    $sameNameTarget = Join-Path $sameNameTplDir 'SameName.xlsx'
+    $sameNameOutput = Join-Path $sameNameOutDir 'SameName.xlsx'
+    Copy-Item -LiteralPath $TargetPath -Destination $sameNameTarget
+    $sameNameRaw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper -SourcePath $SourcePath -TargetPath $sameNameTarget -OutputPath $sameNameOutput -Profile Req05 -RowMode Visible -OutputMode Replace -ShippingTemplateId x -FulfillmentCenterId y -ActionType z | Select-Object -Last 1
+    Assert-True ($LASTEXITCODE -eq 0) "输出与模板同名时保存失败（Excel 同名文档限制）: $sameNameRaw"
+    $sameNameRun = $sameNameRaw | ConvertFrom-Json
+    Assert-True ($sameNameRun.rowsWritten -eq 306) "输出与模板同名时写入行数不是 306: $($sameNameRun.rowsWritten)"
+    Assert-True (Test-Path -LiteralPath $sameNameOutput) '输出与模板同名时未生成输出文件。'
+    Assert-True ((Get-Md5Shared $sameNameTarget) -eq $targetHash) '同名场景下作为模板的那份文件被改写。'
+
     Assert-True (@(Get-ChildItem -LiteralPath $temp -Filter '.walmart_shelf_assistant_*').Count -eq 0) '失败路径留下了映射器临时文件。'
     Assert-True ((Get-Md5Shared $SourcePath) -eq $sourceHash) '文件 A 原始哈希变化。'
     Assert-True ((Get-Md5Shared $TargetPath) -eq $targetHash) '文件 B 原始哈希变化。'
-    Write-Output "PASS: Req05 visible=306 all=372 empty-constants=306 renamed-sheet=true sheet-ambiguity=true cells=$checked normalized-cells=$formatChecked isolated-defect=true format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true"
+    Write-Output "PASS: Req05 visible=306 all=372 empty-constants=306 renamed-sheet=true sheet-ambiguity=true cells=$checked normalized-cells=$formatChecked isolated-defect=true format-all=true ooxml=true conflicts=true profile-isolation=true original-hash=true same-name=true"
 }
 finally {
     foreach ($book in @($actual, $oracle, $target)) { if ($book) { try { $book.Close($false) } catch {} } }
