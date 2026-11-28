@@ -2622,6 +2622,7 @@ class ShelfAssistant(tk.Tk):
         与中间产物「沃尔玛价格计算」一样落在文件 A 目录，便于在同一文件夹里找到全部产物。
         扩展名仍取「文件 D（上架模板）」的扩展名——输出本身就是上架模板，扩展名应跟模板走，
         而不是跟源文件 A。
+        文件名固定为「商品上架模板」，不再带 MMDD 日期前缀和店铺名（用户确认）。
         """
         if self.chain_final_output_var.get().strip():
             return
@@ -2633,7 +2634,7 @@ class ShelfAssistant(tk.Tk):
         source_path = Path(source)
         # 扩展名跟「上架模板」（文件 D）走，而不是源文件 A；模板未选时用 .xlsx 兜底。
         suffix = Path(template).suffix if template else ".xlsx"
-        final_name = f"{self._chain_default_stem(suffix)}商品上架模板{suffix}"
+        final_name = f"商品上架模板{suffix}"
         self.chain_final_output_var.set(str(source_path.with_name(final_name)))
 
     def _choose_chain_final_output(self):

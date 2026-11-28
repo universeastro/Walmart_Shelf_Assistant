@@ -52,7 +52,9 @@ class TriplePageTests(unittest.TestCase):
         ship_target = self._touch("物流模板.xlsx")
         price_target = self._touch("XPY沃尔玛价格计算.xls")
         ean = self._touch("WAL_EAN.xlsx")
-        template = self._touch("商品上架模板.xlsx")
+        # 文件 D 是用户提供的「上架模板」，与输出默认名「商品上架模板.xlsx」区分开，
+        # 避免同名同目录导致输出路径与文件 D 撞名（触发「不能覆盖文件 D」校验）。
+        template = self._touch("上架模板.xlsx")
         self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(a))
         self.window._profile_path_vars[SKU_LABEL]["target"].set(str(sku_target))
         self.window._profile_path_vars[SKU_LABEL]["output"].set(str(Path(self.temp.name) / "out02.xlsx"))

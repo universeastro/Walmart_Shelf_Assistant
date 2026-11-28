@@ -75,7 +75,9 @@ class ChainFlowTests(unittest.TestCase):
 
     def _fill_chain_paths(self):
         a = self._touch("选品.xls")
-        template = self._touch("商品上架模板.xlsx")
+        # 文件 D 是用户提供的「上架模板」，与输出默认名「商品上架模板.xlsx」区分开，
+        # 避免同名同目录导致输出路径与文件 D 撞名（触发「不能覆盖文件 D」校验）。
+        template = self._touch("上架模板.xlsx")
         ean = self._touch("WAL_EAN.xlsx")
         price_target = self._touch("XPY沃尔玛价格计算.xls")
         self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(a))
@@ -341,8 +343,8 @@ class ChainFlowTests(unittest.TestCase):
     def test_chain_default_final_output_name(self):
         self._open_chain_page()
         paths = self._fill_chain_paths()
-        # 店铺名默认为「默认路径」，去掉店铺名部分，只保留日期前缀。
-        final_name = f"{self.window._chain_default_stem('.xlsx')}商品上架模板.xlsx"
+        # 最终输出文件名固定为「商品上架模板.xlsx」，不带 MMDD 日期前缀和店铺名。
+        final_name = "商品上架模板.xlsx"
         # 输出默认落在文件 A（初始数据）目录，而非文件 D（上架模板）目录。
         expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
@@ -350,13 +352,11 @@ class ChainFlowTests(unittest.TestCase):
     def test_chain_final_output_name_includes_store(self):
         self._open_chain_page()
         paths = self._fill_chain_paths()
-        # 自定义店铺名后，文件名包含店铺名。
+        # 自定义店铺名后，最终输出文件名仍固定为「商品上架模板.xlsx」（不带店铺名）。
         self.window._active_path_memory = "奇点店铺"
         self.window.chain_final_output_var.set("")  # 清空后触发默认重填
         self.window._update_chain_final_output()
-        mmdd = self.window._chain_default_stem(".xlsx")
-        self.assertIn("奇点店铺", mmdd)
-        final_name = f"{mmdd}商品上架模板.xlsx"
+        final_name = "商品上架模板.xlsx"
         # 输出默认落在文件 A（初始数据）目录。
         expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
