@@ -74,12 +74,19 @@ class ChainFlowTests(unittest.TestCase):
         self.window.update()
 
     def _fill_chain_paths(self):
-        a = self._touch("选品.xls")
-        # 文件 D 是用户提供的「上架模板」，与输出默认名「商品上架模板.xlsx」区分开，
-        # 避免同名同目录导致输出路径与文件 D 撞名（触发「不能覆盖文件 D」校验）。
-        template = self._touch("上架模板.xlsx")
+        # 模拟真实场景：文件 A 在任务目录（011/日期），模板在模板目录，二者不重叠，
+        # 这样输出「与模板同名」落在文件 A 目录时不会与模板撞名。
+        task_dir = Path(self.temp.name) / "011" / "1127"
+        tpl_dir = Path(self.temp.name) / "模板"
+        task_dir.mkdir(parents=True, exist_ok=True)
+        tpl_dir.mkdir(parents=True, exist_ok=True)
+        a = task_dir / "选品.xls"
+        a.touch()
+        template = tpl_dir / "QiDianSi商品上架模板.xlsx"
+        template.touch()
         ean = self._touch("WAL_EAN.xlsx")
-        price_target = self._touch("XPY沃尔玛价格计算.xls")
+        price_target = tpl_dir / "QiDianSi沃尔玛价格计算.xls"
+        price_target.touch()
         self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(a))
         self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(template))
         self.window.chain_ean_var.set(str(ean))
@@ -343,21 +350,19 @@ class ChainFlowTests(unittest.TestCase):
     def test_chain_default_final_output_name(self):
         self._open_chain_page()
         paths = self._fill_chain_paths()
-        # 最终输出文件名固定为「商品上架模板.xlsx」，不带 MMDD 日期前缀和店铺名。
-        final_name = "商品上架模板.xlsx"
-        # 输出默认落在文件 A（初始数据）目录，而非文件 D（上架模板）目录。
+        # 最终输出文件名与模板（文件 D）完全同名，落在文件 A（初始数据）目录。
+        final_name = "QiDianSi商品上架模板.xlsx"
         expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
 
     def test_chain_final_output_name_includes_store(self):
         self._open_chain_page()
         paths = self._fill_chain_paths()
-        # 自定义店铺名后，最终输出文件名仍固定为「商品上架模板.xlsx」（不带店铺名）。
+        # 最终输出文件名与模板同名，与店铺名无关。
         self.window._active_path_memory = "奇点店铺"
         self.window.chain_final_output_var.set("")  # 清空后触发默认重填
         self.window._update_chain_final_output()
-        final_name = "商品上架模板.xlsx"
-        # 输出默认落在文件 A（初始数据）目录。
+        final_name = "QiDianSi商品上架模板.xlsx"
         expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
 

@@ -50,11 +50,15 @@ class TriplePageTests(unittest.TestCase):
         a = self._touch("选品.xls")
         sku_target = self._touch("自定义SKU模板.xlsx")
         ship_target = self._touch("物流模板.xlsx")
-        price_target = self._touch("XPY沃尔玛价格计算.xls")
         ean = self._touch("WAL_EAN.xlsx")
-        # 文件 D 是用户提供的「上架模板」，与输出默认名「商品上架模板.xlsx」区分开，
-        # 避免同名同目录导致输出路径与文件 D 撞名（触发「不能覆盖文件 D」校验）。
-        template = self._touch("上架模板.xlsx")
+        # 文件 B（价格模板）与文件 D（上架模板）放在独立「模板」子目录，与文件 A 目录分开，
+        # 使中间产物/输出「与模板同名」落在文件 A 目录时不会与模板撞名（触发覆盖校验）。
+        tpl_dir = Path(self.temp.name) / "模板"
+        tpl_dir.mkdir(parents=True, exist_ok=True)
+        price_target = tpl_dir / "XPY沃尔玛价格计算.xls"
+        price_target.touch()
+        template = tpl_dir / "上架模板.xlsx"
+        template.touch()
         self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(a))
         self.window._profile_path_vars[SKU_LABEL]["target"].set(str(sku_target))
         self.window._profile_path_vars[SKU_LABEL]["output"].set(str(Path(self.temp.name) / "out02.xlsx"))

@@ -2603,38 +2603,26 @@ class ShelfAssistant(tk.Tk):
             return
         self._sync_triple_shared_source()
 
-    def _chain_default_stem(self, suffix):
-        """按「当天 MMDD + 店铺名」生成链方案的文件名（不含扩展名）。
-
-        店铺名取自顶部「店铺管理」下拉框当前项（_active_path_memory）；当其为
-        默认值「默认路径」时去掉店铺名部分，只保留日期前缀。
-        """
-        mmdd = datetime.now().strftime("%m%d")
-        store = self._active_path_memory.strip()
-        if not store or store == "默认路径":
-            return mmdd
-        return f"{mmdd}{store}"
-
     def _update_chain_final_output(self):
         """根据文件 A（初始数据）所在目录与默认命名，在输出文件框为空时自动填入默认路径。
 
         输出文件的默认目录跟随「文件 A」，而不是文件 D（上架模板）：用户确认（C37 追加），
         与中间产物「沃尔玛价格计算」一样落在文件 A 目录，便于在同一文件夹里找到全部产物。
-        扩展名仍取「文件 D（上架模板）」的扩展名——输出本身就是上架模板，扩展名应跟模板走，
-        而不是跟源文件 A。
-        文件名固定为「商品上架模板」，不再带 MMDD 日期前缀和店铺名（用户确认）。
+        文件名与扩展名完全沿用「文件 D（上架模板）」——输出本身就是填充后的上架模板，
+        与模板同名（模板在模板目录、输出在文件 A 目录，不重叠）。
         """
         if self.chain_final_output_var.get().strip():
             return
         source = self._profile_path_vars["商品基础数据"]["source"].get().strip()
         template = self._profile_path_vars["商品基础数据"]["target"].get().strip()
-        if not source:
+        # 文件 A 与文件 D（上架模板）都就绪才生成默认名；否则清空，避免先选 A 时
+        # 用兜底名占住输出框，导致之后选 D 时因「输出非空」不再更新成模板真名。
+        if not source or not template:
             self.chain_final_output_var.set("")
             return
         source_path = Path(source)
-        # 扩展名跟「上架模板」（文件 D）走，而不是源文件 A；模板未选时用 .xlsx 兜底。
-        suffix = Path(template).suffix if template else ".xlsx"
-        final_name = f"商品上架模板{suffix}"
+        # 主文件名 + 扩展名完全沿用「上架模板」（文件 D）。
+        final_name = Path(template).name
         self.chain_final_output_var.set(str(source_path.with_name(final_name)))
 
     def _choose_chain_final_output(self):
@@ -3210,10 +3198,16 @@ class ShelfAssistant(tk.Tk):
         profile_label = profile_label or self._active_profile_label
         path_vars = self._profile_path_vars[profile_label]
         target = path_vars["target"].get().strip()
+        source = path_vars["source"].get().strip()
         if target and not path_vars["output"].get().strip():
             target_path = Path(target)
-            suffix = Path(target).suffix if profile_label in {"上传价格数据", "物流数据"} and Path(target).suffix else (".xls" if profile_label == "获取价格数据" else ".xlsx")
-            path_vars["output"].set(str(target_path.with_name(target_path.stem + "_已填充" + suffix)))
+            # 输出默认命名 = 模板（文件 B）主文件名 + 扩展名，完全同名；目录跟随文件 A。
+            # 文件 A 未选时暂不生成——否则输出会落回模板目录、与模板同名同路径，
+            # 触发「输出不能覆盖文件 B」校验。等文件 A 就绪后由 trace 重新生成。
+            if not source:
+                return
+            output_dir = Path(source).parent
+            path_vars["output"].set(str(output_dir / target_path.name))
 
     def _resolve_target_profile(self, path, current_label):
         suggested = self._profile_label_for_target(str(path))
@@ -3686,7 +3680,7 @@ class ShelfAssistant(tk.Tk):
                 f"请关闭该文件后重试。\n原始错误：{exc}"
             ]
         row_mode = self._profile_row_mode_vars["商品基础数据"].get()
-        middle_output = source.parent / f"{self._chain_default_stem(price_target.suffix)}沃尔玛价格计算{price_target.suffix}"
+        middle_output = source.parent / price_target.name
         steps = self._build_chain_steps(source, template, price_target, ean_source,
                                         final_output, middle_output, row_mode)
         return {
@@ -4024,8 +4018,7 @@ class ShelfAssistant(tk.Tk):
 
         # 中间产物自动生成在 A 所在目录并保留；最终输出取用户填写的路径。
         source_dir = source.parent
-        mmdd_store = self._chain_default_stem(price_target.suffix)
-        middle_output = source_dir / f"{mmdd_store}沃尔玛价格计算{price_target.suffix}"
+        middle_output = source_dir / price_target.name
         final_output = Path(final_output_str)
 
         row_mode = self._profile_row_mode_vars["商品基础数据"].get()

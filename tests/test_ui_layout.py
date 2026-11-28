@@ -652,7 +652,14 @@ class UILayoutTests(unittest.TestCase):
         confirm.assert_called_once()
         self.assertEqual(self.window.profile_var.get(), "获取价格数据")
         self.assertEqual(self.window.target_var.get(), str(target))
-        self.assertEqual(Path(self.window.output_var.get()).name, "XPY沃尔玛价格计算_已填充.xls")
+        # 文件 A 未选时不生成输出；选 A 后输出与模板同名、扩展名跟随模板。
+        self.assertEqual(self.window.output_var.get(), "")
+        source = Path(self.temp.name) / "a.xls"
+        source.touch()
+        self.window.source_var.set(str(source))
+        self.window._set_default_output()
+        self.assertEqual(Path(self.window.output_var.get()).name, "XPY沃尔玛价格计算.xls")
+        self.assertEqual(Path(self.window.output_var.get()).parent, source.parent)
 
     def test_req03_save_dialog_and_worker_use_req03_contract(self):
         self.window.profile_var.set("获取价格数据")
@@ -728,16 +735,21 @@ class UILayoutTests(unittest.TestCase):
         target.parent.mkdir()
         target.touch()
         self.window.target_var.set(str(target))
+        # 文件 A 未选时不生成默认输出（避免输出落回模板目录与模板同名）；选 A 后再生成。
         self.window._set_default_output()
+        self.assertEqual(self.window.output_var.get(), "")
+        source = Path(self.temp.name) / "a.xls"
+        source.touch()
+        self.window.source_var.set(str(source))
+        self.window._set_default_output()
+        # 输出与模板同名、扩展名跟随模板 .xlsm、落在文件 A 目录。
+        self.assertEqual(Path(self.window.output_var.get()).name, "B模板.xlsm")
         self.assertEqual(Path(self.window.output_var.get()).suffix, ".xlsm")
+        self.assertEqual(Path(self.window.output_var.get()).parent, source.parent)
 
         with patch("app.filedialog.asksaveasfilename", return_value="") as choose:
             self.window._choose_output()
         self.assertEqual(choose.call_args.kwargs["defaultextension"], ".xlsm")
-
-        source = Path(self.temp.name) / "a.xls"
-        source.touch()
-        self.window.source_var.set(str(source))
         with patch("app.threading.Thread") as worker, patch.object(self.window.progress, "start"):
             self.window.run_mapping()
         args = worker.call_args.kwargs["args"]
