@@ -18,7 +18,6 @@ Codex 的测试覆盖了：重启恢复、改动与清空被保存、文件被�
 """
 
 import json
-import os
 import sys
 import tempfile
 import tkinter as tk

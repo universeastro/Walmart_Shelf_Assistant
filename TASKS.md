@@ -1,6 +1,26 @@
 # 任务清单
 
-## 当前工作：T146 输出名跟随新模板 + 删除「一键生成」页重复的物流常量（2026-11-28）
+## 当前工作：T148 全库代码质量检测（ruff + AST 死代码 + PS 变量分析）与 5 处缺陷修复（2026-11-28）
+
+**做法**：ruff（`F` / `B` / `E9`，`target-version = py38`）+ pylint（`unused-private-member` / `undefined-variable` / `no-member`）+ 自写 AST 脚本（跨文件引用计数找死方法/常量/属性）+ PowerShell AST 三查（未调用函数、赋值未读、读取未赋值）+ 全量测试与四套黑箱校验。
+
+**结论**：`app.py` 与两个 `.ps1` **没有**未定义名、拼写笔误、死函数；pylint 10.00/10。查出 5 处真实缺陷，全部修复：
+
+1. **单方案输出不跟文件 A 目录走**（中）：只换 A 不换模板时，输出仍指向上一个批次目录（如 011/1127），新批次选品会被静默写进旧文件夹。→ 新增 `source` 变量 trace → `_source_changed()`。
+2. **重启后输出被当成手填**（中）：`_output_auto` 只活在会话里；旧式配置（无店铺记忆）从 `settings.json` 读回的输出没标记，换 B 又退回「不跟着走」——正是用户报过的现象。→ 新增 `_last_default_output` / `_last_chain_default` 记录「上一次的默认值」，现值等于它即视为自动值；`_load_paths` 旧式分支调用 `_remember_default_outputs()`。
+3. **并行结算的日志判定错**（中，即 T130 缺陷 8）：`_finish_parallel` 用「最后完成的那一个任务」是否失败决定要不要展开处理记录，于是「① 失败、② 成功」这种最常见的部分失败**完全看不到错误**。→ 改为「本批任一任务失败即展开」。
+4. **并行路径丢了 C35 的「输出已保留」**（中）：EAN 不足时 `_finish_chain` 会把 `last_output` 指向已保留的最终输出并让按钮可用，`_finish_parallel` 却清空它 → 用户手里有可用产物却打不开。→ 并行失败分支按 `errorCode == EAN_INSUFFICIENT` 保留，汇总文案补「（前三个过程的输出已保留）」。
+5. **`tests/probe_b01_letter_guard.py` 的 NameError**（低）：漂移表用了不存在的变量 `c`，**只在真的发现契约漂移时求值**——一旦发现缺陷就崩在 NameError，报不出漂移内容。→ 改为 `(c_letter, c_leaf)`。
+
+**清理**：删死常量 `TRIPLE_DROP_TARGETS`（已被 `_file_row` 的逐行绑定取代）、死属性 `_base_title` / `_combo_constant_labels` / `chain_*_labels` / `triple_*_labels`；`TRIPLE_TASKS` 保留但注明「无代码读取、以 `_build_triple_page` 为准」；测试里 15 处未用导入、3 处未用局部变量、2 处 `def cycle()` 的闭包晚绑定（B023）；`raise TimeoutError(...) from None`。
+
+**新增质量门槛**：`pyproject.toml` 的 `[tool.ruff]`（只选 F/B/E9，`py38`）；`tests/ps_static_check.ps1`（PowerShell AST 三查：未调用函数、赋值未读、读取未赋值，退出码 0/1/2）；AGENTS.md「静态检查」一节给出两者的命令与判读方式。
+
+**验证**：unittest **170/170**（+4 条回归）；`probe_wheel_scroll` 7/7；`measure_ui_budget` PASS；`portability_check` 17/17；`verify_mapping` 12/12 EXIT=0；`verify_ean` PASSED；`verify_req05` 全 PASS（`same-name=true`）；`probe_ean_colors` PASSED；33 个 `.ps1` 语法 0 错；`py_compile` 3.14 + 3.8.10 通过；`ruff check` 全库 0 问题。
+
+**过程中自己引入又修掉的回归**：把「缺 A/D 就清空」挪到了手填保护之前，导致手填的链页最终输出在清空文件 A 时被擦掉（`test_chain_final_output_survives_template_change_when_manual` 立刻抓住）。已把两处判定顺序改回「先认手填、再谈清空」，并写进 AGENTS.md 当作坑记录。
+
+## 上一工作：T146 输出名跟随新模板 + 删除「一键生成」页重复的物流常量（2026-11-28）
 
 ### ① 换模板后输出名不跟随（方案 A：自动/手填来源标记）
 

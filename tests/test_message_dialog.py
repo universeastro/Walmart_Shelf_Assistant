@@ -35,7 +35,9 @@ class MessageDialogTests(unittest.TestCase):
 
                 for show, close in ((MessageDialog.showwarning, "<Return>"),
                                     (MessageDialog.showerror, "<Escape>")):
-                    def inspect():
+                    # 把本轮的两个值绑成默认参数：after 回调是**本轮**的，不能让它
+                    # 迟到时读到下一轮循环的 close/show（B023）。
+                    def inspect(show=show, close=close):
                         dialog = next(child for child in window.winfo_children() if isinstance(child, MessageDialog))
                         try:
                             self.assertEqual(dialog.title(), "Test message")

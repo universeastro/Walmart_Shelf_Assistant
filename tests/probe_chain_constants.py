@@ -8,7 +8,6 @@
 import sys
 import tempfile
 import time
-import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 

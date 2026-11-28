@@ -75,7 +75,8 @@ def extend_source(excel, source, destination, sheet_names, rows, key_column=1):
             block = [list(r) for r in (block if isinstance(block, tuple) else [block])]
             block = [r for r in block if any(c not in (None, "") for c in r)]
             assert block, f"{source.name}/{name} 无数据行"
-            def cycle(i):
+            # block 绑成默认参数：这是本轮的数据块，不该被下一轮循环覆盖（B023）。
+            def cycle(i, block=block):
                 row = list(block[i % len(block)])
                 row[key_column - 1] = f"SEED{i:05d}"
                 return row

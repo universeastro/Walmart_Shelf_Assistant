@@ -762,6 +762,83 @@ class UILayoutTests(unittest.TestCase):
         window._set_default_output()
         self.assertEqual(window.output_var.get(), str(manual))
 
+    def test_auto_output_follows_source_directory(self):
+        """只换文件 A（同名文件换到新批次目录）时，输出目录也要跟着走（C37）。
+
+        此前只有换模板才会重算输出，换 A 目录时输出仍指向上一个批次——例如
+        011/1128 的选品会被静默写进 011/1127 的同名文件里。手填的输出不受影响。
+        """
+        window = self.window
+        window.profile_var.set("商品基础数据")
+        window.update()
+        batch1 = Path(self.temp.name) / "011" / "1127"
+        batch2 = Path(self.temp.name) / "011" / "1128"
+        for folder in (batch1, batch2):
+            folder.mkdir(parents=True)
+        tpl = Path(self.temp.name) / "模板" / "上架模板.xlsx"
+        tpl.parent.mkdir()
+        tpl.touch()
+        a1 = batch1 / "1127选品.xls"
+        a2 = batch2 / "1128选品.xls"
+        a1.touch()
+        a2.touch()
+
+        window.source_var.set(str(a1))
+        window.target_var.set(str(tpl))
+        window.update()
+        self.assertEqual(Path(window.output_var.get()), batch1 / "上架模板.xlsx")
+
+        window.source_var.set(str(a2))
+        window.update()
+        self.assertEqual(Path(window.output_var.get()), batch2 / "上架模板.xlsx")
+
+        # 手填的输出不随 A 目录漂移。
+        manual = batch1 / "我自己命名.xlsx"
+        window.output_var.set(str(manual))
+        window.update()
+        window.source_var.set(str(a1))
+        window.update()
+        self.assertEqual(window.output_var.get(), str(manual))
+
+    def test_restored_default_output_still_follows_after_restart(self):
+        """重启后从配置读回的输出若就是默认值，换模板时仍要跟随。
+
+        旧式配置（没有店铺记忆）把输出框原样恢复，不带「自动生成」标记；不识别
+        这层关系的话，换 B 之后输出又停在旧模板名——正是用户报过的现象。
+        """
+        folder = Path(self.temp.name) / "011"
+        folder.mkdir()
+        source = folder / "A.xls"
+        source.touch()
+        old_tpl = Path(self.temp.name) / "旧模板.xlsx"
+        new_tpl = Path(self.temp.name) / "新模板.xls"
+        old_tpl.touch()
+        new_tpl.touch()
+        settings_path = Path(self.temp.name) / "restart.json"
+        settings_path.write_text(json.dumps({
+            "version": 2,
+            "last_profile": "Mainline",
+            "chain_ean": "",
+            "profiles": {
+                "Mainline": {
+                    "source": str(source),
+                    "target": str(old_tpl),
+                    "output": str(folder / "旧模板.xlsx"),
+                    "row_mode": "Visible",
+                }
+            },
+        }, ensure_ascii=False), encoding="utf-8")
+
+        window = ShelfAssistant(settings_path=settings_path)
+        try:
+            window.update()
+            path_vars = window._profile_path_vars["商品基础数据"]
+            path_vars["target"].set(str(new_tpl))
+            window.update()
+            self.assertEqual(Path(path_vars["output"].get()), folder / "新模板.xls")
+        finally:
+            window.destroy()
+
     def test_req03_rejects_non_xls_output_drop(self):
         self.window.profile_var.set("获取价格数据")
         output = Path(self.temp.name) / "bad-output.xlsm"

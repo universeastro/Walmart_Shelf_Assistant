@@ -1,0 +1,33 @@
+# 仅用于静态检查（ruff）的配置；本项目不是可安装的 Python 包，故没有 [project] 段。
+# 用法（ruff 需单独安装）：py -3.14 -m pip install ruff && py -3.14 -m ruff check
+
+[tool.ruff]
+# 产品要兼容 Windows 7 上的 Python 3.8.10，语法/建议都按 3.8 判定
+# （例如不能建议 zip(strict=...)，那是 3.10 才有的参数）。
+target-version = "py38"
+line-length = 120
+exclude = [
+    ".venv",
+    "build",
+    "build-win7",
+    "dist",
+    "releases",
+    "文件",
+    "_docx_qa",
+    "__pycache__",
+]
+
+[tool.ruff.lint]
+# 只选「能发现真实缺陷」的规则：未定义名/未用导入与变量/重复键（F）、
+# 闭包捕获循环变量、可变默认参数等陷阱（B）、语法与运行时错误（E9）。
+# 纯风格规则（SIM/PIE/RET 等）刻意不启用：产品代码是长期演进的大文件，
+# 大批等价改写只会淹没真正的缺陷信号。
+select = ["F", "B", "E9"]
+ignore = [
+    # 探针/测试脚本里 zip 不写 strict 是常态（Python 3.8 也没有该参数）。
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 探针/测试脚本不是产品代码：允许宽泛 except。
+"tests/*" = ["BLE001"]
+

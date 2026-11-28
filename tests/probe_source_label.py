@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 
 from PIL import ImageGrab
 
-from app import CHAIN_LABEL, COMBO_LABEL, PROFILE_ORDER, SOURCE_LABEL, ShelfAssistant
+from app import PROFILE_ORDER, SOURCE_LABEL, ShelfAssistant
 
 OUT = Path(tempfile.gettempdir())
 
@@ -34,8 +34,6 @@ def main():
         window.update()
         page = window._profile_pages[profile]
         labels = []
-        for widget in page.winfo_children():
-            pass
         # 单方案页的标签在 panel 里，合并/链页直接画在 page 上，两层都扫。
         stack = [page]
         while stack:

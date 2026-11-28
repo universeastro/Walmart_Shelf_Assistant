@@ -1,6 +1,5 @@
 """「一键生成」方案（C31）的页面结构、就绪判定、共用 A 同步与并行打包测试。"""
 
-import json
 import sys
 import tempfile
 import tkinter as tk
@@ -12,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import (  # noqa: E402
     CHAIN_LABEL,
     PROFILE_ORDER,
-    SOURCE_LABEL,
     TRIPLE_LABEL,
     ShelfAssistant,
 )

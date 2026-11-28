@@ -1,6 +1,5 @@
 """截图核对两个浮窗的观感（T101）。产物落在 %TEMP%\\t101_*.png。"""
 
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -28,8 +27,6 @@ def main():
     window = ShelfAssistant(settings_path=Path(temp.name) / "settings.json")
     window.geometry("1100x800+120+90")
     window.update()
-
-    steps = []
 
     def step_main():
         window.profile_var.set("商品基础数据")

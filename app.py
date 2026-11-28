@@ -49,19 +49,13 @@ TRIPLE_LABEL = "一键生成"
 TRIPLE_CODE = "Triple02_05_010304"
 # 三块任务各用哪一份路径/范围/常量。页面顺序（C32）是 ① 上架全流程、② 自定义SKU、
 # ③ 物流数据；本元组只是登记「哪几个任务」，并行执行无先后，顺序仅供参考。
+# 注意：它目前没有任何代码读取，页面结构以 _build_triple_page 为准——改顺序时
+# 两处都要改，别把它当成驱动页面的唯一来源。
 TRIPLE_TASKS = (CHAIN_LABEL, "自定义SKU", "物流数据")
 # 「一键生成」的输入框绑在这四个方案上，任一被改都要刷新本页的状态栏与缺项框。
 TRIPLE_MEMBERS = ("自定义SKU", "物流数据", "商品基础数据", "获取价格数据")
-# 本页拖放时把控件键翻译成「哪个方案的哪个字段」，之后复用单方案那条校验链。
-TRIPLE_DROP_TARGETS = {
-    "source": ("商品基础数据", "source"),
-    "req02_target": ("自定义SKU", "target"),
-    "req02_output": ("自定义SKU", "output"),
-    "req05_target": ("物流数据", "target"),
-    "req05_output": ("物流数据", "output"),
-    "price_target": ("获取价格数据", "target"),
-    "template": ("商品基础数据", "target"),
-}
+# 本页的拖放不需要翻译表：每个输入框在 _file_row 里就绑好了自己的变量、
+# 控件键与所属方案（kind / profile_label），拖入后直接复用单方案那条校验链。
 # 第④步的输入文件：一列 EAN 编码，分配后用红/黄/蓝循环填充颜色标记（不删除）。
 CHAIN_EAN_LABEL = "文件 C（EAN编码）"
 # 「文件 A」在七个方案里统一叫「初始数据」（2026-11-27 用户裁决）。它是待填充的
@@ -459,7 +453,6 @@ class FloatWindow(tk.Toplevel):
     def __init__(self, master, title, size=(720, 340), match_master_width=False):
         super().__init__(master)
         self.withdraw()
-        self._base_title = title
         self._size = size
         # 处理记录要跟主窗口同宽，常量列按各方案的内容宽度走。
         self._match_master_width = match_master_width
@@ -780,6 +773,11 @@ class ShelfAssistant(tk.Tk):
         # 自动生成的值会在换模板时跟着改名；用户手填/浏览选定后置 False，不再覆盖。
         self._output_auto = {label: False for label in PROFILE_LABELS}
         self._chain_output_auto = False
+        # 上一次按规则算出的默认值。用来判断「这一格虽然没带 auto 标记，但内容就是
+        # 默认值」——典型是上次会话生成、重启后从配置读回来的值；这种值换模板/换
+        # 目录时应当继续跟随，否则重启后又退回「输出不跟着走」。
+        self._last_default_output = {label: "" for label in PROFILE_LABELS}
+        self._last_chain_default = ""
         # 程序性写入输出框时置 True，避免被 trace 当成用户手填。
         self._setting_output = False
         self._path_memories = {}
@@ -807,6 +805,10 @@ class ShelfAssistant(tk.Tk):
             # 否则换模板后输出仍是旧名字，与 B 的扩展名对不上会被开跑前校验拦住（C37 追加）。
             self._profile_path_vars[label]["target"].trace_add(
                 "write", lambda *_args, profile_label=label: self._target_changed(profile_label)
+            )
+            # 换文件 A：输出目录跟随 A 所在文件夹（只换目录、不换模板时同样要跟）。
+            self._profile_path_vars[label]["source"].trace_add(
+                "write", lambda *_args, profile_label=label: self._source_changed(profile_label)
             )
             # 输出框被改写即视为用户手填：之后换模板不再覆盖这一格。
             self._profile_path_vars[label]["output"].trace_add(
@@ -918,6 +920,9 @@ class ShelfAssistant(tk.Tk):
             else:
                 # v2 配置但还没有店铺记忆：文件 C 走顶层单套配置。
                 self._apply_legacy_chain_ean(settings)
+                # 输出框原样读回来了（没经过默认命名规则），记住这套 A/B 的默认值，
+                # 之后换模板/换目录才认得出它是否仍是自动值。
+                self._remember_default_outputs()
             return
 
         if self._path_memories:
@@ -940,6 +945,9 @@ class ShelfAssistant(tk.Tk):
             # 旧版顶层配置只迁到它所属方案的变量里；页面仍停第一页（C28），
             # 但标记为脏，让下次保存把文件改写成 v2 结构。
             self._paths_dirty = True
+        # 这一支把配置里的输出框原样读了回来（不经过默认命名规则），所以要显式
+        # 记住「这套 A/B 对应的默认值」，之后换模板/换目录才认得出它是否仍是自动值。
+        self._remember_default_outputs()
 
     def _apply_legacy_chain_ean(self, settings):
         """读取顶层 chain_ean；非字符串（旧配置或手改坏）一律忽略。"""
@@ -2041,7 +2049,7 @@ class ShelfAssistant(tk.Tk):
             text=f"① 商品基础数据 常量列（{len(MAINLINE_CONSTANT_FIELDS)} 项，写入最终输出的基础列）",
         )
         chain_mainline_group.pack(fill="x", padx=10, pady=(8, 6))
-        self.chain_mainline_labels, self.chain_mainline_controls = self._build_constant_grid(
+        _labels, self.chain_mainline_controls = self._build_constant_grid(
             chain_mainline_group,
             tuple((key, label_text) for key, (_column, label_text) in MAINLINE_CONSTANT_FIELDS.items()),
             self._mainline_constant_vars,
@@ -2057,7 +2065,7 @@ class ShelfAssistant(tk.Tk):
             text=f"② 上传价格数据 常量列（{len(REQ04_UNIT_FIELDS)} 项，写入同一批行的单位列 {chain_req04_columns}）",
         )
         chain_req04_group.pack(fill="x", padx=10, pady=(0, 10))
-        self.chain_req04_labels, self.chain_req04_controls = self._build_constant_grid(
+        _labels, self.chain_req04_controls = self._build_constant_grid(
             chain_req04_group,
             tuple((key, label_text) for key, (_column, label_text) in REQ04_UNIT_FIELDS.items()),
             self._req04_unit_vars,
@@ -2124,7 +2132,7 @@ class ShelfAssistant(tk.Tk):
             text=f"① 商品基础数据 常量列（{len(MAINLINE_CONSTANT_FIELDS)} 项，写入最终输出的基础列）",
         )
         triple_mainline_group.pack(fill="x", padx=10, pady=(8, 6))
-        self.triple_mainline_labels, self.triple_mainline_controls = self._build_constant_grid(
+        _labels, self.triple_mainline_controls = self._build_constant_grid(
             triple_mainline_group,
             tuple((key, label_text) for key, (_column, label_text) in MAINLINE_CONSTANT_FIELDS.items()),
             self._mainline_constant_vars,
@@ -2140,7 +2148,7 @@ class ShelfAssistant(tk.Tk):
             text=f"② 上传价格数据 常量列（{len(REQ04_UNIT_FIELDS)} 项，写入同一批行的单位列 {triple_req04_columns}）",
         )
         triple_req04_group.pack(fill="x", padx=10, pady=(0, 6))
-        self.triple_req04_labels, self.triple_req04_controls = self._build_constant_grid(
+        _labels, self.triple_req04_controls = self._build_constant_grid(
             triple_req04_group,
             tuple((key, label_text) for key, (_column, label_text) in REQ04_UNIT_FIELDS.items()),
             self._req04_unit_vars,
@@ -2155,7 +2163,7 @@ class ShelfAssistant(tk.Tk):
             text=f"③ 物流数据 常量列（{len(REQ05_FIELDS)} 项，写入物流模板对应列）",
         )
         triple_req05_group.pack(fill="x", padx=10, pady=(0, 10))
-        self.triple_req05_labels, self.triple_req05_controls = self._build_constant_grid(
+        _labels, self.triple_req05_controls = self._build_constant_grid(
             triple_req05_group,
             REQ05_FIELDS,
             self._profile_req05_vars["物流数据"],
@@ -2280,7 +2288,8 @@ class ShelfAssistant(tk.Tk):
                 range_buttons.append(button)
 
         self._combo_constants_panel = ttk.LabelFrame(page, text="物流数据 常量列")
-        self._combo_constant_labels, self._combo_constant_controls = self._build_constant_grid(
+        # 第一项返回的是标签控件列表，本页没有用到（只有 controls 要参与启用/禁用）。
+        _labels, self._combo_constant_controls = self._build_constant_grid(
             self._combo_constants_panel,
             REQ05_FIELDS,
             self._profile_req05_vars["物流数据"],
@@ -2604,23 +2613,22 @@ class ShelfAssistant(tk.Tk):
         与模板同名（模板在模板目录、输出在文件 A 目录，不重叠）。
         """
         current = self.chain_final_output_var.get().strip()
-        # 用户手填/手动选定的最终输出不动；只有空值或仍属自动生成时才重算。
-        if current and not self._chain_output_auto:
+        default_now = self._chain_default_output()
+        previous_default = self._last_chain_default
+        self._last_chain_default = default_now
+        # 用户手填/手动选定的最终输出一律不动，连「清空文件 A 或 D」也不动它：手填值
+        # 与默认命名规则无关，没理由因为输入缺项被擦掉。判据同单方案页——没有 auto
+        # 标记且不等于上一次的默认值才算手填（重启后读回的自动值没有标记，靠后半句认出来）。
+        if current and not self._chain_output_auto and current != previous_default:
             return
-        source = self._profile_path_vars["商品基础数据"]["source"].get().strip()
-        template = self._profile_path_vars["商品基础数据"]["target"].get().strip()
         # 文件 A 与文件 D（上架模板）都就绪才生成默认名；否则清空，避免先选 A 时
         # 用兜底名占住输出框，导致之后选 D 时因「输出非空」不再更新成模板真名。
-        if not source or not template:
+        if not default_now:
             if current:
                 self._set_chain_output_path("", auto=False)
             return
-        source_path = Path(source)
-        # 主文件名 + 扩展名完全沿用「上架模板」（文件 D）。
-        final_name = Path(template).name
-        new_output = str(source_path.with_name(final_name))
-        if new_output != current:
-            self._set_chain_output_path(new_output, auto=True)
+        if default_now != current:
+            self._set_chain_output_path(default_now, auto=True)
 
     def _choose_chain_final_output(self):
         """「输出文件」浏览按钮：选择最终输出的保存路径（默认 .xlsx）。"""
@@ -3215,6 +3223,16 @@ class ShelfAssistant(tk.Tk):
             return
         self._set_default_output(profile_label)
 
+    def _source_changed(self, profile_label):
+        """文件 A 变化：自动生成的输出目录跟随新的 A（C37：目录取 A 所在文件夹）。
+
+        只改 A（不换模板）时，输出名不变、目录要跟着走——否则换到新批次目录
+        （如 011/1128）后，自动输出仍指向上一个批次，会把结果写进旧文件夹。
+        """
+        if self._applying_paths or self.running:
+            return
+        self._set_default_output(profile_label)
+
     def _set_output_path(self, profile_label, value, *, auto):
         """程序性写入输出框，并登记该值是否来自默认命名规则。"""
         self._setting_output = True
@@ -3233,27 +3251,48 @@ class ShelfAssistant(tk.Tk):
             self._setting_output = False
         self._chain_output_auto = auto
 
+    def _default_output_for(self, profile_label):
+        """按当前的文件 A / 文件 B 算出该方案的默认输出路径；缺任一项返回空串。"""
+        path_vars = self._profile_path_vars[profile_label]
+        source = path_vars["source"].get().strip()
+        target = path_vars["target"].get().strip()
+        if not source or not target:
+            return ""
+        # 输出默认命名 = 模板（文件 B）主文件名 + 扩展名，完全同名；目录跟随文件 A。
+        return str(Path(source).parent / Path(target).name)
+
+    def _chain_default_output(self):
+        """链页最终输出的默认路径：文件 D 的文件名 + 文件 A 的目录。"""
+        source = self._profile_path_vars["商品基础数据"]["source"].get().strip()
+        template = self._profile_path_vars["商品基础数据"]["target"].get().strip()
+        if not source or not template:
+            return ""
+        return str(Path(source).with_name(Path(template).name))
+
+    def _remember_default_outputs(self):
+        """把当前 A/B 组合对应的默认值记下来，供「这格是否仍是自动值」判断用。"""
+        for label in PROFILE_LABELS:
+            self._last_default_output[label] = self._default_output_for(label)
+        self._last_chain_default = self._chain_default_output()
+
     def _set_default_output(self, profile_label=None):
         profile_label = profile_label or self._active_profile_label
         path_vars = self._profile_path_vars[profile_label]
-        target = path_vars["target"].get().strip()
-        source = path_vars["source"].get().strip()
         current = path_vars["output"].get().strip()
-        if not target:
+        # 文件 A 或文件 B 未就绪时不生成——否则输出会落回模板目录、与模板同名同路径，
+        # 触发「输出不能覆盖文件 B」校验。等两者就绪后由 trace 重新生成。
+        default_now = self._default_output_for(profile_label)
+        previous_default = self._last_default_output.get(profile_label, "")
+        self._last_default_output[profile_label] = default_now
+        if not default_now:
             return
-        # 用户手填/手动选定的输出名一律不动；只有空值或仍属自动生成时才重算。
-        if current and not self._output_auto.get(profile_label, False):
+        # 用户手填/手动选定的输出名一律不动。判据是「既没有 auto 标记，内容也不等于
+        # 上一次的默认值」——后者覆盖了「重启后从配置读回的自动值」（它没有标记）。
+        if (current and not self._output_auto.get(profile_label, False)
+                and current != previous_default):
             return
-        # 文件 A 未选时暂不生成——否则输出会落回模板目录、与模板同名同路径，
-        # 触发「输出不能覆盖文件 B」校验。等文件 A 就绪后由 trace 重新生成。
-        if not source:
-            return
-        target_path = Path(target)
-        # 输出默认命名 = 模板（文件 B）主文件名 + 扩展名，完全同名；目录跟随文件 A。
-        # 换模板时（含扩展名相同、只是换了模板）同样按新模板名重算。
-        new_output = str(Path(source).parent / target_path.name)
-        if new_output != current:
-            self._set_output_path(profile_label, new_output, auto=True)
+        if default_now != current:
+            self._set_output_path(profile_label, default_now, auto=True)
 
     def _resolve_target_profile(self, path, current_label):
         suggested = self._profile_label_for_target(str(path))
@@ -4185,9 +4224,11 @@ class ShelfAssistant(tk.Tk):
                 proc.communicate()
             except Exception:  # pragma: no cover
                 pass
+            # 超时是「我们主动终止」的结果，不该把 TimeoutExpired 链在异常链上：
+            # 上层只处理 TimeoutError 这一种语义。
             raise TimeoutError(
                 f"处理超时（超过 {timeout // 60} 分钟），已终止该步骤。请检查 Excel 是否有未关闭的对话框。"
-            )
+            ) from None
         finally:
             with self._subprocess_lock:
                 try:
@@ -4544,7 +4585,20 @@ class ShelfAssistant(tk.Tk):
             for item in payload.get("skipped", []):
                 self._write_log("跳过：" + item, prefix=prefix)
         else:
-            self._profile_last_outputs[label] = None
+            # EAN 不足时前三个过程已经把结果写进最终输出（C35）：并行路径同样要
+            # 把「上次输出」指向它并让按钮可用，否则用户无法打开这份已保留的结果。
+            if payload.get("errorCode") == EAN_INSUFFICIENT_CODE:
+                try:
+                    preserved = Path(job["output"]).resolve()
+                except (OSError, ValueError):
+                    preserved = None
+                # 解析不出路径时不要覆盖 last_output：同批另一个任务可能已经成功，
+                # 那个产物仍应能被「打开输出位置」打开。
+                if preserved is not None:
+                    self.last_output = preserved
+                self._profile_last_outputs[label] = preserved
+            else:
+                self._profile_last_outputs[label] = None
             if payload.get("stage"):
                 self._write_log("失败阶段：" + payload["stage"], prefix=prefix)
             self._write_log(
@@ -4557,7 +4611,9 @@ class ShelfAssistant(tk.Tk):
             done = len(self._jobs) - len(remaining)
             self.summary_var.set(f"并行任务进行中：已完成 {done}/{len(self._jobs)}")
             return
-        if job["status"] == "failed":
+        # 只要这一批里有任何一个任务失败就把处理记录提到眼前。此前只看「最后完成的
+        # 那一个」的状态，先失败、后被别的任务收尾时错误会被静默掉（T130 缺陷 8）。
+        if any(state["status"] == "failed" for state in self._jobs.values()):
             self._auto_show_log()
         self._restore_idle_ui()
         self._show_parallel_summary()
@@ -4596,7 +4652,11 @@ class ShelfAssistant(tk.Tk):
                 if state["status"] == "done":
                     lines.append(f"{label}：完成，写入 {payload.get('rowsWritten', 0)} 行")
                 else:
-                    lines.append(f"{label}：失败——{(payload.get('message') or '未知原因')[:120]}")
+                    detail = (payload.get("message") or "未知原因")[:120]
+                    if payload.get("errorCode") == EAN_INSUFFICIENT_CODE:
+                        # 与单页路径同一口径（C35）：前三步的产物仍然有效。
+                        detail += "（前三个过程的输出已保留）"
+                    lines.append(f"{label}：失败——{detail}")
             message, title = "\n".join(lines), "部分任务未完成"
         if self.completion_dialog is not None and self.completion_dialog.winfo_exists():
             self.completion_dialog.destroy()

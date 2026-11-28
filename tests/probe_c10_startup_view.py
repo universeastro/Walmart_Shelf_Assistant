@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
-import tkinter as tk
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -28,7 +27,7 @@ for _s in (sys.stdout, sys.stderr):
     except (AttributeError, OSError):
         pass
 
-from app import PROFILE_KEYS, PROFILE_LABELS, ShelfAssistant  # noqa: E402
+from app import PROFILE_KEYS, ShelfAssistant  # noqa: E402
 
 RESULTS: list[tuple[str, bool, object]] = []
 

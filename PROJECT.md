@@ -32,9 +32,10 @@
 
 ## 规则
 
-1. **默认值只在「空」或「仍属自动生成」时重算**（2026-11-28 T146 修订）：输出框区分「自动生成」与「用户手填」两种来源（`_output_auto` / `_chain_output_auto`）。自动生成的值在换模板（文件 B / 文件 D）或换文件 A 目录时随之重算；用户手填、浏览选定、拖入的值一律不覆盖。文件 A 或文件 D 缺任一项时，仅清空**自动生成**的输出，手填值保留。
+1. **默认值只在「空」或「仍属自动生成」时重算**（2026-11-28 T146 修订，T148 补强）：输出框区分「自动生成」与「用户手填」两种来源（`_output_auto` / `_chain_output_auto`）。自动生成的值在换模板（文件 B / 文件 D）或换文件 A 目录时随之重算；用户手填、浏览选定、拖入的值一律不覆盖。文件 A 或文件 D 缺任一项时，仅清空**自动生成**的输出，手填值保留。
    - 修订原因：原规则「非空一律不动」导致换模板后输出仍是旧名字。扩展名不同会被开跑前校验拦住；**扩展名相同则更隐蔽——校验只比扩展名，程序会静默写到旧模板名（甚至上一批次）的文件里**，与「输出 = 模板同名」的不变量直接冲突。
-2. **触发时机**：文件 B（或文件 D）变量变化（`_target_changed` → `_set_default_output`；链页经 `_mark_paths_dirty` → `_update_chain_final_output`）、进入链页 / 一键生成页（`_show_profile_page`）、选完 A 或 B/D（`_choose_target` / `_choose_chain_path` 等）、以及 `_regenerate_default_outputs()`。
+   - **T148 补强（重启后的识别）**：`_output_auto` 这类标记只活在本次会话里。从 `settings.json` 读回的输出（无店铺记忆的旧式配置）没有标记，若只看标记就会把它当成手填，换模板时又退回「输出不跟着走」。因此再加一条判据：`_last_default_output` / `_last_chain_default` 记住「上一次按规则算出的默认值」，现值等于它即视为自动值。**两条判据是「或」的关系**，缺一条都会让某一类场景失效。
+2. **触发时机**：文件 B / 文件 D 变量变化（`_target_changed` → `_set_default_output`；链页经 `_mark_paths_dirty` → `_update_chain_final_output`）、**文件 A 变量变化**（`_source_changed` → `_set_default_output`，只换目录时输出目录要跟着走，否则新批次的选品会被写进旧批次目录）、进入链页 / 一键生成页（`_show_profile_page`）、选完 A 或 B/D（`_choose_target` / `_choose_chain_path` 等）、以及 `_regenerate_default_outputs()`。
 3. **开跑前必须拦「输出 == 输入」**：`_chain_input_files()` 列出 A / B（价格模板）/ C / D，`_chain_output_conflict()` 用 `resolve()` 做同一性判断（兼容相对路径、大小写、短路径）。冲突时的报错要**点名是哪一个输入**，不能只说「不能覆盖 A、B、C、D」。
 4. **中间产物同样要拦**：中间产物名固定取「文件 B（价格模板）」的文件名、落在文件 A 目录。A 与价格模板同目录时它会与模板 B 本身重合，第②步会把用户的价格模板写坏。链页与一键生成页的 ① 都要在开跑前拒绝。
 5. **为什么必须前置**：不拦的话，第③步才在 `Assert-WriteRegion` 失败，前两步白跑几分钟，且报错不指向真正原因。用户真实布局 `文件\01\`（A 与 D 同目录）下默认值必然触发。
@@ -44,6 +45,8 @@
 - `test_chain_rejects_output_equal_to_template_in_same_directory`：A 与 D 同目录 → 默认输出 == D → `_run_chain_mapping` 起线程前就拒绝，提示里含「文件 D（上架模板）」。
 - `test_auto_output_follows_new_template_name_and_extension`：换文件 B（同扩展名、不同扩展名各一次）后自动生成的输出名/扩展名跟随新模板，目录仍是文件 A 目录。
 - `test_manual_output_survives_template_change`：手填输出名在换模板后不变。
+- `test_auto_output_follows_source_directory`：只换文件 A（同名文件换到新批次目录）时，自动输出的**目录**跟随新 A；手填值不随目录漂移。
+- `test_restored_default_output_still_follows_after_restart`：旧式配置重启后读回的「默认值输出」仍被认作自动值，换模板时跟随。
 - `test_chain_final_output_follows_new_template` / `test_chain_final_output_survives_template_change_when_manual`：链页最终输出同样区分自动与手填。
 - `test_triple_chain_rejects_output_equal_to_template_in_same_directory`：一键生成页同一布局下 `_collect_triple_chain_job` 返回错误、不返回 job。
 - `test_chain_rejects_middle_output_equal_to_price_template`：价格模板与 A 同目录时，中间产物撞模板 B 同样被拒绝。

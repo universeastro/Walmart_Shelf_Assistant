@@ -84,7 +84,8 @@ def extend_source(excel, source: Path, destination: Path, sheet_names, rows: int
 
             #   ③ SKU 后缀必须**只按下标**生成、且不掺入原值：上传价格数据 的两张源表
             #      有效行数不同，若用「原值+下标」两张表在第 i 行就对不上，按 SKU 的连接会断。
-            def cycle(i: int) -> list:
+            # block 绑成默认参数：这是本轮的数据块，不该被下一轮循环覆盖（B023）。
+            def cycle(i: int, block=block) -> list:
                 row = list(block[i % len(block)])
                 row[0] = f"SEED{i:05d}"
                 return row

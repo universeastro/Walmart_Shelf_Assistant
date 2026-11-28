@@ -97,6 +97,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/probe_ean_colors.ps1
 **改动 `excel_mapper.ps1` 的映射表后，必须同步更新脚本里的 `$Pairs`**，
 否则会拿旧契约校验新实现，得出假阳性。
 
+## 静态检查（改完代码先跑这一条，比读代码快）
+
+仓库根有 `pyproject.toml` 的 `[tool.ruff]` 段，规则只选了能发现**真实缺陷**的
+`F`（未定义名 / 未用导入与变量 / 重复键）、`B`（闭包捕获循环变量、可变默认参数
+等陷阱）、`E9`（语法与运行时错误）。纯风格规则刻意不启用，避免大批等价改写淹没
+信号。`target-version = "py38"`：产品要在 Win7 的 Python 3.8.10 上跑，`zip(strict=)`
+这类 3.10 才有的建议不该出现在报告里。
+
+```bash
+py -3.14 -m pip install ruff          # 只需一次
+py -3.14 -m ruff check                # 全库
+py -3.14 -m ruff check app.py         # 只看产品代码
+```
+
+PowerShell 侧不用装 PSScriptAnalyzer 也能查三类问题（`Parser::ParseFile` 的 AST），
+仓库里已固化成 `tests/ps_static_check.ps1`（退出码 0 = 干净，1 = 有问题，2 = 解析失败）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/ps_static_check.ps1 `
+  -Path excel_mapper.ps1,excel_ean.ps1
+```
+
+它查：定义了但从未调用的函数、赋值后从未读取的变量、**读取了却全文件从未赋值**的
+变量（拼写笔误的典型症状，如 `$targeWb`）。第三个最有价值——PS 5.1 对未定义变量
+默认取 `$null`，不会报错，只会让 `SaveAs($null)` 之类的调用静默走偏。
+
 ## 两个已知的误报陷阱
 
 **不要把条件格式规则数变少当成 bug。**
@@ -226,10 +252,12 @@ Req05 在写完数据、进入保存段之前 `Close` 掉那份模板（`Apply-R
 
 - 程序写输出框一律走 `_set_output_path()` / `_set_chain_output_path()`：它们会置 `_setting_output` 屏蔽 trace，再登记来源。
 - **别再用 `var.set()` 直接写输出框**——那样会被当成用户手填，之后换模板就不再跟随。
-- `_set_default_output()` 只在「空」或「自动生成」时重算；手填值直接 return。
-- 换文件 B 由 `_target_changed` 触发（挂在 target 变量的 trace 上，键入/浏览/拖放都覆盖）。
+- `_set_default_output()` 只在「空」、「自动生成」、或「现值恰好等于上一次算出的默认值」时重算；手填值直接 return。
+- 换文件 B 由 `_target_changed` 触发，**换文件 A 由 `_source_changed` 触发**（都挂在变量 trace 上，键入/浏览/拖放都覆盖）。只换 A 不换模板时，输出名不变、**目录要跟着 A 走**。
+- 手填值的判据是「两个条件同时不成立」：`_output_auto` 为假 **且** 现值 ≠ `_last_default_output[label]`。第二个条件专治「重启后从 settings 读回的自动值」——它没有标记，但内容就是默认值（`_load_paths` 的旧式配置分支会调 `_remember_default_outputs()` 把它记住）。
+- 链页同理，但**手填保护要放在「缺 A/D 就清空」之前**：手填值与默认规则无关，输入缺项时也不该被擦掉（`tests/test_chain_flow.py::test_chain_final_output_survives_template_change_when_manual` 锁这条；改动时最容易在这里翻车）。
 
-把判断写成「输出框非空就不动」会退化成「换模板后输出仍是旧名字」：扩展名不同时被开跑前校验拦住，**扩展名相同时更糟——校验只比扩展名，程序会静默写到旧模板名（甚至上一批次）的文件里**。`tests/test_ui_layout.py::test_auto_output_follows_new_template_name_and_extension` 与 `tests/test_chain_flow.py::test_chain_final_output_follows_new_template` 锁这两个方向。
+把判断写成「输出框非空就不动」会退化成「换模板后输出仍是旧名字」：扩展名不同时被开跑前校验拦住，**扩展名相同时更糟——校验只比扩展名，程序会静默写到旧模板名（甚至上一批次）的文件里**。`tests/test_ui_layout.py::test_auto_output_follows_new_template_name_and_extension`、`test_auto_output_follows_source_directory`、`test_restored_default_output_still_follows_after_restart` 与 `tests/test_chain_flow.py::test_chain_final_output_follows_new_template` 锁这几个方向。
 
 ## 另一个必须避开的坑：逗号比减号结合得更紧
 

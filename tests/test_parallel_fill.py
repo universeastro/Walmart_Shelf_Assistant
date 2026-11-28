@@ -22,7 +22,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import CHAIN_LABEL, COMBO_CODE, COMBO_LABEL, PROFILE_ORDER, ShelfAssistant  # noqa: E402
+from app import (  # noqa: E402
+    CHAIN_LABEL,
+    COMBO_CODE,
+    COMBO_LABEL,
+    EAN_INSUFFICIENT_CODE,
+    PROFILE_ORDER,
+    ShelfAssistant,
+)
 
 SKU_LABEL = "自定义SKU"
 SHIP_LABEL = "物流数据"
@@ -363,6 +370,55 @@ class ComboFillTests(unittest.TestCase):
         self.assertEqual(self.window._profile_last_outputs[SKU_LABEL], out2.resolve())
         self.assertIsNone(self.window._profile_last_outputs[SHIP_LABEL])
         dialog.assert_called_once()
+
+    def test_any_failure_opens_log_even_when_last_task_succeeds(self):
+        """先失败、后被另一任务成功收尾时，错误不能被静默掉（T130 缺陷 8）。
+
+        结算只在「最后一个任务结束」时做，而旧代码用 `job["status"] == "failed"`
+        判断是否把处理记录提到眼前——那个 `job` 正是最后完成的那一个。于是
+        「① 失败、② 成功」这种最常见的部分失败，用户看不到任何错误。
+        """
+        self._fill_paths()
+        self._open_combo_page()
+        with patch("app.threading.Thread"), patch.object(self.window.progress, "start"), patch.object(
+            self.window.progress, "stop"
+        ), patch("app.CompletionDialog"), patch.object(self.window, "_auto_show_log") as auto_show:
+            self.window.run_mapping()
+            self.window._finish_parallel(SHIP_LABEL, {"success": False, "message": "模拟失败"}, 1)
+            auto_show.assert_not_called()  # 还有任务在跑，尚未结算
+            self.window._finish_parallel(
+                SKU_LABEL,
+                {"success": True, "output": str(self.window._jobs[SKU_LABEL]["output"]),
+                 "rowsRead": 3, "rowsWritten": 3},
+                0,
+            )
+        auto_show.assert_called_once()
+
+    def test_ean_shortage_in_parallel_keeps_the_preserved_output(self):
+        """C35：EAN 不足时前三个过程的结果已写入最终输出，并行路径也要能打开它。
+
+        单页链任务（`_finish_chain`）一直有这条处理，并行路径此前只把
+        `_profile_last_outputs` 清空，用户手里有可用的输出却打不开。
+        """
+        self._fill_paths()
+        self._open_combo_page()
+        with patch("app.threading.Thread"), patch.object(self.window.progress, "start"), patch.object(
+            self.window.progress, "stop"
+        ), patch("app.CompletionDialog"):
+            self.window.run_mapping()
+            preserved = self.window._jobs[SKU_LABEL]["output"]
+            self.window._finish_parallel(
+                SKU_LABEL,
+                {"success": False, "errorCode": EAN_INSUFFICIENT_CODE, "message": "EAN 不足"},
+                1,
+            )
+            self.window._finish_parallel(
+                SHIP_LABEL,
+                {"success": True, "output": str(self.window._jobs[SHIP_LABEL]["output"]),
+                 "rowsRead": 1, "rowsWritten": 1},
+                0,
+            )
+        self.assertEqual(self.window._profile_last_outputs[SKU_LABEL], Path(preserved).resolve())
 
     def test_both_success_reports_combined_summary(self):
         self._fill_paths()

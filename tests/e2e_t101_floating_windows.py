@@ -7,7 +7,6 @@
 import sys
 import tempfile
 import time
-import tkinter as tk
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent

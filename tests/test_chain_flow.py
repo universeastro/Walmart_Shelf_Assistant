@@ -431,7 +431,6 @@ class ChainFlowTests(unittest.TestCase):
         step3 = {"name": "③", "profile": "Req04", "write_start_row": None}
         payload3 = {"success": True, "writeStartRow": 7}
 
-        results = []
         captured_steps = []
 
         def fake_step(step):

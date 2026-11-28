@@ -96,7 +96,9 @@ def main() -> int:
     check("从 excel_mapper.ps1 解析出 22 条常量定义（实现原表）",
           len(definitions) == 22, len(definitions))
 
-    drift = [{"契约": c, "实现": (d["requested"], d["leaf"])}
+    # 注意：这条列表推导只有在**真的发现漂移**时才会求值。原先写成 {"契约": c, ...}
+    # 引用了一个不存在的名字，一旦契约与实现不一致就抛 NameError，反而报不出漂移表。
+    drift = [{"契约": (c_letter, c_leaf), "实现": (d["requested"], d["leaf"])}
              for (c_letter, c_leaf), d in zip(contract, definitions)
              if c_letter != d["requested"] or c_leaf.lower() != d["leaf"].lower()]
     check("契约字母表与实现字母表**逐条一致**（含顺序与叶子名）", not drift, drift)

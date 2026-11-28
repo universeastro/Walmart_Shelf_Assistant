@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 import sys
 import tempfile
-import tkinter as tk
 import types
 from pathlib import Path
 
@@ -23,7 +22,7 @@ for _s in (sys.stdout, sys.stderr):
     except (AttributeError, OSError):
         pass
 
-from app import PALETTE, PROFILE_LABELS, SPACING, TYPO, ShelfAssistant  # noqa: E402
+from app import PALETTE, SPACING, TYPO, ShelfAssistant  # noqa: E402
 
 RESULTS: list[tuple[str, bool, object]] = []
 
@@ -168,16 +167,7 @@ def main() -> int:
     check("A6 上传价格数据 四项标签均有悬停提示", r4_tips == 4, r4_tips)
     check("A6 物流数据 三项无提示（无 Excel 列语义）", r5_tips == 0, r5_tips)
     check("A6 提示总数 = 22 + 4 = 26", ml_tips + r4_tips == 26, ml_tips + r4_tips)
-    # 提示文本应含中文与 Excel 列字母
-    first_tip = None
-    for lb in w.mainline_constant_labels:
-        if lb.bind("<Enter>"):
-            first_tip = lb
-            break
-    sample = ""
-    if first_tip is not None:
-        txt = getattr(w, "_field_tip_texts", None)
-        sample = (txt or {}).get("brandName", "") if isinstance(txt, dict) else ""
+    # 提示框按需创建、用完即回收（含中文与 Excel 列字母的示例文案）
     ev = types.SimpleNamespace(x_root=100, y_root=100)
     w._show_field_tip(ev, "示例：中文说明 / 列 E / 留空则不写")
     shown = w._field_tip is not None and w._field_tip.winfo_exists()
