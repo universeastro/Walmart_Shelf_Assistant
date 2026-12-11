@@ -28,6 +28,15 @@
 本批之后清掉）；`excel_mapper.ps1` 直调 `rowsWritten=1 / mappings=12` 且结束后
 `EXCEL.EXE`=0；`verify_mapping` match=12 mismatch=0；`verify_ean` PASSED。
 
+**打包安装**（用户指令「打包并覆盖安装到桌面」）：先用 `CloseMainWindow()` 让运行中的
+PID 14392 优雅退出（配置落盘），再 `build.ps1`（20 s）→ `install.ps1`。
+- exe `2,782,130 B` / 14:35:11 / SHA256 `0B184B0B…3A1D`；dist 与安装目录一致
+- 安装 34 文件 / 27.9 MB → `%LOCALAPPDATA%\Programs\WalmartShelfAssistant`
+- 桌面快捷方式 14:35:23 重建，指向安装目录 exe（lnk 二进制解析核对）
+- 冒烟：启动 42.0 MB、标题「沃尔玛上架助手」、`CloseMainWindow` 后 exit code 0、
+  残留助手进程 0、残留 `EXCEL.EXE` 0
+- 提交：`<commit>`（TASKS.md 打包记录）
+
 ## 上一工作：T159 输出默认名一律带「_已填充」（C43）+ 打包安装归档（2026-12-11）
 
 **用户指令**：「建议的修法是派生值撞上输入文件时自动改名为 <模板名>_已填充.xlsx…按建议
