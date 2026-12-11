@@ -1,6 +1,33 @@
 # 任务清单
 
-## 当前工作：T156 重新打包 Win7/Win10 并覆盖安装（2026-11-30）
+## 当前工作：T157 打包最新版、覆盖安装并推送 GitHub（2026-12-11）
+
+**用户指令**：「进行最新版打包并桌面安装覆盖。进行存档并递送至github。」
+
+**前置**：安装版进程 PID 33984 在运行，直接覆盖会因 exe 占用失败。先发 `WM_CLOSE`
+（不是 `Stop-Process`，让它走 `destroy()` 把内存里的路径写回 `settings.json`），
+确认「closed cleanly」后才开始构建。
+
+**构建**：`build.ps1` exit 0，Python 3.14.7 + PyInstaller 6.22.2。
+`dist\WalmartShelfAssistant\WalmartShelfAssistant.exe` `2,778,867 B` / 12:17:24，
+整目录 27.9 MB。`_internal\excel_mapper.ps1`、`excel_ean.ps1` 与仓库源文件
+SHA256 逐一相同（`5501BD85…`、`C83C8AB8…`），图标 `_internal\assets\app_icon.ico` 在位。
+
+**安装**：`install.ps1` exit 0，覆盖 `%LOCALAPPDATA%\Programs\WalmartShelfAssistant`
+（34 文件 / 27.9 MB），exe SHA256 `528E9E0F…3012B0`；桌面快捷方式
+`D:\Users\xmzj\Desktop\沃尔玛上架助手.lnk` 于 12:17:37 重建，指向安装目录 exe。
+沙箱拦截 `WScript.Shell` COM，快捷方式改用 `.lnk` 二进制解析核对目标路径。
+
+**冒烟**：从安装路径启动，主窗口标题「沃尔玛上架助手」正常出现，工作集 41.6 MB，
+`CloseMainWindow()` 后进程干净退出。
+
+**存档与递送**：两个提交
+`672e57b`（C42 输出路径重构 + C41 按列格式 + EAN 写入保护 + 3 处缺陷修复）、
+`19c7a68`（两轮质量审查报告）。`origin`（Walmart_Shelf_Assistant）与
+`operations`（Walmart_Operations_Automated_Tabulation）的 `main` 均已快进到
+`19c7a68`，工作区干净。
+
+## 上一工作：T156 重新打包 Win7/Win10 并覆盖安装（2026-11-30）
 
 **用户指令**：「分别打包 window7 和 window10 两个版本的 APP 压缩包，并存放在 D:\沃尔玛上架助手APP打包。进行桌面更新安装。」
 
