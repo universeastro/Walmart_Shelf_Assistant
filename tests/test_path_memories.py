@@ -52,29 +52,29 @@ class PathMemoryTests(unittest.TestCase):
             if profile in PROFILE_LABELS.values()
         }
 
-    def test_manual_output_survives_switching_path_memories(self):
-        """手填的输出名不能因为切换路径记忆而丢掉（C40）。
+    def test_output_always_follows_inputs_across_memories_and_restart(self):
+        """C42：输出一律由 A/B 派生，不记忆手填值；切店铺/重启都重新跟随。
 
-        自动生成的输出名相反：它由「模板名 + 文件 A 目录」当场算出，各店铺模板
-        不同，绝不能跨记忆搬——搬过去就会写进别的店铺的文件。
+        旧行为（C40）把「手填输出」存进店铺记忆并在切回/重启时恢复，导致 A 已换
+        到新目录、输出仍指向上一个批次。用户裁决改为一律跟随。
         """
         w = self.window
         self.fill("first")
-        manual = str(Path(self.temp.name) / "手填-1128批次.xlsx")
-        w.output_var.set(manual)
+        derived = w.output_var.get()
+        self.assertTrue(derived.endswith("-Mainline-target.xlsx"), derived)
+
+        # 临时改一个输出名：只影响当前这一次，切记忆后必须按该记忆的 A/B 重算。
+        w.output_var.set(str(Path(self.temp.name) / "临时输出.xlsx"))
         w.update()
-        self.assertFalse(w._output_auto["商品基础数据"], "手填后应标记为非自动值")
 
         self.assertTrue(w._add_path_memory("second", blank=True))
-        self.assertNotEqual(w.output_var.get(), manual, "切到空白记忆后不应沿用上一家的输出名")
+        self.assertEqual(w.output_var.get(), "", "空白记忆没有 A/B，输出应为空")
         self.assertTrue(w._switch_path_memory("默认路径"))
-        self.assertEqual(w.output_var.get(), manual, "切回原记忆应恢复手填的输出名")
-        self.assertFalse(w._output_auto["商品基础数据"])
+        self.assertEqual(w.output_var.get(), derived, "切回原记忆应按 A/B 重算，不恢复临时值")
 
         w.destroy()
         restored = self.open_app()
-        self.assertEqual(restored.output_var.get(), manual, "重启后仍应恢复手填的输出名")
-        self.assertFalse(restored._output_auto["商品基础数据"])
+        self.assertEqual(restored.output_var.get(), derived, "重启后同样按 A/B 重算")
 
     def test_auto_output_inside_memory_still_follows_template_change(self):
         """自动值不能被记忆固化成手填值——换模板后仍要跟着改名。"""
@@ -139,6 +139,29 @@ class PathMemoryTests(unittest.TestCase):
         w.destroy()
         restored = self.open_app()
         self.assertEqual(self._memory_inputs(restored), original)
+
+    def test_rename_to_case_only_variant_is_accepted(self):
+        """只改大小写的重命名不能被判成「与自己重复」。
+
+        Windows 的文件名习惯大小写不敏感，`ShopA` → `shopa` 是合法改名。此前校验
+        把当前这一条也算进重复集合，直接弹「名称无效」，改名被无理由拒绝。
+        """
+        w = self.window
+        self.assertTrue(w._add_path_memory("ShopA"))
+        with patch("app.MessageDialog.showwarning") as warning:
+            self.assertTrue(w._rename_path_memory("shopa"))
+            warning.assert_not_called()
+        self.assertEqual(list(w._path_memories), ["默认路径", "shopa"])
+        self.assertEqual(w._active_path_memory, "shopa")
+
+    def test_rename_to_another_existing_memory_is_still_rejected(self):
+        """排除自身不等于放宽重复校验：撞到别的记忆仍然要拦。"""
+        w = self.window
+        self.assertTrue(w._add_path_memory("第二批"))
+        with patch("app.MessageDialog.showwarning") as warning:
+            self.assertFalse(w._rename_path_memory("默认路径"))
+            warning.assert_called_once()
+        self.assertEqual(list(w._path_memories), ["默认路径", "第二批"])
 
     def test_delete_last_clears_paths_without_deleting_files(self):
         w = self.window

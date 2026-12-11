@@ -104,6 +104,57 @@ class ChainFlowTests(unittest.TestCase):
         expected = {"source", "target", "ean", "price_target", "final_output"}
         self.assertEqual(set(self.window._chain_entries), expected)
 
+    def test_chain_blank_paths_report_missing_not_folder(self):
+        """空白路径必须报「未填写」：`Path("")` 是当前目录，不能误报成文件夹。"""
+        self._open_chain_page()
+        self.window._profile_path_vars[MAINLINE_LABEL]["source"].set("")
+        self.window._profile_path_vars[MAINLINE_LABEL]["target"].set("")
+        self.window._profile_path_vars[REQ03_LABEL]["target"].set("")
+        self.window.chain_ean_var.set("")
+        self.window.chain_final_output_var.set("")
+        self.window.update()
+        with patch("app.MessageDialog.showwarning") as warning, \
+                patch("app.threading.Thread") as thread:
+            self.window._run_chain_mapping()
+        warning.assert_called_once()
+        thread.assert_not_called()
+        detail = warning.call_args.args[1]
+        self.assertIn("未填写路径", detail)
+        self.assertNotIn("该路径是文件夹", detail)
+
+    def test_chain_bare_output_name_gets_template_suffix(self):
+        """手填的输出名不带扩展名时，开跑前补上文件 D 的扩展名。
+
+        第④步按「路径存在」打开输出文件；不补会在前三步跑完后才报
+        「输出文件不存在」。
+        """
+        self._open_chain_page()
+        self._fill_chain_paths()
+        bare = Path(self.temp.name) / "结果"
+        self.window.chain_final_output_var.set(str(bare))
+        self.window.update()
+        try:
+            with patch("app.MessageDialog.showwarning") as warning, \
+                    patch("app.threading.Thread") as thread:
+                self.window._run_chain_mapping()
+            warning.assert_not_called()
+            thread.assert_called_once()
+            self.assertEqual(self.window.chain_final_output_var.get(), str(bare) + ".xlsx")
+        finally:
+            self.window._restore_idle_ui()
+
+    def test_chain_rejects_output_extension_not_matching_template(self):
+        """输出扩展名必须跟随文件 D：否则第③步才失败，前两步白跑。"""
+        self._open_chain_page()
+        self._fill_chain_paths()
+        self.window.chain_final_output_var.set(str(Path(self.temp.name) / "结果.csv"))
+        with patch("app.MessageDialog.showwarning") as warning, \
+                patch("app.threading.Thread") as thread:
+            self.window._run_chain_mapping()
+        thread.assert_not_called()
+        detail = warning.call_args.args[1]
+        self.assertIn("扩展名必须与文件 D", detail)
+
     def test_chain_rows_run_in_alphabetical_order(self):
         """五行从上到下必须是 A→B（价格）→C→D（上架模板）→输出文件。"""
         self._open_chain_page()
@@ -385,7 +436,8 @@ class ChainFlowTests(unittest.TestCase):
             str(paths["a"].with_name("QiDianSi物流模板.xlsx")),
         )
 
-    def test_chain_final_output_survives_template_change_when_manual(self):
+    def test_chain_final_output_follows_source_even_when_manual(self):
+        """换 D 只让派生值改名（手填值保留）；换 A 时强制跟随（C42）。"""
         self._open_chain_page()
         paths = self._fill_chain_paths()
         manual = paths["a"].with_name("我指定的最终输出.xlsx")
@@ -395,11 +447,18 @@ class ChainFlowTests(unittest.TestCase):
         new_template.touch()
         self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(new_template))
         self.window._update_chain_final_output()
-        # 手填值不被覆盖；清空文件 A 也不应清掉它。
-        self.assertEqual(self.window.chain_final_output_var.get(), str(manual))
-        self.window._profile_path_vars[MAINLINE_LABEL]["source"].set("")
-        self.window._update_chain_final_output()
-        self.assertEqual(self.window.chain_final_output_var.get(), str(manual))
+        self.assertEqual(self.window.chain_final_output_var.get(), str(manual), "换 D 不应冲掉手填值")
+
+        # 换 A：强制重算为「新 A 目录 + 文件 D 文件名」。
+        new_a = Path(self.temp.name) / "012" / "选品.xls"
+        new_a.parent.mkdir(parents=True, exist_ok=True)
+        new_a.touch()
+        self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(new_a))
+        self.window._update_chain_final_output(force=True)
+        self.assertEqual(
+            self.window.chain_final_output_var.get(),
+            str(new_a.parent / "另一个上架模板.xlsx"),
+        )
 
     def test_chain_step_command_builds_write_start_and_constants(self):
         step = {

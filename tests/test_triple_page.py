@@ -46,13 +46,15 @@ class TriplePageTests(unittest.TestCase):
 
     def _fill_all(self):
         a = self._touch("选品.xls")
-        sku_target = self._touch("自定义SKU模板.xlsx")
-        ship_target = self._touch("物流模板.xlsx")
         ean = self._touch("WAL_EAN.xlsx")
-        # 文件 B（价格模板）与文件 D（上架模板）放在独立「模板」子目录，与文件 A 目录分开，
-        # 使中间产物/输出「与模板同名」落在文件 A 目录时不会与模板撞名（触发覆盖校验）。
+        # 模板与 A 分目录（与真实布局一致）。C42 起输出一律 = 「A 目录 + 模板名」，
+        # 若模板与 A 同目录，输出就会等于模板本身，被「不能覆盖文件 B」拦住。
         tpl_dir = Path(self.temp.name) / "模板"
         tpl_dir.mkdir(parents=True, exist_ok=True)
+        sku_target = tpl_dir / "自定义SKU模板.xlsx"
+        sku_target.touch()
+        ship_target = tpl_dir / "物流模板.xlsx"
+        ship_target.touch()
         price_target = tpl_dir / "XPY沃尔玛价格计算.xls"
         price_target.touch()
         template = tpl_dir / "上架模板.xlsx"
@@ -123,14 +125,45 @@ class TriplePageTests(unittest.TestCase):
         self.assertEqual([s["name"] for s in job["steps"]],
                          ["① 商品基础数据", "② 获取价格数据", "③ 上传价格数据", "④ EAN 编码分配"])
 
+    def test_triple_chain_blank_paths_report_missing_not_folder(self):
+        """空白路径报「未填写」，且前缀是①（上架全流程），不是③（物流数据）。"""
+        self.window._show_profile_page(TRIPLE_LABEL)
+        self.window.chain_final_output_var.set("")
+        for variable in self.window._triple_path_variables().values():
+            variable.set("")
+        self.window.update()
+        job, errors = self.window._collect_triple_chain_job()
+        self.assertIsNone(job)
+        self.assertTrue(errors)
+        self.assertTrue(any("未填写路径" in e for e in errors), errors)
+        self.assertFalse(any("该路径是文件夹" in e for e in errors), errors)
+        self.assertTrue(all(e.startswith("① ") for e in errors), errors)
+
+    def test_triple_chain_bare_output_name_gets_template_suffix(self):
+        """裸文件名开跑前补上文件 D 的扩展名，第④步才找得到输出文件。"""
+        self._fill_all()
+        bare = Path(self.temp.name) / "结果"
+        self.window.chain_final_output_var.set(str(bare))
+        job, errors = self.window._collect_triple_chain_job()
+        self.assertFalse(errors, errors)
+        self.assertEqual(Path(job["final_output"]).suffix, ".xlsx")
+        self.assertEqual(self.window.chain_final_output_var.get(), str(bare) + ".xlsx")
+
+    def test_triple_chain_rejects_output_extension_not_matching_template(self):
+        self._fill_all()
+        self.window.chain_final_output_var.set(str(Path(self.temp.name) / "结果.csv"))
+        job, errors = self.window._collect_triple_chain_job()
+        self.assertIsNone(job)
+        self.assertTrue(any("扩展名必须与文件 D" in e for e in errors), errors)
+
     def test_triple_cross_check_rejects_shared_output(self):
         self._fill_all()
-        # 让 ① 与 ② 的输出指向同一个文件。
+        # 开跑前会先同步 A（同步会按 A/B 重算 ②③ 的输出，C42），所以先把 A 拉齐，
+        # 再把 ③ 的输出改成与 ② 相同；之后没有 A/B 变化，不会被重算。
+        self.window._sync_triple_shared_source()
         self.window._profile_path_vars[SHIP_LABEL]["output"].set(
             self.window._profile_path_vars[SKU_LABEL]["output"].get()
         )
-        # 开跑前会先同步 A 再收集：这里照 _run_triple_mapping 的顺序做。
-        self.window._sync_triple_shared_source()
         job02, e02 = self.window._collect_parallel_job(SKU_LABEL)
         job05, e05 = self.window._collect_parallel_job(SHIP_LABEL)
         chain, echain = self.window._collect_triple_chain_job()

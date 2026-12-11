@@ -1,5 +1,43 @@
 > 当前界面方案名（2026-11-27，C19 改名与排序，C31 新增「一键生成」排第一）：**一键生成**（Triple02_05_010304）→ **上架全流程**（Chain01_03_04）→ **自定义SKU/物流数据**（Combo02_05）→ **商品基础数据**（Mainline）→ **获取价格数据**（Req03）→ **上传价格数据**（Req04）→ **自定义SKU**（Req02）→ **物流数据**（Req05）。上一版名称（2026-09-21：上架选品信息 / 自定义SKU / 代入价格计算 / 上架价格信息 / 填充物流信息，合并项「自定义SKU + 填充物流信息」）仅作为历史记录保留。下文历史记录及需求原文中的旧称不再改写，英文 profile、配置键与映射契约不变；当前操作说明见 README.md。
 
+# 上传价格数据列格式契约（C41）：每列沿用模板同列格式，禁止串列（2026-11-28 用户确认）
+
+**C41 用户裁决**：上传价格数据写出的数值列，**每一列的数字格式必须与模板里该列数据首行（第 7 行）一致**；K（Shipping Weight）、J（Selling Price）、CR（MSRP）在模板里是「常规」，不得被改成尺寸列的两位小数。写入的**值保持数值类型与原精度**（如 `10.236220472440944`），只由单元格格式决定显示为 `10.24`。
+
+## 根因
+
+旧实现只取一列的格式当“通用格式”：
+
+```powershell
+$req04FormatMapping = @($resolvedMappings | Where-Object { $_.Definition.Key -eq 'Length' })[0]
+$req04FormatCell = $targetWs.Cells.Item($targetInfo.DataStart, $req04FormatMapping.Target.Column)
+$req04NumberFormatLocal = [string]$req04FormatCell.NumberFormatLocal
+$range.NumberFormatLocal = $req04NumberFormatLocal     # 套到全部七列
+```
+
+模板里 AN/AP/AT/AR 是 `0.00_);[红色](0.00)`、K/J/CR 是 `G/通用格式` 时，K/J/CR 被强行改成两位小数，与模板既有数据行不一致；换一份四列格式各不相同的模板还会互相串格式。
+
+## 规则
+
+1. **按列读取、按列写回**：对每个映射列读 `Cells.Item(DataStart, 该列)` 的 `NumberFormatLocal`，只写回自己那一列；读不到就保持模板原样，不阻断写入。
+2. **不改值**：仍是 `Value2` 写入的数值，精度不截断；用户要的「数值类型」指这一点。
+3. **模板要求（全店铺统一，2026-11-28 用户追加确认）**：格式由模板提供，程序不猜。**四个店铺记忆共用的三个模板文件**，`Product Content And Site Exp` 的第 7–16 行 AN/AP/AR/AT 一律为 `0.00_);[红色](0.00)`：
+
+   | 模板文件 | 处理方式 |
+   |---|---|
+   | `QiDianSi商品上架模板_格式版.xlsx` | 由原模板复制生成（原模板四列是「常规」），`UsedRange` 仍为 16 行 |
+   | `cuihuLUKA8商品上架模板.xlsx` | 模板本身四列已是目标格式，**未改动** |
+   | `binjieZI商品上架模板_格式版.xlsx` | 由原模板复制生成（原模板四列是「常规」）；`binjieZI` 与 `inLunW` 两个记忆共用 |
+
+   `settings.json` 的 `profiles.Mainline/Req04` 与 `path_memories.<店铺>.Mainline/Req04` 全部指向上述文件（`Mainline` 虽不写这七列，也一并指向，保证同一店铺只有一份模板）。改动前备份：`settings.json.bak_20261128_1939`（QiDianSi）、`settings.json.bak_20261128_1954`（binjieZI/inLunW）。
+
+## 验收
+
+- `tests/verify_req04.ps1` 的格式断言改为「与模板**同列**第 7 行一致」；用旧映射器跑该脚本在 `J10` 失败（`J10 未使用模板同列数值格式（J7）`），新代码 exit 0。
+- `tests/verify_req04_constants.ps1` exit 0；unittest 177/177、`verify_ui_integration` + `verify_path_settings` 17/17、ruff 通过。
+- 真机用格式版模板跑 921 行：AN `10.24`、AP `1.18`、AT `7.87`、AR `0.26`，K/J/CR 保持常规，底层值仍为 `10.236220472440944`。
+- **全店铺核对（2026-11-28 追加）**：三份模板逐列查 r7/r10/r16 四列格式均为 `0.00_);[红色](0.00)`；三个店铺用各自真实素材实跑 Req04 — QiDianSi 921 行、cuihuLUKA8 2007 行、binjieZI 1386 行，四列显示均为两位小数，K/J/CR 保持常规。`inLunW` 与 `binjieZI` 共用同一模板与同一源文件，未重复跑。
+
 # EAN 填充颜色契约（C36）：红黄蓝循环填充替代删除（2026-11-27 用户确认）
 
 **C36 用户裁决**：EAN 文件 C 里的数据映射完成后，不再删除，改为**主题颜色填充**：① 只填充 EAN 那一列的单元格底色；② 颜色为标准红 `#FF0000`、黄 `#FFFF00`、蓝 `#0000FF`，按红→黄→蓝顺序循环；③ 同一批数据用同一种颜色；④ 相邻两批不能同色；⑤ 已填色的行视为历史已用，下一批从第一个未填色行开始取、跳过已填色行。

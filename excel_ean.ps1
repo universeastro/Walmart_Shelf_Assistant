@@ -448,6 +448,16 @@ try {
 
         $stage = '写入 Product ID'
         $endRow = $StartRow + $RowCount - 1
+        # 与映射器的 Assert-WriteRegion 同一原则：目标区间含公式或合并单元格时不写。
+        # 上面的「已有值」检查只认非空文本，公式求值为空会漏过，随后就被本步覆盖，
+        # 模板结构会静默丢失。
+        $guardRange = $null
+        try {
+            $guardRange = $targetWs.Range("${productLetter}${StartRow}:${productLetter}${endRow}")
+            if ($guardRange.HasFormula -ne $false -or $guardRange.MergeCells -ne $false) {
+                throw "输出区域 ${productLetter}${StartRow}:${productLetter}${endRow} 含公式或合并单元格，为保护模板已停止写入。"
+            }
+        } finally { Release-Com $guardRange }
         $writeRange = $null
         try {
             if ($RowCount -eq 1) {
@@ -506,16 +516,13 @@ catch {
         # 不重新打开工作簿 —— 换新实例反而读不到已保存版本之外的状态。
         try {
             $stage = '恢复文件 C'
-            $clearRange = $null
-            try {
-                foreach ($row in $filledRows) {
-                    $cell = $null
-                    try {
-                        $cell = $eanWs.Cells.Item($row, $eanColumn)
-                        $cell.Interior.ColorIndex = $XL_NONE
-                    } finally { Release-Com $cell }
-                }
-            } finally { Release-Com $clearRange }
+            foreach ($row in $filledRows) {
+                $cell = $null
+                try {
+                    $cell = $eanWs.Cells.Item($row, $eanColumn)
+                    $cell.Interior.ColorIndex = $XL_NONE
+                } finally { Release-Com $cell }
+            }
             $eanWb.Save()
             $result.rollback = 'restored'
             $result.eanUsed = 0

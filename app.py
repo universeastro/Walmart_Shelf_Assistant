@@ -769,17 +769,19 @@ class ShelfAssistant(tk.Tk):
         # 装载配置/切换路径记忆期间置 True：那段时间写入的变量是"批量还原"，
         # 不能触发「一键生成」的共用 A 同步，否则会把另外两个方案的 A 改掉。
         self._applying_paths = False
-        # 输出框当前值是否仍由「模板同名 + 文件 A 目录」规则自动生成（C37 追加）。
-        # 自动生成的值会在换模板时跟着改名；用户手填/浏览选定后置 False，不再覆盖。
-        self._output_auto = {label: False for label in PROFILE_LABELS}
-        self._chain_output_auto = False
-        # 上一次按规则算出的默认值。用来判断「这一格虽然没带 auto 标记，但内容就是
-        # 默认值」——典型是上次会话生成、重启后从配置读回来的值；这种值换模板/换
-        # 目录时应当继续跟随，否则重启后又退回「输出不跟着走」。
+        # 输出框默认由「文件 A 目录 + 文件 B 文件名」派生。
+        # C42（2026-12-11 用户裁决）：换文件 A 或切换店铺时**一律跟随**，覆盖
+        # 用户临时指定的输出名；换文件 B（模板改名）时只有当前值仍是派生值才
+        # 跟着改名，避免只是换个模板就把手选的输出位置冲掉。
+        # `_last_default_output` 记上一次派生的值，用来识别「当前值是否仍是派生值」；
+        # `_normalizing_paths` 在开跑前清理路径引号/空白期间置位，那不算 A/B 变化。
         self._last_default_output = {label: "" for label in PROFILE_LABELS}
         self._last_chain_default = ""
-        # 程序性写入输出框时置 True，避免被 trace 当成用户手填。
-        self._setting_output = False
+        self._normalizing_paths = False
+        # 合并页 / 一键生成页把「共用 A」覆盖到另外两个方案时置 True。那是程序性
+        # 写入，不是用户换 A：若照常触发 `_source_changed` 的强制跟随，进页或开跑
+        # 就会把用户为 ①② 手选的输出名冲回派生值（C42 回归）。
+        self._syncing_shared_source = False
         self._path_memories = {}
         self._active_path_memory = "默认路径"
         self._memory_customized = False
@@ -809,10 +811,6 @@ class ShelfAssistant(tk.Tk):
             # 换文件 A：输出目录跟随 A 所在文件夹（只换目录、不换模板时同样要跟）。
             self._profile_path_vars[label]["source"].trace_add(
                 "write", lambda *_args, profile_label=label: self._source_changed(profile_label)
-            )
-            # 输出框被改写即视为用户手填：之后换模板不再覆盖这一格。
-            self._profile_path_vars[label]["output"].trace_add(
-                "write", lambda *_args, profile_label=label: self._output_edited(profile_label)
             )
         for variable in self._mainline_constant_vars.values():
             variable.trace_add("write", lambda *_args: self._mainline_constants_changed())
@@ -920,9 +918,11 @@ class ShelfAssistant(tk.Tk):
             else:
                 # v2 配置但还没有店铺记忆：文件 C 走顶层单套配置。
                 self._apply_legacy_chain_ean(settings)
-                # 输出框原样读回来了（没经过默认命名规则），记住这套 A/B 的默认值，
-                # 之后换模板/换目录才认得出它是否仍是自动值。
+                # 保留已存的输出（A/B 没变就不动），只把空值补成派生值。
                 self._remember_default_outputs()
+                for label in PROFILE_LABELS:
+                    self._set_default_output(label)
+                self._update_chain_final_output()
             return
 
         if self._path_memories:
@@ -945,9 +945,12 @@ class ShelfAssistant(tk.Tk):
             # 旧版顶层配置只迁到它所属方案的变量里；页面仍停第一页（C28），
             # 但标记为脏，让下次保存把文件改写成 v2 结构。
             self._paths_dirty = True
-        # 这一支把配置里的输出框原样读了回来（不经过默认命名规则），所以要显式
-        # 记住「这套 A/B 对应的默认值」，之后换模板/换目录才认得出它是否仍是自动值。
+        # 输出一律由 A/B 派生（C42），但已存的值若仍是派生值就保持一致；
+        # 记下派生值，后续换模板才知道当前值是否仍属于派生值。
         self._remember_default_outputs()
+        for label in PROFILE_LABELS:
+            self._set_default_output(label)
+        self._update_chain_final_output()
 
     def _apply_legacy_chain_ean(self, settings):
         """读取顶层 chain_ean；非字符串（旧配置或手改坏）一律忽略。"""
@@ -982,18 +985,12 @@ class ShelfAssistant(tk.Tk):
         """
         if self.running or not hasattr(self, "status_label") or self._applying_paths:
             return
-        if not self._setting_output:
-            # 走到这里说明不是默认命名写的：认定为用户手填，之后换文件 D 不再覆盖。
-            self._chain_output_auto = False
         self._refresh_ready_status()
 
     def _mark_paths_dirty(self, profile_label=None):
         self._paths_dirty = True
         if self._shares_active_paths(profile_label) and hasattr(self, "status_label") and not self.running:
             self._refresh_ready_status()
-            # 链页：文件 D（上架模板）改动时，输出文件若为空则刷新默认值。
-            if profile_label == "商品基础数据":
-                self._update_chain_final_output()
 
     def _memory_constant_groups(self):
         return (
@@ -1013,9 +1010,11 @@ class ShelfAssistant(tk.Tk):
             }
             for label, profile in PROFILE_LABELS.items()
         }
-        for label, profile in PROFILE_LABELS.items():
-            snapshot[profile]["output"] = "" if blank else self._manual_output_for(label)
-        snapshot["chain_output"] = "" if blank else self._manual_chain_output()
+        for _label, profile in PROFILE_LABELS.items():
+            # 输出不存入记忆（C42）：它由「A 目录 + B 文件名」当场派生。跨店铺搬用
+            # 旧输出只会把结果写进别的店铺文件里，这正是用户报的「输出不跟随」。
+            snapshot[profile]["output"] = ""
+        snapshot["chain_output"] = ""
         # 文件 C 是链页私有路径，不挂在任何单方案下；随同一套店铺记忆保存，
         # 因此每个店铺可以有自己的 EAN 池。
         snapshot["ean_path"] = "" if blank else self.chain_ean_var.get()
@@ -1024,28 +1023,6 @@ class ShelfAssistant(tk.Tk):
                 key: "" if blank else variable.get() for key, variable in variables.items()
             }
         return snapshot
-
-    def _manual_output_for(self, profile_label):
-        """这一格若是用户手填/手选的输出名就返回它；自动生成的返回空串。
-
-        判据与 `_set_default_output` 保持一致：「没有自动标记 **且** 内容不等于当前
-        默认值」才算手填。第二个条件专治旧配置——从 settings 读回的输出框没有自动
-        标记，但内容就是默认命名，不能被当成手填存进记忆（否则以后换模板不再跟随）。
-        """
-        if self._output_auto.get(profile_label, False):
-            return ""
-        value = self._profile_path_vars[profile_label]["output"].get().strip()
-        if not value or value == self._default_output_for(profile_label):
-            return ""
-        return value
-
-    def _manual_chain_output(self):
-        if self._chain_output_auto:
-            return ""
-        value = self.chain_final_output_var.get().strip()
-        if not value or value == self._chain_default_output():
-            return ""
-        return value
 
     def _load_path_memories(self, settings):
         memories = settings.get("path_memories")
@@ -1111,19 +1088,9 @@ class ShelfAssistant(tk.Tk):
                     variable.set(constants.get(key, ""))
         finally:
             self._applying_paths = False
-        # 输出框不跟着「输入路径」原样恢复：先清空、按当前店铺的模板名 + 文件 A 目录
-        # 重算默认值，再把**这套记忆里用户手填过的输出名**盖回去（C40）。
-        # 自动值不恢复——各店铺模板名不同，沿用旧店铺的自动名会写错文件。
+        # 输出框不恢复记忆里的旧值（C42）：各店铺模板名不同，沿用旧输出会把结果
+        # 写进别的店铺文件；一律按当前店铺的「A 目录 + B/D 文件名」重新派生。
         self._regenerate_default_outputs()
-        for label, profile in PROFILE_LABELS.items():
-            remembered = paths.get(profile, {}).get("output", "")
-            if isinstance(remembered, str) and remembered.strip():
-                self._set_output_path(label, remembered.strip(), auto=False)
-        remembered_chain = paths.get("chain_output", "")
-        if isinstance(remembered_chain, str) and remembered_chain.strip():
-            self._set_chain_output_path(remembered_chain.strip(), auto=False)
-        # 记下「这套 A/B 对应的默认值」，之后换模板/换目录才认得出输出框是否仍是自动值。
-        self._remember_default_outputs()
 
     def _regenerate_default_outputs(self):
         """清空所有输出框并按当前店铺的模板名 + 文件 A 目录重新生成默认输出。
@@ -1131,14 +1098,15 @@ class ShelfAssistant(tk.Tk):
         覆盖链页最终输出与五个单方案页的输出；链页复用「商品基础数据」的 source/target，
         单方案页各自读自己的 source/target。
         """
-        self._set_chain_output_path("", auto=False)
+        self._set_chain_output_path("")
         for label in PROFILE_LABELS:
-            self._set_output_path(label, "", auto=False)
+            self._set_output_path(label, "")
         # 链页最终输出：跟随文件 D（上架模板）名 + 文件 A 目录。
         self._update_chain_final_output()
         # 五个单方案页：各自跟随文件 B（模板）名 + 文件 A 目录。
         for label in PROFILE_LABELS:
             self._set_default_output(label)
+        self._remember_default_outputs()
 
     def _refresh_memory_controls(self):
         self.memory_var.set(self._active_path_memory)
@@ -1195,9 +1163,18 @@ class ShelfAssistant(tk.Tk):
             return True
         return self._commit_path_memories(self._current_path_memories(), name)
 
-    def _valid_memory_name(self, name):
+    def _valid_memory_name(self, name, *, ignore=None):
+        """校验新名称；`ignore` 是正在重命名的那一条，不能算作「与自己重复」。
+
+        Windows 文件名习惯大小写不敏感，重命名时用户常只改大小写（`ShopA` →
+        `shopa`）。不排除自身的话，这条合法改名会被判成重复并弹「名称无效」。
+        """
         name = name.strip()
-        if not name or any(name.casefold() == existing.casefold() for existing in self._path_memories):
+        duplicate = any(
+            name.casefold() == existing.casefold() and existing != ignore
+            for existing in self._path_memories
+        )
+        if not name or duplicate:
             MessageDialog.showwarning("名称无效", "请输入不为空且不重复的路径记忆名称。", parent=self)
             return None
         return name
@@ -1217,7 +1194,7 @@ class ShelfAssistant(tk.Tk):
             return False
         if name.strip() == self._active_path_memory:
             return True
-        name = self._valid_memory_name(name)
+        name = self._valid_memory_name(name, ignore=self._active_path_memory)
         if name is None:
             return False
         memories = {name if key == self._active_path_memory else key: paths
@@ -1665,7 +1642,13 @@ class ShelfAssistant(tk.Tk):
                         style="TEntry" if variable.get().strip() else "Missing.TEntry"
                     )
 
-    def _save_paths(self):
+    def _save_paths(self, *, silent=False):
+        """写配置；silent=True 时（关窗路径）不弹模态框。
+
+        关闭窗口时磁盘写入失败，用户已无法处理该错误；此时弹「路径保存失败」
+        会阻塞 destroy() 直到用户点确定，等于关不掉窗口。静默返回 False 即可，
+        路径变更本就只是「下次启动的便利」，不影响本次结果。
+        """
         if not self._paths_dirty:
             return True
         temporary = None
@@ -1716,7 +1699,8 @@ class ShelfAssistant(tk.Tk):
             self._paths_dirty = False
             return True
         except OSError as exc:
-            MessageDialog.showwarning("路径保存失败", f"无法保存上次使用的路径：{exc}", parent=self)
+            if not silent:
+                MessageDialog.showwarning("路径保存失败", f"无法保存上次使用的路径：{exc}", parent=self)
             return False
         finally:
             if temporary is not None:
@@ -1741,7 +1725,7 @@ class ShelfAssistant(tk.Tk):
                 pass
             self._fit_after_id = None
         self._terminate_active_subprocesses()
-        self._save_paths()
+        self._save_paths(silent=True)
         super().destroy()
 
     def _build_constant_grid(self, parent, fields, variables, bind_mousewheel=False,
@@ -2465,7 +2449,8 @@ class ShelfAssistant(tk.Tk):
         self._chain_entries["target"] = entry
         self._profile_path_entries[CHAIN_LABEL]["target"] = entry
         row += 1
-        # 输出文件：默认按「日期+店铺名」自动填，可手动改（与单方案页「输出文件」同样式）。
+        # 输出文件：默认按「文件 A 目录 + 文件 D 文件名」自动填，可手动改（与单方案页
+        # 「输出文件」同样式）。
         # 它与上面的输入行之间不再画分隔线，靠行距分组。
         entry, button = self._file_row(
             page, row, "输出文件", self.chain_final_output_var,
@@ -2681,22 +2666,31 @@ class ShelfAssistant(tk.Tk):
         if path:
             variable.set(path)
 
-    def _sync_triple_shared_source(self, *, log=False):
+    def _sync_triple_shared_source(self, *, log=False, follow_output=True):
         """「一键生成」只有一行 A：把它覆盖到 ① ② 两个方案的初始数据。
 
         与合并页同一套语义（覆盖式，不是「为空才跟随」）：本页显示的 A 必须就是
         三个任务实际读的文件。单方案页不调用它，那两页仍各存各的。
+
+        `follow_output=False` 用于「进页 / 开跑」这类程序性同步：只把空值与仍是
+        派生值的输出挪到新目录，不动用户手选的输出名。用户主动改 A 时传 True
+        （C42：换 A 一律跟随）。
         """
         source = self._profile_path_vars["商品基础数据"]["source"].get()
         changed = []
-        for label in ("自定义SKU", "物流数据"):
-            variable = self._profile_path_vars[label]["source"]
-            if variable.get() != source:
-                variable.set(source)
-                changed.append(label)
+        self._syncing_shared_source = True
+        try:
+            for label in ("自定义SKU", "物流数据"):
+                variable = self._profile_path_vars[label]["source"]
+                if variable.get() != source:
+                    variable.set(source)
+                    changed.append(label)
+        finally:
+            self._syncing_shared_source = False
         # 共用 A 换了文件夹时，②③ 的自动输出也要跟着落到新目录（手填的不动）。
+        # `dir_only=True`：连带同步只挪目录、不改用户为 ①② 起的输出名。
         for label in changed:
-            self._set_default_output(label)
+            self._set_default_output(label, force=follow_output, dir_only=True)
         if changed and log and hasattr(self, "log"):
             self._write_log("已按共用文件 A 同步自定义SKU 与物流数据的初始数据。")
         return bool(changed)
@@ -2707,31 +2701,27 @@ class ShelfAssistant(tk.Tk):
             return
         self._sync_triple_shared_source()
 
-    def _update_chain_final_output(self):
-        """根据文件 A（初始数据）所在目录与默认命名，在输出文件框为空时自动填入默认路径。
+    def _update_chain_final_output(self, *, force=False):
+        """按文件 A 目录 + 文件 D 文件名重算链页「输出文件」。
 
-        输出文件的默认目录跟随「文件 A」，而不是文件 D（上架模板）：用户确认（C37 追加），
-        与中间产物「沃尔玛价格计算」一样落在文件 A 目录，便于在同一文件夹里找到全部产物。
-        文件名与扩展名完全沿用「文件 D（上架模板）」——输出本身就是填充后的上架模板，
-        与模板同名（模板在模板目录、输出在文件 A 目录，不重叠）。
+        输出文件的默认目录跟随「文件 A」，而不是文件 D（上架模板）：用户确认
+        （C37 追加），与中间产物「沃尔玛价格计算」一样落在文件 A 目录，便于在
+        同一文件夹里找到全部产物。C42：换 A 时强制跟随（覆盖手填）；换 D 时只
+        跟随仍为派生值的输出。
         """
         current = self.chain_final_output_var.get().strip()
         default_now = self._chain_default_output()
         previous_default = self._last_chain_default
         self._last_chain_default = default_now
-        # 用户手填/手动选定的最终输出一律不动，连「清空文件 A 或 D」也不动它：手填值
-        # 与默认命名规则无关，没理由因为输入缺项被擦掉。判据同单方案页——没有 auto
-        # 标记且不等于上一次的默认值才算手填（重启后读回的自动值没有标记，靠后半句认出来）。
-        if current and not self._chain_output_auto and current != previous_default:
-            return
         # 文件 A 与文件 D（上架模板）都就绪才生成默认名；否则清空，避免先选 A 时
         # 用兜底名占住输出框，导致之后选 D 时因「输出非空」不再更新成模板真名。
         if not default_now:
-            if current:
-                self._set_chain_output_path("", auto=False)
+            if current and (force or self._same_path(current, previous_default)):
+                self._set_chain_output_path("")
             return
-        if default_now != current:
-            self._set_chain_output_path(default_now, auto=True)
+        value = self._next_output_value(current, default_now, previous_default, force=force)
+        if value is not None:
+            self._set_chain_output_path(value)
 
     def _choose_chain_final_output(self):
         """「输出文件」浏览按钮：选择最终输出的保存路径（默认 .xlsx）。"""
@@ -2807,18 +2797,27 @@ class ShelfAssistant(tk.Tk):
         arrow = "▼" if self._combo_constants_expanded else "▶"
         self._combo_req05_toggle_var.set(f"{arrow} 物流数据 常量列（已填 {filled}/3）")
 
-    def _sync_combo_shared_source(self, *, log=False):
+    def _sync_combo_shared_source(self, *, log=False, follow_output=True):
         """合并页只有一个文件 A：把它覆盖到「物流数据」的初始数据。
 
         原来两行 A 各自独立、物流那边只在为空时跟随；合成一行后如果还保留
         「仅空时跟随」，用户看到的 A 与 ② 实际读的文件可能不是同一个，所以
         改成覆盖式同步。单方案页不调用它，两个方案在那里仍各存各的。
+
+        `follow_output=False` 用于「进页 / 开跑」这类程序性同步：只把空值与仍是
+        派生值的输出挪到新目录。否则仅切到合并页就会把用户为 ② 手选的输出名冲掉，
+        A 与模板同目录时派生值还等于模板本身，开跑直接被「输出不能覆盖输入」拦住。
         """
         source = self._profile_path_vars["自定义SKU"]["source"].get()
         target_variable = self._profile_path_vars["物流数据"]["source"]
         if target_variable.get() == source:
             return False
-        target_variable.set(source)
+        self._syncing_shared_source = True
+        try:
+            target_variable.set(source)
+        finally:
+            self._syncing_shared_source = False
+        self._set_default_output("物流数据", force=follow_output, dir_only=True)
         if log and hasattr(self, "log"):
             self._write_log("已按共用文件 A 同步物流数据的初始数据。")
         return True
@@ -3064,14 +3063,11 @@ class ShelfAssistant(tk.Tk):
         self._activate_profile_vars(label)
         if label == COMBO_LABEL:
             # 进合并页先把两条 A 拉齐；确实改过值时在处理记录里留一行。
-            self._sync_combo_shared_source(log=True)
-        if label == CHAIN_LABEL:
-            # 进链页刷新输出文件的默认值（文件 B 可能已在别处改过）。
-            self._update_chain_final_output()
-        if label == TRIPLE_LABEL:
-            # 进「一键生成」只补最终输出的默认值；A 的同步放到用户实际编辑那一行
-            # 或开跑前，避免启动/切页时把 ①② 各自保存的 source 静默覆盖掉。
-            self._update_chain_final_output()
+            # 进页同步不动用户手选的输出名（只跟随空值与派生值）。
+            self._sync_combo_shared_source(log=True, follow_output=False)
+        # 链页/一键生成的输出文件不在这里重算：A、D 的变量 trace 已经负责
+        # （`_source_changed` / `_target_changed`）。进页重算会把用户刚临时改过的
+        # 输出名又冲回默认值，与「只在输入变化时跟随」不符。
         if label == COMBO_LABEL and hasattr(self, "_combo_constants_panel"):
             self._apply_combo_constants_state()
         if hasattr(self, "page_canvas"):
@@ -3152,10 +3148,24 @@ class ShelfAssistant(tk.Tk):
     def _parse_drop_paths(self, data):
         if isinstance(data, (list, tuple)):
             return [Path(os.fsdecode(item)) for item in data if item]
+        text = str(data or "").strip()
+        if not text:
+            return []
+        # Tcl 的 splitlist 把反斜杠当转义符：直接喂 Windows 路径会把 `\t` 解成
+        # 制表符、`\U` 解成 `U`，得到一条不存在的路径。带反斜杠或本身已存在的
+        # 路径一律按单条处理；只有「多文件」形态（带空格、可能是 `{..} {..}`）
+        # 才交给 splitlist。
+        # 单条被 Tcl 包成 `{C:\My Files\a.xls}` 时先脱一层大括号，否则大括号会
+        # 留在文件名里、扩展名变成 `.xls}`，被「文件类型不支持」拒掉。
+        if text.count("{") == 1 and text.count("}") == 1 and text.startswith("{") and text.endswith("}"):
+            text = text[1:-1].strip()
+        if "\\" in text or Path(text).exists():
+            return [Path(text)]
         try:
-            return [Path(item) for item in self.tk.splitlist(data) if item.strip()]
+            items = self.tk.splitlist(text)
         except (tk.TclError, TypeError, ValueError):
             return []
+        return [Path(item) for item in items if str(item).strip()]
 
     def _handle_drop(self, event, variable, kind, profile_label=None):
         return self._handle_drop_paths(getattr(event, "data", ""), variable, kind, profile_label)
@@ -3249,6 +3259,12 @@ class ShelfAssistant(tk.Tk):
             return "break"
         if candidate.is_file():
             self.last_output = candidate
+            # 记进本方案自己的「上次输出」并放行工具条按钮：双击打开过文件之后，
+            # 切页再回来按钮又变灰、`last_output` 被清空，用户会以为刚打开的文件
+            # 丢了（实际上只是状态没记）。
+            self._profile_last_outputs[self._active_profile_label] = candidate
+            if hasattr(self, "open_output_button"):
+                self.open_output_button.configure(state="normal")
             self._open_output_location()
         return "break"
 
@@ -3314,45 +3330,69 @@ class ShelfAssistant(tk.Tk):
             return output
         return output.with_name(output.name + target.suffix)
 
-    def _output_edited(self, profile_label):
-        """输出框被改写：视为用户手填，之后换模板不再覆盖这一格（C37 追加）。"""
-        if self._setting_output or self._applying_paths:
-            return
-        self._output_auto[profile_label] = False
+    def _chain_output_path_for(self, template):
+        """链页最终输出的实际路径：裸文件名补上「文件 D」的扩展名，并写回界面。
+
+        第④步按「路径存在」打开输出文件；若框里只有不带扩展名的名字，前三个
+        过程写出的实际文件是 `<名字>.<D 的扩展名>`，第④步却拿 `<名字>` 去找，
+        必然报「输出文件不存在」——而那时前面几步已经跑完了。开跑前统一成真实
+        路径，四步与「上次输出」用的才是同一个文件。
+        """
+        raw = self.chain_final_output_var.get().strip()
+        if not raw:
+            return None
+        path = Path(raw)
+        if not path.suffix and template is not None and template.suffix:
+            path = path.with_name(path.name + template.suffix)
+            if str(path) != raw:
+                self._set_chain_output_path(str(path))
+        return path
 
     def _target_changed(self, profile_label):
-        """文件 B 变化：自动生成的输出名跟随新模板，手填的保持原样。"""
-        if self._applying_paths or self.running:
+        """文件 B 变化：输出仍是派生值时才跟着改名（C37 的自动语义）。"""
+        if self._applying_paths or self.running or self._normalizing_paths:
             return
         self._set_default_output(profile_label)
+        if profile_label == "商品基础数据":
+            # 链页的最终输出用的是文件 D（商品基础数据的 target），同样只跟随派生值。
+            self._update_chain_final_output()
 
     def _source_changed(self, profile_label):
-        """文件 A 变化：自动生成的输出目录跟随新的 A（C37：目录取 A 所在文件夹）。
+        """文件 A 变化：输出目录强制跟随新 A，覆盖临时手填的输出名（C42）。
 
         只改 A（不换模板）时，输出名不变、目录要跟着走——否则换到新批次目录
-        （如 011/1128）后，自动输出仍指向上一个批次，会把结果写进旧文件夹。
+        （如 011/1128）后，输出仍指向上一个批次，会把结果写进旧文件夹。
         """
-        if self._applying_paths or self.running:
+        if self._applying_paths or self.running or self._normalizing_paths or self._syncing_shared_source:
             return
-        self._set_default_output(profile_label)
+        self._set_default_output(profile_label, force=True)
+        if profile_label == "商品基础数据":
+            self._update_chain_final_output(force=True)
 
-    def _set_output_path(self, profile_label, value, *, auto):
-        """程序性写入输出框，并登记该值是否来自默认命名规则。"""
-        self._setting_output = True
-        try:
-            self._profile_path_vars[profile_label]["output"].set(value)
-        finally:
-            self._setting_output = False
-        self._output_auto[profile_label] = auto
+    @staticmethod
+    def _same_path(left, right):
+        """两个路径是否指向同一个位置（不访问磁盘）。
 
-    def _set_chain_output_path(self, value, *, auto):
-        """链页「输出文件」的程序性写入（含来源登记）。"""
-        self._setting_output = True
+        Windows 路径大小写不敏感，`..`、盘符大小写、短路径都会让字符串不同。
+        C42 之前用原字符串比较，`Path.resolve()` 写回的值与派生值字符串不一致时
+        会被误判成「用户手填」，换 A / 切店铺后输出就不再跟随。
+        """
+        if not left or not right:
+            return False
         try:
-            self.chain_final_output_var.set(value)
-        finally:
-            self._setting_output = False
-        self._chain_output_auto = auto
+            return os.path.normcase(os.path.abspath(str(left))) == os.path.normcase(
+                os.path.abspath(str(right))
+            )
+        except (OSError, ValueError):
+            return str(left) == str(right)
+
+    def _set_output_path(self, profile_label, value):
+        """程序性写入输出框（不再有手填/自动标记，只是单纯赋值）。"""
+        self._profile_path_vars[profile_label]["output"].set(value)
+
+    def _set_chain_output_path(self, value):
+        """链页「输出文件」的程序性写入。"""
+        self.chain_final_output_var.set(value)
 
     def _default_output_for(self, profile_label):
         """按当前的文件 A / 文件 B 算出该方案的默认输出路径；缺任一项返回空串。"""
@@ -3373,29 +3413,58 @@ class ShelfAssistant(tk.Tk):
         return str(Path(source).with_name(Path(template).name))
 
     def _remember_default_outputs(self):
-        """把当前 A/B 组合对应的默认值记下来，供「这格是否仍是自动值」判断用。"""
+        """记下当前 A/B 组合派生出的默认值，供「当前输出是否仍是派生值」判断。"""
         for label in PROFILE_LABELS:
             self._last_default_output[label] = self._default_output_for(label)
         self._last_chain_default = self._chain_default_output()
 
-    def _set_default_output(self, profile_label=None):
+    def _next_output_value(self, current, default_now, previous_default, *, force, dir_only=False):
+        """输出框该变成什么；返回 None 表示保持原值。
+
+        1. 空值或仍是上一次的派生值 → 完全跟随（名字与目录一起重算）。
+        2. 用户手选的名字 + `force` + `dir_only=False`（用户直接改本方案的 A）→
+           完全覆盖（C42）。
+        3. 用户手选的名字 + `force` + `dir_only=True`（合并页/一键生成把共用 A
+           连带同步到另一方案）→ **只跟随目录**，名字保留。连带写入不是用户改
+           那个方案的 A，冲掉他为该方案单独起的名字没有依据；同目录布局下还会
+           派生出与模板同名的非法输出，开跑直接被「输出不能覆盖输入」拦住。
+        4. 用户手选的名字 + 非 `force`（换文件 B）→ 不动（C37）。
+        """
+        if self._same_path(default_now, current):
+            return None
+        if not current or self._same_path(current, previous_default):
+            return default_now
+        if not force:
+            return None
+        if not dir_only:
+            return default_now
+        moved = str(Path(default_now).parent / Path(current).name)
+        return None if self._same_path(moved, current) else moved
+
+    def _set_default_output(self, profile_label=None, *, force=False, dir_only=False):
+        """按「A 目录 + B 文件名」重算输出。
+
+        `force=True`（换文件 A / 切店铺）：无条件覆盖，包括用户临时手填的名字；
+        `dir_only=True` 时只把目录挪到新 A 目录，名字保留（连带同步用）。
+        `force=False`（换文件 B）：只在当前值为空、或仍是上一次的派生值时改名；
+        用户手选/手填的输出位置保留（C37）。
+        文件 A 或文件 B 未就绪时：强制场景清空输出，否则保留原值。
+        """
         profile_label = profile_label or self._active_profile_label
         path_vars = self._profile_path_vars[profile_label]
         current = path_vars["output"].get().strip()
-        # 文件 A 或文件 B 未就绪时不生成——否则输出会落回模板目录、与模板同名同路径，
-        # 触发「输出不能覆盖文件 B」校验。等两者就绪后由 trace 重新生成。
         default_now = self._default_output_for(profile_label)
         previous_default = self._last_default_output.get(profile_label, "")
         self._last_default_output[profile_label] = default_now
         if not default_now:
+            if current and (force or self._same_path(current, previous_default)):
+                self._set_output_path(profile_label, "")
             return
-        # 用户手填/手动选定的输出名一律不动。判据是「既没有 auto 标记，内容也不等于
-        # 上一次的默认值」——后者覆盖了「重启后从配置读回的自动值」（它没有标记）。
-        if (current and not self._output_auto.get(profile_label, False)
-                and current != previous_default):
-            return
-        if default_now != current:
-            self._set_output_path(profile_label, default_now, auto=True)
+        value = self._next_output_value(
+            current, default_now, previous_default, force=force, dir_only=dir_only
+        )
+        if value is not None:
+            self._set_output_path(profile_label, value)
 
     def _resolve_target_profile(self, path, current_label):
         suggested = self._profile_label_for_target(str(path))
@@ -3512,12 +3581,18 @@ class ShelfAssistant(tk.Tk):
             return
         # Explorer's "Copy as path" includes quotes; the file picker does not.
         # Normalize the actual bound variables before saving or validating them.
-        for variable in self._path_vars.values():
-            value = variable.get().strip()
-            if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
-                value = value[1:-1].strip()
-            if value != variable.get():
-                variable.set(value)
+        # 这段只去掉引号/空白，不算「换了 A 或 B」：用 `_normalizing_paths` 挡住
+        # 输出重算，否则开跑时会把用户刚选好的输出名冲回派生值。
+        self._normalizing_paths = True
+        try:
+            for variable in self._path_vars.values():
+                value = variable.get().strip()
+                if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+                    value = value[1:-1].strip()
+                if value != variable.get():
+                    variable.set(value)
+        finally:
+            self._normalizing_paths = False
         if self._active_profile_label == "物流数据":
             for variable in self._profile_req05_vars["物流数据"].values():
                 variable.set(variable.get().strip())
@@ -3570,7 +3645,16 @@ class ShelfAssistant(tk.Tk):
                 MessageDialog.showwarning("输出格式不支持", "物流数据的文件 B 和输出必须使用 .xlsx 格式。", parent=self)
                 return
         if effective_output.resolve() in (target.resolve(), source.resolve()):
-            MessageDialog.showwarning("输出路径无效", "输出文件不能覆盖文件 A 或文件 B。", parent=self)
+            # 默认输出 = A 目录 + 模板名：A 与模板同目录时它正好等于模板本身。
+            # 用户裁决（2026-12-11）：这种同名情况一律报错，不自动改名——错误必须
+            # 让人看见，而不是悄悄换一个文件名。所以文案要直接给出处置办法。
+            MessageDialog.showwarning(
+                "输出路径无效",
+                "输出文件不能覆盖文件 A 或文件 B。\n"
+                "默认输出名与模板同名（文件 A 与模板在同一个文件夹时会这样），"
+                "请把「输出文件」改成另一个文件名后重试。",
+                parent=self,
+            )
             return
         if effective_output.exists() and not effective_output.is_file():
             MessageDialog.showwarning("输出路径无效", "输出路径必须是 Excel 文件，不能是文件夹。", parent=self)
@@ -3673,7 +3757,11 @@ class ShelfAssistant(tk.Tk):
         try:
             effective_resolved = effective.resolve()
             if effective_resolved in (target.resolve(), source.resolve()):
-                errors.append(f"{label}：输出文件不能覆盖文件 A 或文件 B。")
+                errors.append(
+                    f"{label}：输出文件不能覆盖文件 A 或文件 B。\n"
+                    "默认输出名与模板同名（文件 A 与模板在同一个文件夹时会这样），"
+                    "请把该方案的「输出文件」改成另一个文件名后重试。"
+                )
         except (OSError, ValueError) as exc:
             errors.append(f"{label}：无法解析输出路径：{exc}")
             return None, errors
@@ -3697,17 +3785,23 @@ class ShelfAssistant(tk.Tk):
         两个任务各自持有独立 Excel 实例和私有 B 副本，唯一的共享资源是
         用户的输入文件（只读）与 settings（由主线程独占写入）。
         """
-        for label in ("自定义SKU", "物流数据"):
-            for variable in self._profile_path_vars[label].values():
-                value = variable.get().strip()
-                if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
-                    value = value[1:-1].strip()
-                if value != variable.get():
-                    variable.set(value)
+        self._normalizing_paths = True
+        try:
+            for label in ("自定义SKU", "物流数据"):
+                for variable in self._profile_path_vars[label].values():
+                    value = variable.get().strip()
+                    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+                        value = value[1:-1].strip()
+                    if value != variable.get():
+                        variable.set(value)
+        finally:
+            self._normalizing_paths = False
         for variable in self._profile_req05_vars["物流数据"].values():
             variable.set(variable.get().strip())
         # 两个任务必须读同一个 A：开跑前再拉齐一次，避免用户在单方案页改过之后直接进来。
-        self._sync_combo_shared_source()
+        # 开跑前的同步不改用户手选的输出名——此刻再改写只会让用户看到「点了运行，
+        # 输出名自己变了」，甚至派生出与模板同名的非法输出。
+        self._sync_combo_shared_source(follow_output=False)
         self._save_paths()
 
         jobs = {}
@@ -3844,40 +3938,50 @@ class ShelfAssistant(tk.Tk):
         生成在 A 所在目录。
         """
         errors = []
-        source = Path(self._profile_path_vars["商品基础数据"]["source"].get().strip())
-        template = Path(self._profile_path_vars["商品基础数据"]["target"].get().strip())
-        price_target = Path(self._profile_path_vars["获取价格数据"]["target"].get().strip())
-        ean_source = Path(self.chain_ean_var.get().strip())
-        final_str = self.chain_final_output_var.get().strip()
-        final_output = Path(final_str) if final_str else None
-        for label, path in (
-            (SOURCE_LABEL, source),
-            ("文件 D（上架模板）", template),
-            (CHAIN_EAN_LABEL, ean_source),
-            ("文件 B（价格模板）", price_target),
-        ):
+        # 先取原文再构造 Path：Path("") 等于当前目录，is_dir() 为真，会把「未填写」
+        # 误报成「该路径是文件夹」。原文为空时必须直接判空。
+        raws = {
+            SOURCE_LABEL: self._profile_path_vars["商品基础数据"]["source"].get().strip(),
+            "文件 D（上架模板）": self._profile_path_vars["商品基础数据"]["target"].get().strip(),
+            CHAIN_EAN_LABEL: self.chain_ean_var.get().strip(),
+            "文件 B（价格模板）": self._profile_path_vars["获取价格数据"]["target"].get().strip(),
+        }
+        paths = {label: (Path(raw) if raw else None) for label, raw in raws.items()}
+        source = paths[SOURCE_LABEL]
+        template = paths["文件 D（上架模板）"]
+        ean_source = paths[CHAIN_EAN_LABEL]
+        price_target = paths["文件 B（价格模板）"]
+        for label, raw in raws.items():
+            path = paths[label]
             try:
-                if not str(path).strip():
-                    errors.append(f"③ {label}：未填写路径")
+                if not raw:
+                    errors.append(f"① {label}：未填写路径")
                 elif path.is_file():
                     continue
                 elif path.is_dir():
-                    errors.append(f"③ {label}：该路径是文件夹，请填写完整文件名和扩展名")
+                    errors.append(f"① {label}：该路径是文件夹，请填写完整文件名和扩展名")
                 elif not path.parent.is_dir():
-                    errors.append(f"③ {label}：所在文件夹不存在或无法访问")
+                    errors.append(f"① {label}：所在文件夹不存在或无法访问")
                 else:
-                    errors.append(f"③ {label}：该文件不存在或无法访问，请核对文件名和扩展名")
+                    errors.append(f"① {label}：该文件不存在或无法访问，请核对文件名和扩展名")
             except (OSError, ValueError) as exc:
-                errors.append(f"③ {label}：无法检查路径：{exc}")
+                errors.append(f"① {label}：无法检查路径：{exc}")
+        final_output = self._chain_output_path_for(template)
         if final_output is None:
-            errors.append("③ 输出文件：未填写（最终输出保存路径）")
+            errors.append("① 输出文件：未填写（最终输出保存路径）")
+        elif final_output.exists() and not final_output.is_file():
+            errors.append("① 输出文件：该路径是文件夹，请填写完整的 Excel 文件名")
+        elif template is not None and template.suffix and final_output.suffix.lower() != template.suffix.lower():
+            # 第③步（上传价格数据）要求输出扩展名与上架模板一致；不提前拦，会在
+            # 前两个过程跑完之后才失败。
+            errors.append(f"① 输出文件：扩展名必须与文件 D（上架模板）一致（{template.suffix}）。")
         bracketed = next(
-            (p for p in (source, template, price_target, ean_source, final_output or Path())
-             if "[" in str(p) or "]" in str(p)),
+            (value for value in (*raws.values(), str(final_output or ""))
+             if "[" in value or "]" in value),
             None,
         )
         if bracketed is not None:
-            errors.append(f"③ 路径包含 Excel 不支持的方括号：{bracketed}\n请重命名文件或文件夹后重试。")
+            errors.append(f"① 路径包含 Excel 不支持的方括号：{bracketed}\n请重命名文件或文件夹后重试。")
         if errors:
             return None, errors
         conflict = self._chain_output_conflict(
@@ -3887,7 +3991,9 @@ class ShelfAssistant(tk.Tk):
         if conflict is not None:
             return None, [
                 f"③ 输出文件不能覆盖{conflict}。\n"
-                f"输出文件与该输入是同一个文件：{final_output}"
+                f"输出文件与该输入是同一个文件：{final_output}\n"
+                "默认输出名与文件 D 同名（文件 A 与文件 D 在同一个文件夹时会这样），"
+                "请把「输出文件」改成另一个文件名后重试。"
             ]
         # 中间产物名固定取「文件 B（价格模板）」的文件名、落在文件 A 目录。A 与
         # 价格模板同目录时它与模板 B 本身重合，第②步会把价格模板写坏（C37）。
@@ -3971,19 +4077,23 @@ class ShelfAssistant(tk.Tk):
         """
         if self.running:
             return
-        for label in PROFILE_LABELS:
-            for variable in self._profile_path_vars[label].values():
+        self._normalizing_paths = True
+        try:
+            for label in PROFILE_LABELS:
+                for variable in self._profile_path_vars[label].values():
+                    value = variable.get().strip()
+                    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+                        value = value[1:-1].strip()
+                    if value != variable.get():
+                        variable.set(value)
+            for variable in (self.chain_ean_var, self.chain_final_output_var):
                 value = variable.get().strip()
                 if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
                     value = value[1:-1].strip()
                 if value != variable.get():
                     variable.set(value)
-        for variable in (self.chain_ean_var, self.chain_final_output_var):
-            value = variable.get().strip()
-            if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
-                value = value[1:-1].strip()
-            if value != variable.get():
-                variable.set(value)
+        finally:
+            self._normalizing_paths = False
         for group in (
             self._mainline_constant_vars,
             self._req04_unit_vars,
@@ -3991,8 +4101,8 @@ class ShelfAssistant(tk.Tk):
         ):
             for variable in group.values():
                 variable.set(variable.get().strip())
-        # 三个任务必须读同一个 A：开跑前再拉齐一次。
-        self._sync_triple_shared_source(log=True)
+        # 三个任务必须读同一个 A：开跑前再拉齐一次。程序性同步不覆盖手选输出名。
+        self._sync_triple_shared_source(log=True, follow_output=False)
         self._save_paths()
 
         jobs = {}
@@ -4171,23 +4281,28 @@ class ShelfAssistant(tk.Tk):
         四个过程在同一个后台线程里串行执行，后一步依赖前一步的产出：
         ① 选品信息把基础信息写进最终输出；② 价格计算生成中间产物；③ 价格
         信息以中间产物为 A、以最终输出为追加基底，把价格列对齐写进同一批行；
-        ④ 把文件 C 的 EAN 写进这批行的 Product ID，并从文件 C 删除已用行。
+        ④ 把文件 C 的 EAN 写进这批行的 Product ID，并用红/黄/蓝循环给文件 C
+        的已用行填充颜色（不删除行，见 C36）。
         """
         if self.running:
             return
-        # 规范化文件 A / B / C / D 的路径变量。
-        for label in ("商品基础数据", "获取价格数据"):
-            for variable in self._profile_path_vars[label].values():
-                value = variable.get().strip()
-                if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
-                    value = value[1:-1].strip()
-                if value != variable.get():
-                    variable.set(value)
-        ean_value = self.chain_ean_var.get().strip()
-        if len(ean_value) >= 2 and ean_value.startswith('"') and ean_value.endswith('"'):
-            ean_value = ean_value[1:-1].strip()
-        if ean_value != self.chain_ean_var.get():
-            self.chain_ean_var.set(ean_value)
+        # 规范化文件 A / B / C / D 的路径变量。只去引号/空白，不算 A/B 变化。
+        self._normalizing_paths = True
+        try:
+            for label in ("商品基础数据", "获取价格数据"):
+                for variable in self._profile_path_vars[label].values():
+                    value = variable.get().strip()
+                    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+                        value = value[1:-1].strip()
+                    if value != variable.get():
+                        variable.set(value)
+            ean_value = self.chain_ean_var.get().strip()
+            if len(ean_value) >= 2 and ean_value.startswith('"') and ean_value.endswith('"'):
+                ean_value = ean_value[1:-1].strip()
+            if ean_value != self.chain_ean_var.get():
+                self.chain_ean_var.set(ean_value)
+        finally:
+            self._normalizing_paths = False
         for variable in self._mainline_constant_vars.values():
             variable.set(variable.get().strip())
         for variable in self._req04_unit_vars.values():
@@ -4199,18 +4314,23 @@ class ShelfAssistant(tk.Tk):
         price_target_var = self._profile_path_vars["获取价格数据"]["target"]
 
         errors = []
-        source = Path(source_var.get().strip())
-        template = Path(template_var.get().strip())
-        price_target = Path(price_target_var.get().strip())
-        ean_source = Path(self.chain_ean_var.get().strip())
-        for label, path in (
-            (SOURCE_LABEL, source),
-            ("文件 D（上架模板）", template),
-            (CHAIN_EAN_LABEL, ean_source),
-            ("文件 B（价格模板）", price_target),
-        ):
+        # 先取原文再构造 Path：Path("") 等于当前目录，is_dir() 为真，会把「未填写」
+        # 误报成「该路径是文件夹」。
+        raws = {
+            SOURCE_LABEL: source_var.get().strip(),
+            "文件 D（上架模板）": template_var.get().strip(),
+            CHAIN_EAN_LABEL: self.chain_ean_var.get().strip(),
+            "文件 B（价格模板）": price_target_var.get().strip(),
+        }
+        paths = {label: (Path(raw) if raw else None) for label, raw in raws.items()}
+        source = paths[SOURCE_LABEL]
+        template = paths["文件 D（上架模板）"]
+        ean_source = paths[CHAIN_EAN_LABEL]
+        price_target = paths["文件 B（价格模板）"]
+        for label, raw in raws.items():
+            path = paths[label]
             try:
-                if not str(path).strip():
+                if not raw:
                     errors.append(f"{label}：未填写路径")
                 elif path.is_file():
                     continue
@@ -4224,10 +4344,16 @@ class ShelfAssistant(tk.Tk):
                 errors.append(f"{label}：无法检查路径：{exc}")
 
         # 最终输出路径由用户填写（或由 _update_chain_final_output 自动填默认值）。
-        final_output_str = self.chain_final_output_var.get().strip()
-        if not final_output_str:
+        # 裸文件名在这里补齐文件 D 的扩展名：第④步是按「路径存在」打开输出文件的，
+        # 不补就会在前三步跑完后报「输出文件不存在」。
+        final_output = self._chain_output_path_for(template)
+        if final_output is None:
             errors.append("输出文件：未填写（最终输出保存路径）")
-        final_output = Path(final_output_str) if final_output_str else None
+        elif final_output.exists() and not final_output.is_file():
+            errors.append("输出文件：该路径是文件夹，请填写完整的 Excel 文件名")
+        elif template is not None and template.suffix and final_output.suffix.lower() != template.suffix.lower():
+            # 第③步要求输出扩展名与文件 D 一致；不提前拦，会白跑前两个过程。
+            errors.append(f"输出文件：扩展名必须与文件 D（上架模板）一致（{template.suffix}）。")
         # 默认输出 = 文件 A 目录 + 文件 D 文件名，A 与 D 同目录时正好等于 D 本身。
         # 必须在开跑前拦住：否则要跑完前两步才在第③步失败（C37）。
         if final_output is not None and not errors:
@@ -4238,7 +4364,9 @@ class ShelfAssistant(tk.Tk):
             if conflict is not None:
                 errors.append(
                     f"输出文件不能覆盖{conflict}。\n"
-                    f"输出文件与该输入是同一个文件：{final_output}"
+                    f"输出文件与该输入是同一个文件：{final_output}\n"
+                    "默认输出名与文件 D 同名（文件 A 与文件 D 在同一个文件夹时会这样），"
+                    "请把「输出文件」改成另一个文件名后重试。"
                 )
         # 中间产物 = 文件 A 目录 + 文件 B（价格模板）文件名。两者同目录时第②步会
         # 把价格模板写坏，同样必须在开跑前拦住（C37）。
@@ -4641,7 +4769,7 @@ class ShelfAssistant(tk.Tk):
                 self._write_log("警告：" + warning)
         self._write_log(f"中间产物（保留存档）：{middle_output}")
         self._write_log(f"最终输出：{final_output}")
-        self._write_log(f"上架全流程共写入 {total_read} 行（前三个过程合计读取行数，不含 EAN 分配）。")
+        self._write_log(f"前三个过程合计读取 {total_read} 行（不含第④步 EAN 分配）。")
         if self.completion_dialog is not None and self.completion_dialog.winfo_exists():
             self.completion_dialog.destroy()
         self.completion_dialog = CompletionDialog(self, "上架全流程完成。")

@@ -146,6 +146,45 @@ function Read-FillColor([string]$Path, [string]$SheetName, [int]$Row, [int]$Colu
     }
 }
 
+function Set-TargetCell([string]$Path, [string]$SheetName, [string]$Address, [string]$Formula = '', [bool]$Merge = $false) {
+    # 给输出文件的目标区域制造「公式」或「合并单元格」，用于验证第④步的保护性拒绝。
+    $excel = $null; $wb = $null; $ws = $null; $range = $null
+    try {
+        $excel = New-Object -ComObject Excel.Application
+        $excel.Visible = $false
+        $excel.DisplayAlerts = $false
+        # 上一步映射器的 Excel 实例可能要过几秒才真正退出，文件短暂被锁；
+        # 这时 Open 会拿到只读工作簿，改格式/合并都会失败。重试到可写为止。
+        for ($attempt = 0; $attempt -lt 6; $attempt++) {
+            $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Path), 0, $false)
+            if (-not $wb.ReadOnly) { break }
+            $wb.Close($false)
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wb)
+            $wb = $null
+            Start-Sleep -Milliseconds 500
+        }
+        if ($null -eq $wb -or $wb.ReadOnly) { throw "测试文件仍被占用：$Path" }
+        $ws = $wb.Worksheets.Item($SheetName)
+        $range = $ws.Range($Address)
+        if ($Formula) {
+            # 目标列通常是文本格式（@），直接赋 '=...' 会被 Excel 当文本存起来，
+            # 必须先改成常规格式，公式才会生效。本机 Excel 上 `NumberFormat`
+            # 的 setter 会抛「不能设置类 Range 的 NumberFormat 属性」，
+            # 用 NumberFormatLocal 才可靠（与映射器写格式的口径一致）。
+            $range.NumberFormatLocal = 'G/通用格式'
+            $range.Formula = $Formula
+        }
+        if ($Merge) { $range.Merge() }
+        $wb.Save()
+    } finally {
+        if ($range) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
+        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($wb) { try { $wb.Close($false) } catch {} }
+        if ($excel) { try { $excel.Quit() } catch {} }
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    }
+}
+
 $codes = @()
 for ($index = 0; $index -lt ($Rows + $Extra); $index++) {
     $codes += ('69{0:D11}' -f (100000000 + $index))
@@ -295,6 +334,40 @@ try {
     $rowNextColor = Read-FillColor $eanE 'WAL_EAN' (2 + $Rows) 1
     Assert-True ($row1Color -eq 255) "first batch rows stay red (got $row1Color)"
     Assert-True ($rowNextColor -eq 65535) "second batch rows are yellow, adjacent batches differ (got $rowNextColor)"
+
+    Write-Output '== case F: Product ID 区间含公式时拒绝写入 =='
+    # 公式求值为空字符串时，「已有值」检查放行；若没有公式/合并保护，本步会覆盖
+    # 模板里的公式。保护必须在前三步产物上原地生效，且不消耗文件 C。
+    $outputF = Join-Path $work 'out_F.xlsx'
+    $null = Invoke-Child $mapper @{
+        SourcePath = $fixture; TargetPath = $Target; OutputPath = $outputF
+        Profile = 'Mainline'; RowMode = 'Visible'; OutputMode = 'Replace'
+    }
+    Set-TargetCell $outputF 'Product Content And Site Exp' 'G7' -Formula '=""'
+    $eanF = Join-Path $work 'WAL_EAN_F.xlsx'
+    New-EanWorkbook $eanF $codes[0..($Rows - 1)]
+    $guardedFormula = Invoke-Child $eanScript @{
+        OutputPath = $outputF; EanPath = $eanF; StartRow = 7; RowCount = $Rows
+    }
+    Assert-True ($guardedFormula.Code -eq 1) 'a formula in the Product ID range exits 1'
+    Assert-True ([string]$guardedFormula.Payload.message -like '*公式或合并单元格*') 'the guard explains formula/merged cells'
+    Assert-True ((Read-FillColor $eanF 'WAL_EAN' 2 1) -eq 0) 'file C is not filled when the formula guard refuses'
+
+    Write-Output '== case G: Product ID 区间含合并单元格时拒绝写入 =='
+    $outputG = Join-Path $work 'out_G.xlsx'
+    $null = Invoke-Child $mapper @{
+        SourcePath = $fixture; TargetPath = $Target; OutputPath = $outputG
+        Profile = 'Mainline'; RowMode = 'Visible'; OutputMode = 'Replace'
+    }
+    Set-TargetCell $outputG 'Product Content And Site Exp' 'G7:G8' -Merge $true
+    $eanG = Join-Path $work 'WAL_EAN_G.xlsx'
+    New-EanWorkbook $eanG $codes[0..($Rows - 1)]
+    $guardedMerge = Invoke-Child $eanScript @{
+        OutputPath = $outputG; EanPath = $eanG; StartRow = 7; RowCount = $Rows
+    }
+    Assert-True ($guardedMerge.Code -eq 1) 'a merged Product ID range exits 1'
+    Assert-True ([string]$guardedMerge.Payload.message -like '*公式或合并单元格*') 'the guard explains merged cells'
+    Assert-True ((Read-FillColor $eanG 'WAL_EAN' 2 1) -eq 0) 'file C is not filled when the merge guard refuses'
 }
 finally {
     if (-not $KeepOutput) {

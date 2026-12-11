@@ -275,25 +275,40 @@ function Get-VisibleRowLookup($Worksheet, [int[]]$Columns, [int]$StartRow, [int]
 
 function Find-SourceColumn($Worksheet, [string[]]$HeaderNames, [string]$FallbackLetter, [bool]$FallbackOnAmbiguous = $false) {
     $used = $Worksheet.UsedRange
-    $headerRow = $used.Row
-    $maxColumn = $used.Column + $used.Columns.Count - 1
-    $wanted = @($HeaderNames | ForEach-Object { Normalize-Text $_ } | Where-Object { $_ })
-    $matches = New-Object System.Collections.Generic.List[int]
-    for ($column = $used.Column; $column -le $maxColumn; $column++) {
-        $text = Normalize-Text (Get-HeaderCellText $Worksheet $headerRow $column)
-        if ($text -and $wanted -contains $text) {
-            $matches.Add($column)
+    try {
+        $headerRow = $used.Row
+        $maxColumn = $used.Column + $used.Columns.Count - 1
+        $wanted = @($HeaderNames | ForEach-Object { Normalize-Text $_ } | Where-Object { $_ })
+        $matches = New-Object System.Collections.Generic.List[int]
+        for ($column = $used.Column; $column -le $maxColumn; $column++) {
+            $text = Normalize-Text (Get-HeaderCellText $Worksheet $headerRow $column)
+            if ($text -and $wanted -contains $text) {
+                $matches.Add($column)
+            }
         }
+        if ($matches.Count -eq 1) {
+            $column = $matches[0]
+            return [pscustomobject]@{ Column = $column; Header = Get-ColumnLetter $column; Method = 'header' }
+        }
+        if ($matches.Count -gt 1) {
+            # 同一表头出现多列时绝不任选一列：源列选错等于把整列别的数据抄进模板，
+            # 与目标列歧义同样属于批量事故。调用方显式声明「按固定列回退」时
+            # （获取/上传价格数据的源表布局已知）才退回列字母。
+            if ($FallbackOnAmbiguous -and $FallbackLetter) {
+                $number = Get-ColumnNumber $FallbackLetter
+                return [pscustomobject]@{ Column = $number; Header = $FallbackLetter.ToUpperInvariant(); Method = 'fallback-column' }
+            }
+            $locations = ($matches | ForEach-Object { Get-ColumnLetter $_ }) -join ', '
+            throw "文件 A 的字段表头 [$($HeaderNames -join ', ')] 存在多个候选列，无法安全选择：$locations"
+        }
+        if ($FallbackLetter) {
+            $number = Get-ColumnNumber $FallbackLetter
+            return [pscustomobject]@{ Column = $number; Header = $FallbackLetter.ToUpperInvariant(); Method = 'fallback-column' }
+        }
+        return $null
+    } finally {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
     }
-    if ($matches.Count -eq 1 -or ($matches.Count -gt 1 -and -not $FallbackOnAmbiguous)) {
-        $column = $matches[0]
-        return [pscustomobject]@{ Column = $column; Header = Get-ColumnLetter $column; Method = 'header' }
-    }
-    if ($FallbackLetter) {
-        $number = Get-ColumnNumber $FallbackLetter
-        return [pscustomobject]@{ Column = $number; Header = $FallbackLetter.ToUpperInvariant(); Method = 'fallback-column' }
-    }
-    return $null
 }
 
 function Find-Req05SourceColumn($Worksheet) {
@@ -401,8 +416,12 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
         )
         $matches = New-Object System.Collections.Generic.List[object]
         foreach ($worksheet in $Workbook.Worksheets) {
-            if ($worksheet.Visible -ne -1) { continue }
+            if ($worksheet.Visible -ne -1) {
+                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
+                continue
+            }
             $used = $worksheet.UsedRange
+            $keep = $false
             try {
                 $maxRow = [math]::Min(10, $used.Row + $used.Rows.Count - 1)
                 $maxColumn = [math]::Min(255, $used.Column + $used.Columns.Count - 1)
@@ -414,16 +433,23 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
                     }
                     if ($found.Count -eq $required.Count) {
                         $matches.Add($worksheet)
+                        $keep = $true
                         break
                     }
                 }
             } finally {
                 [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
+                if (-not $keep) {
+                    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
+                }
             }
         }
         if ($matches.Count -eq 0) { throw '未找到工作表“导入 单位转换”，也未找到包含六个 Req03 目标字段的工作表。' }
         if ($matches.Count -gt 1) {
             $names = ($matches | ForEach-Object { $_.Name }) -join ', '
+            foreach ($worksheet in $matches) {
+                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
+            }
             throw "多个工作表同时包含六个 Req03 目标字段，无法安全选择：$names"
         }
         return $matches[0]
@@ -432,8 +458,12 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
     if ($MappingProfile -eq 'Req02') {
         $matches = New-Object System.Collections.Generic.List[object]
         foreach ($worksheet in $Workbook.Worksheets) {
-            if ($worksheet.Visible -ne -1) { continue }
+            if ($worksheet.Visible -ne -1) {
+                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
+                continue
+            }
             $used = $worksheet.UsedRange
+            $keep = $false
             try {
                 $maxRow = [math]::Min(10, $used.Row + $used.Rows.Count - 1)
                 $maxColumn = [math]::Min(50, $used.Column + $used.Columns.Count - 1)
@@ -447,16 +477,23 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
                     }
                     if ($skuFound -and $platformSkuFound) {
                         $matches.Add($worksheet)
+                        $keep = $true
                         break
                     }
                 }
             } finally {
                 [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
+                if (-not $keep) {
+                    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
+                }
             }
         }
         if ($matches.Count -eq 0) { throw '自定义SKU：未找到同时包含 SKU 和平台SKU 的目标工作表。' }
         if ($matches.Count -gt 1) {
             $names = ($matches | ForEach-Object { $_.Name }) -join ', '
+            foreach ($worksheet in $matches) {
+                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
+            }
             throw "多个工作表同时包含 SKU 和平台SKU，无法安全选择：$names"
         }
         return $matches[0]
@@ -467,7 +504,10 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
     foreach ($worksheet in $Workbook.Worksheets) {
         # Hidden metadata sheets can contain the same labels as the visible
         # entry sheet but are never valid destinations for user data.
-        if ($worksheet.Visible -ne -1) { continue }
+        if ($worksheet.Visible -ne -1) {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
+            continue
+        }
         $used = $worksheet.UsedRange
         $score = 0
         $scanRows = [math]::Min(12, $used.Row + $used.Rows.Count - 1)
@@ -481,13 +521,22 @@ function Find-TargetSheet($Workbook, [string]$MappingProfile = 'Mainline') {
                 if ($text -eq 'main image url') { $score += 2 }
             }
         }
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
         if ($score -gt $bestScore) {
+            # 记住新的候选，释放上一次的候选 RCW；落选的工作表也立即释放。
+            if ($null -ne $best) {
+                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($best)
+            }
             $best = $worksheet
             $bestScore = $score
+        } else {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($worksheet)
         }
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
     }
     if ($null -eq $best -or $bestScore -lt 5) {
+        if ($null -ne $best) {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($best)
+        }
         throw '未找到包含 SKU、Product Name 等字段的目标工作表。'
     }
     return $best
@@ -708,15 +757,13 @@ function Find-TargetColumn($TargetColumns, [string[]]$LeafNames, [string[]]$Path
 function Find-MainlineConstantTargetColumn($TargetColumns, [string]$LeafName, [string]$Path = '', [int]$Occurrence = 1, [string]$FallbackLetter = '') {
     $wantedLeaf = Normalize-Text $LeafName
     $wantedPath = Normalize-Text $Path
+    # Path 只做「完整路径包含这一串」的比较。原来还有一条「按 ' > ' 拆段后任一段
+    # 命中即可」的分支：段是字符串，`$_.Value.Path` 恒为 $null，这条分支从未命中；
+    # 若真按段匹配，`Unit` 会同时命中净含量与四个组装尺寸列，消歧反而失效。
     $candidates = @($TargetColumns.GetEnumerator() |
         Where-Object {
             $_.Value.Leaf -eq $wantedLeaf -and
-            (-not $wantedPath -or (
-                (Normalize-Text $_.Value.Path) -like "*$wantedPath*" -or
-                (($wantedPath -split ' > ' | Where-Object { $_ }) | ForEach-Object {
-                    (Normalize-Text $_.Value.Path) -like "*$_*"
-                } | Where-Object { $_ }).Count -gt 0
-            ))
+            (-not $wantedPath -or ((Normalize-Text $_.Value.Path) -like "*$wantedPath*"))
         } |
         Sort-Object { [int]$_.Value.Column })
     if ($Occurrence -lt 1 -or $Occurrence -gt $candidates.Count) {
@@ -798,21 +845,33 @@ function Get-LastRecordRowForMappings($Worksheet, $Mappings, [int]$DataStart, [b
 }
 
 function Get-LastReq05RecordRow($Worksheet, $Mappings, [int]$DataStart) {
-    $used = $Worksheet.UsedRange
+    # 批量定位：每列一次 SpecialCells(xlCellTypeConstants)，与旧实现「HasFormula
+    # 为 false 且 Value2 非空」等价。逐行扫全 UsedRange 是 O(行数 × 列数) 次跨进程
+    # 调用；模板一旦带上格式占位行（同规模的上架模板曾到 8.8 万行），这一项就要
+    # 二十多分钟，而写入本身只有几秒。
     try {
-        $usedLastRow = $used.Row + $used.Rows.Count - 1
-        for ($row = $usedLastRow; $row -ge $DataStart; $row--) {
-            foreach ($mapping in $Mappings) {
-                $cell = $Worksheet.Cells.Item($row, [int]$mapping.Target.Column)
-                try {
-                    if ($cell.HasFormula -eq $false -and $null -ne $cell.Value2 -and [string]$cell.Value2 -ne '') {
-                        return $row
-                    }
-                } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+        return Get-LastRecordRowForMappings $Worksheet $Mappings $DataStart $false
+    } catch {
+        # SpecialCells 在受保护或结构异常的工作表上可能抛 COM 异常：回退逐行扫描，
+        # 保持旧语义（宁可慢，也不能把「有记录」误判成空表而覆盖既有数据）。
+        $used = $Worksheet.UsedRange
+        try {
+            $usedLastRow = $used.Row + $used.Rows.Count - 1
+            for ($row = $usedLastRow; $row -ge $DataStart; $row--) {
+                foreach ($mapping in $Mappings) {
+                    $cell = $Worksheet.Cells.Item($row, [int]$mapping.Target.Column)
+                    try {
+                        if ($cell.HasFormula -eq $false -and $null -ne $cell.Value2 -and [string]$cell.Value2 -ne '') {
+                            return $row
+                        }
+                    } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+                }
             }
+            return 0
+        } finally {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used)
         }
-        return 0
-    } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($used) }
+    }
 }
 
 function Convert-Req03Value([object]$Value, [string]$ValueType) {
@@ -1477,22 +1536,25 @@ try {
         Assert-WriteRegion $targetWs $req04UnitMappings $writeStart $dataRows.Count
         $stage = '写入上传价格数据'
         if ($dataRows.Count -gt 0) {
-            # Format tokens vary across Excel installations. Read the format from the
-            # template and apply it through NumberFormatLocal so the mapper also
-            # works with non-Chinese Excel installations.
-            $req04FormatCell = $null
-            $req04NumberFormatLocal = $null
-            try {
-                $req04FormatMapping = @($resolvedMappings | Where-Object { $_.Definition.Key -eq 'Length' })[0]
-                $req04FormatCell = $targetWs.Cells.Item($targetInfo.DataStart, $req04FormatMapping.Target.Column)
-                $req04NumberFormatLocal = [string]$req04FormatCell.NumberFormatLocal
-                if ([string]::IsNullOrWhiteSpace($req04NumberFormatLocal)) {
-                    throw '模板中未找到有效的 Req04 数值格式。'
-                }
-            }
-            finally {
-                if ($null -ne $req04FormatCell) {
-                    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($req04FormatCell)
+            # 每列沿用模板「自己这一列」数据首行的数字格式。以前只取 Length 列
+            # 的格式套给全部七列，模板里 K / J / CR 是常规、AN/AP/AT/AR 是两位
+            # 小数时，前三列会被改坏（同一份模板跑出来的新行格式与既有数据行
+            # 不一致）。NumberFormatLocal 仍然是为了兼容非中文 Excel 的格式记号。
+            $req04ColumnFormats = @{}
+            foreach ($mapping in $resolvedMappings) {
+                $formatCell = $null
+                try {
+                    $formatCell = $targetWs.Cells.Item($targetInfo.DataStart, $mapping.Target.Column)
+                    $formatText = [string]$formatCell.NumberFormatLocal
+                    if (-not [string]::IsNullOrWhiteSpace($formatText)) {
+                        $req04ColumnFormats[[int]$mapping.Target.Column] = $formatText
+                    }
+                } catch {
+                    # 读不到某一列的格式就让它保持模板原样，不阻断整批写入。
+                } finally {
+                    if ($null -ne $formatCell) {
+                        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($formatCell)
+                    }
                 }
             }
             foreach ($mapping in $resolvedMappings) {
@@ -1514,10 +1576,10 @@ try {
                 try {
                     $range.Value2 = $block
                     $range.HorizontalAlignment = 1
-                    # Match the numeric format already used by the template's
-                    # dimension/weight cells. NumberFormatLocal avoids failures
-                    # when the Excel UI language is not Chinese.
-                    $range.NumberFormatLocal = $req04NumberFormatLocal
+                    # 只套自己这一列的模板格式；没读到就保持模板原样。
+                    if ($req04ColumnFormats.ContainsKey([int]$mapping.Target.Column)) {
+                        $range.NumberFormatLocal = $req04ColumnFormats[[int]$mapping.Target.Column]
+                    }
                 }
                 finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
             }

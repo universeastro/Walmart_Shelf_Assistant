@@ -211,9 +211,9 @@ try {
             $cell = $firstWs.Range("${column}${row}")
             try {
                 Assert-True ([int]$cell.HorizontalAlignment -eq 1) "首次 ${column}${row} 未使用常规对齐。"
-                $referenceFormatCell = $templateWs.Range('AN7')
+                $referenceFormatCell = $templateWs.Range("${column}7")
                 try {
-                    Assert-True ([string]$cell.NumberFormatLocal -eq [string]$referenceFormatCell.NumberFormatLocal) "首次 ${column}${row} 未使用模板数值格式。"
+                    Assert-True ([string]$cell.NumberFormatLocal -eq [string]$referenceFormatCell.NumberFormatLocal) "首次 ${column}${row} 未使用模板同列数值格式（${column}7）。"
                 }
                 finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($referenceFormatCell) }
             }

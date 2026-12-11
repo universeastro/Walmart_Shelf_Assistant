@@ -383,6 +383,27 @@ class UILayoutTests(unittest.TestCase):
             warning.assert_called_once()
             open_folder.assert_not_called()
 
+    def test_double_click_output_keeps_open_button_usable_after_page_trip(self):
+        """双击输出框打开过文件后，切页再回来「打开输出位置」仍可用。
+
+        此前只写 `self.last_output`，既没记进本方案的「上次输出」，也没放行按钮：
+        双击成功打开过一次，切页回来按钮又变灰、`last_output` 被清空，看起来像
+        文件丢了。
+        """
+        output = Path(self.temp.name) / "opened.xlsx"
+        output.touch()
+        self.window.output_var.set(str(output))
+        with patch("app.os.startfile", create=True) as open_folder:
+            self.window._open_output_from_entry(self.window.output_var)
+            open_folder.assert_called_once_with(str(output.parent))
+        self.assertNotIn("disabled", self.window.open_output_button.state())
+        self.window._show_profile_page("物流数据")
+        self.window.update()
+        self.window._show_profile_page("商品基础数据")
+        self.window.update()
+        self.assertEqual(self.window.last_output, output.resolve())
+        self.assertNotIn("disabled", self.window.open_output_button.state())
+
     def test_successful_replace_shows_actual_output_path_and_action(self):
         output = Path(self.temp.name) / "result.xlsx"
         output.touch()
@@ -541,6 +562,17 @@ class UILayoutTests(unittest.TestCase):
             result = self.window._handle_drop(SimpleNamespace(data="a.xls b.xlsx"), self.window.source_var, "source")
         self.assertEqual(result, "break")
         warning.assert_called_once()
+
+    def test_drop_parse_keeps_windows_backslash_path_intact(self):
+        """裸 Windows 路径不能被 Tcl 的 splitlist 当转义序列（\\t 会变成制表符）。"""
+        raw = r"C:\temp\folder\A模板.xls"
+        self.assertEqual(self.window._parse_drop_paths(raw), [Path(raw)])
+        spaced = Path(self.temp.name) / "a b.xls"
+        spaced.touch()
+        self.assertEqual(self.window._parse_drop_paths(str(spaced)), [spaced])
+        # 被 Tcl 包成 {..} 的单条带空格路径：大括号必须脱掉，否则扩展名成 `.xls}`。
+        self.assertEqual(self.window._parse_drop_paths("{" + str(spaced) + "}"), [spaced])
+        self.assertEqual(self.window._parse_drop_paths(r"{C:\My Files\a.xls}"), [Path(r"C:\My Files\a.xls")])
 
     def test_drop_validates_extension_and_selects_req02_profile(self):
         target = Path(self.temp.name) / "02" / "B模板.xls"
@@ -737,8 +769,8 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(output.suffix, ".xls")
         self.assertEqual(output.parent, folder)
 
-    def test_manual_output_survives_template_change(self):
-        """用户手填的输出名不能被换模板覆盖（自动生成才跟随）。"""
+    def test_manual_output_survives_template_change_but_follows_source(self):
+        """换 B 只让派生值改名（手选位置保留，C37）；换 A 时强制跟随（C42）。"""
         window = self.window
         window.profile_var.set("商品基础数据")
         window.update()
@@ -761,6 +793,15 @@ class UILayoutTests(unittest.TestCase):
         window.target_var.set(str(tpl_b))
         window._set_default_output()
         self.assertEqual(window.output_var.get(), str(manual))
+
+        # 换文件 A：强制重算为「新 A 目录 + 当前模板名」，覆盖手填值。
+        new_folder = Path(self.temp.name) / "task_manual_2"
+        new_folder.mkdir()
+        new_source = new_folder / "A2.xls"
+        new_source.touch()
+        window.source_var.set(str(new_source))
+        window.update()
+        self.assertEqual(window.output_var.get(), str(new_folder / "模板B.xlsx"))
 
     def test_auto_output_follows_source_directory(self):
         """只换文件 A（同名文件换到新批次目录）时，输出目录也要跟着走（C37）。
@@ -792,13 +833,13 @@ class UILayoutTests(unittest.TestCase):
         window.update()
         self.assertEqual(Path(window.output_var.get()), batch2 / "上架模板.xlsx")
 
-        # 手填的输出不随 A 目录漂移。
+        # C42：手填的输出也随 A 目录漂移，一律重算。
         manual = batch1 / "我自己命名.xlsx"
         window.output_var.set(str(manual))
         window.update()
         window.source_var.set(str(a1))
         window.update()
-        self.assertEqual(window.output_var.get(), str(manual))
+        self.assertEqual(Path(window.output_var.get()), batch1 / "上架模板.xlsx")
 
     def test_restored_default_output_still_follows_after_restart(self):
         """重启后从配置读回的输出若就是默认值，换模板时仍要跟随。

@@ -394,6 +394,17 @@ class PathSettingsTests(unittest.TestCase):
         self.assertFalse(restored.constants_window.is_open())
         self.assertFalse(restored.mainline_constants_panel.winfo_ismapped())
 
+    def test_silent_save_failure_does_not_open_a_modal_dialog(self):
+        """关窗时写盘失败不能弹模态框：那会阻塞 destroy()，窗口关不掉。"""
+        window = self.open_app()
+        window._paths_dirty = True
+        with patch("app.os.replace", side_effect=OSError("disk full")), \
+                patch("app.MessageDialog.showwarning") as warning:
+            self.assertFalse(window._save_paths(silent=True))
+            warning.assert_not_called()
+            self.assertFalse(window._save_paths())
+            warning.assert_called_once()
+
     def test_detail_view_selection_alone_does_not_write_settings(self):
         window = self.open_app()
         window._toggle_detail("constants")

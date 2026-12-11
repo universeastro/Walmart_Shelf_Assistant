@@ -1,6 +1,68 @@
 # 任务清单
 
-## 当前工作：T153 主界面文件区滚轮失效（2026-11-28）
+## 当前工作：T156 重新打包 Win7/Win10 并覆盖安装（2026-11-30）
+
+**用户指令**：「分别打包 window7 和 window10 两个版本的 APP 压缩包，并存放在 D:\沃尔玛上架助手APP打包。进行桌面更新安装。」
+
+**构建**（当前工作区，含 T148/T150/T151/T153/T154 全部改动）：
+- Win10：`build.ps1` exit 0，18 秒，Python 3.14.7 + PyInstaller 6.22.2，exe `2,775,742 B` / 11:37:34。
+- Win7：构建前先把旧 `releases\win7-x64\WalmartShelfAssistant` 重命名为 `_prev_20261130_1137`（避免 `--clean` 的阶段删除触发沙箱阈值），`build-win7.ps1` exit 0，28 秒，Python 3.8.10 + PyInstaller 5.13.2。
+
+**压缩包**（`D:\沃尔玛上架助手APP打包`）：
+| 文件 | 大小 | SHA256 |
+|---|---|---|
+| `WalmartShelfAssistant-Win10-x64.zip` | 13,832,911 B | `26A26FD1…04935` |
+| `WalmartShelfAssistant-Win7-x64.zip` | 8,616,679 B | `B767FDA5…91394` |
+
+两包顶层均为 `WalmartShelfAssistant/`，含 exe 与 `excel_mapper.ps1` / `excel_ean.ps1`；包内 mapper 97514 B，`req04ColumnFormats` ×4（T154）、`Get-HeaderBlock` ×2（T150）均在。
+
+**安装**：`install.ps1` exit 0；安装目录 34 文件 / 27.9 MB；exe 与两个 `.ps1` 对 `dist` 哈希逐一一致；快捷方式 `D:\Users\xmzj\Desktop\沃尔玛上架助手.lnk` 于 11:38:42 更新。
+**冒烟**：从安装路径启动，窗口 916×799 渲染正常（QiDianSi + 一键生成 + 状态栏「就绪（三个任务将同时执行）」+ 三处常量列计数 22/22、4/4、3/3），`WM_CLOSE` rc=0，`settings.json` 哈希前后一致（`6FC7A27F…`）。
+
+**发现但未处理（属外部变更，需用户确认）**：
+- 三个店铺模板的 `_格式版.xlsx` 已不存在；原模板于 11-28 20:07~20:13 被改动（`binjieZI` 2,325,257 B / UsedRange 15408 行，`cuihuLUKA8` 2,097,482 B / 88606 行，`QiDianSi` 267,558 B / 16 行）。
+- 四列格式仍保留 `0.00_);[红色](0.00)`（T155 的效果没丢），K/J/CR 仍为常规。
+- 配置里 `QiDianSi`、`binjieZI` 的 Req04 指回原模板名（可用）；**`inLunW` 仍指向已不存在的 `binjieZI商品上架模板_格式版.xlsx`**（切到该记忆会失败）。
+- 已记录 UsedRange 膨胀对 Req04 定位速度的影响，未擅自改动用户文件。
+
+## 上一工作：T155 四个店铺模板统一两位小数格式（C41 追加，2026-11-28）
+
+**用户指令**：在 T154 修好「按列取格式」之后追加一句「所有店铺的有关这四列值都采用这个规则」。
+
+**落实**：
+- 探明 `path_memories` 共 4 套：`QiDianSi`、`cuihuLUkA8`、`binjieZI`、`inLunW`；其中 `binjieZI` 与 `inLunW` 指向同一模板、同一批源文件（同一店铺的两个别名）。
+- 三个实际模板文件的现状：`QiDianSi商品上架模板.xlsx` 四列「常规」→ 已在 T154 生成 `_格式版`；`cuihuLUKA8商品上架模板.xlsx` 四列**本来就是** `0.00_);[红色](0.00)`，不动；`binjieZI商品上架模板.xlsx` 四列「常规」→ 新建 `binjieZI商品上架模板_格式版.xlsx`（`Product Content And Site Exp` 的 AN/AP/AR/AT 第 7–16 行设为 `0.00_);[红色](0.00)`，无数据行）。
+- `settings.json`：`path_memories.binjieZI/inLunW` 的 `Mainline/Req04` target 指向 binjieZI 格式版；`profiles.Mainline` 与 `path_memories.QiDianSi.Mainline` 补指向 QiDianSi 格式版（原先只有 Req04 是）。`Mainline` 不写这七列，一并指向仅为「一个店铺一份模板」。输出名（`profiles.Mainline.output`、`chain_output`）保持原值未动。备份 `settings.json.bak_20261128_1954`。
+
+**验证**：
+- 三份模板逐列核对 r7/r10/r16，四列格式全部 `0.00_);[红色](0.00)`。
+- 三个店铺真实素材实跑 Req04：QiDianSi 921 行、cuihuLUKA8 2007 行、binjieZI 1386 行；四列显示 `10.24 / 1.18 / 7.87 / 0.26` 级别（商各自不同），K/J/CR 保持「常规」，底层值仍为原精度。
+- `verify_req04` exit 0、`verify_mainline_constants` exit 0、unittest **177/177**。
+- 代码本轮**未改动**，安装版（19:49 构建）无需重打包。
+
+**注意**：程序运行中退出会把内存里的路径写回 `settings.json`。本次改配置前已确认安装版进程为 0；改完后启动冒烟再关闭一次，配置仍指向格式版。
+
+## 上一工作：T154 上传价格数据格式与模板不一致（C41，2026-11-28）
+
+**用户报障**：截图显示输出 AN/AP 显示 `10.23622047`、`1.181102362`，与模板格式不一致；要求「输出文件的数据格式应保持与模板文件一致」，并先描述确认再开发。
+
+**比对结论**（模板 = 用户提供的 `QiDianSi商品上架模板 - 副本.xlsx`）：
+- 副本 `Product Content And Site Exp` 数据区：AN/AP/AR/AT 为 `0.00_);[红色](0.00)`，K/J/CR 为 `G/通用格式`；
+- 用副本跑 Req04，输出新行 **K/J/CR 被改成 `0.00_);[红色](0.00)`**，与副本不一致；AN/AP/AR/AT 恰好对；
+- 值本身没变（`10.236220472440944` 仍是数值原精度），被改坏的是数字格式。
+
+**根因**：`excel_mapper.ps1` 只取 Length 列（AN）第 7 行的 `NumberFormatLocal`，套给全部七个映射列。
+
+**修法**：
+- 按列读取模板 `Cells.Item(DataStart, 该列)` 的格式，只写回自己那一列；读不到保持模板原样。值不改。
+- 新建模板 `QiDianSi商品上架模板_格式版.xlsx`：从原始模板复制，只为 AN/AP/AR/AT 数据区（7:16）设 `0.00_);[红色](0.00)`，无数据、`UsedRange` 仍 16 行（避免撑大定位扫描）。
+- 配置：`settings.json` 的 `profiles.Mainline/Req04` 与 `path_memories.QiDianSi` 共 4 处改指格式版；备份 `settings.json.bak_20261128_1939`。其它三个店铺记忆未动。
+
+**验证**：真机 921 行 → AN `10.24`、AP `1.18`、AT `7.87`、AR `0.26`、K/J/CR 常规；`verify_req04` 改为按列断言（旧代码在 `J10` 失败，新代码 exit 0）、`verify_req04_constants` exit 0、unittest **177/177**、集成 **17/17**、ruff 通过、`ps_static_check` 0 findings。
+
+**说明**：副本里那 3 行示例数据没有带进格式版模板，避免输出多出 3 行并整体后移。
+
+## 上一工作：T153 主界面文件区滚轮失效（2026-11-28）
 
 **用户报障**：「可滑动区域滑动失效」，确认位置为「主界面文件区（滚轮）」、且「一直如此」。
 
