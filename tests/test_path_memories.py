@@ -30,10 +30,20 @@ class PathMemoryTests(unittest.TestCase):
 
     def fill(self, batch):
         result = {}
+        # source 落在批次目录、target 落在独立模板目录，避免同目录下派生输出
+        # 撞上 target 触发「_已填充」去冲突（2026-12-11 用户裁决），干扰本套
+        # 「输出由 A/B 派生」的断言。
+        batch_dir = Path(self.temp.name) / batch
+        batch_dir.mkdir(parents=True, exist_ok=True)
+        tpl_dir = Path(self.temp.name) / f"{batch}-tpl"
+        tpl_dir.mkdir(parents=True, exist_ok=True)
         for label, profile in PROFILE_LABELS.items():
             result[profile] = {}
             for key in MEMORY_KEYS:
-                value = str(Path(self.temp.name) / f"{batch}-{profile}-{key}.xlsx")
+                value = str(
+                    (batch_dir if key == "source" else tpl_dir)
+                    / f"{batch}-{profile}-{key}.xlsx"
+                )
                 self.window._profile_path_vars[label][key].set(value)
                 result[profile][key] = value
         return result
@@ -91,7 +101,9 @@ class PathMemoryTests(unittest.TestCase):
         renamed = Path(self.temp.name) / "换过的模板.xlsx"
         w._profile_path_vars["商品基础数据"]["target"].set(str(renamed))
         w.update()
-        self.assertEqual(w.output_var.get(), str(renamed), "自动值换模板后应跟随新名字")
+        # 换模板后输出跟随新名字、仍落在 source 目录（source 在 first/ 子目录）。
+        expected = Path(self.temp.name) / "first" / "换过的模板.xlsx"
+        self.assertEqual(w.output_var.get(), str(expected), "自动值换模板后应跟随新名字")
 
     def test_four_memories_switch_all_five_profiles_and_restart(self):
         w = self.window

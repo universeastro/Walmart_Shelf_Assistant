@@ -122,8 +122,8 @@ class UIIntegrationTests(unittest.TestCase):
         # C42（2026-12-11 用户裁决）：输出不进路径记忆，切回记忆后按「文件 A 目录 +
         # 文件 B 文件名」重新派生，另一套记忆里填的输出不会被带回来。
         self.assertNotEqual(self.window.output_var.get(), str(other_output))
-        # 显式指定本次输出：夹具里 A 与 B 同目录，派生值就是 B 本身，开跑会被
-        # 「输出不能覆盖输入」拦住——这是 C37 §5 的设计，不是本用例要测的东西。
+        # 显式指定本次输出：out.xlsx 与 A（fixtures）、B（文件/01）都不同名不同目录，
+        # 不触发「输出不能覆盖输入」拦截，本用例才能一路跑到真实子进程。
         self.window.output_var.set(str(output))
 
         with patch("app.CompletionDialog"):

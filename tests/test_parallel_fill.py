@@ -299,19 +299,19 @@ class ComboFillTests(unittest.TestCase):
         self.assertFalse(self.window.running)
 
     def test_rejects_output_used_as_other_source(self):
-        self._fill_paths(out2="out02.xlsx")
-        (Path(self.temp.name) / "out02.xlsx").touch()
+        # 直接设物流数据的输出 = 自定义SKU 的文件 A，构造「先后依赖」跨任务冲突。
+        # 不通过改 source 触发（改 source 会按 C42 重算输出、把冲突消掉），
+        # 而是直接 set output 变量，保留手填的冲突值。
+        paths = self._fill_paths()
         self._open_combo_page()
-        # 共用 A 被设成自定义SKU 的输出：两个任务都要读这个文件，属于先后依赖。
-        p2 = self.window._profile_path_vars[SKU_LABEL]
-        p2["source"].set(str(Path(self.temp.name) / "out02.xlsx"))
+        p5 = self.window._profile_path_vars[SHIP_LABEL]
+        p5["output"].set(str(paths["a2"]))
         with patch("app.threading.Thread") as worker, patch(
             "app.MessageDialog.showwarning"
         ) as warning:
             self.window.run_mapping()
         worker.assert_not_called()
-        # 共用 A 之后，这条冲突先被「输出不能覆盖自己的文件 A」拦下；
-        # 跨任务那两条检查保留作兜底，所以两种文案都算通过。
+        # 跨任务检查：物流数据的输出被设为自定义SKU 的文件 A，属于先后依赖。
         message = warning.call_args.args[1]
         self.assertTrue("不能覆盖" in message or "先后依赖" in message, message)
 

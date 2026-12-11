@@ -5,7 +5,8 @@
     文件 C / 价格计算模板 B / 输出文件 / 统一导出范围）；
   · 就绪状态要求 A、上架模板 B、文件 C、价格计算模板 B 与最终输出五项齐备；
   · 输出文件默认 = 文件 D 的文件名 + 文件 A 目录（与模板同名，与店铺名无关）；
-  · A 与 D 同目录（真实布局 `文件/01/`）时默认输出等于 D，开跑前必须拒绝；
+  · A 与 D 同目录（真实布局 `文件/01/`）时默认输出自动加「_已填充」避免撞模板；
+    手填的输出撞上 D 时开跑前必须拒绝；
   · 三个映射步骤的 mapper 命令行参数构造正确（含 -WriteStartRow 与常量）；
   · 第④步的 excel_ean.ps1 参数取第①步的 writeStartRow / rowsWritten；
   · 三步全成功与中途失败的汇总逻辑，以及 EAN 不足时的专用提示。
@@ -559,11 +560,27 @@ class ChainFlowTests(unittest.TestCase):
         self.window.update()
         return {"a": a, "template": template, "ean": ean, "price_target": price_target}
 
-    def test_chain_rejects_output_equal_to_template_in_same_directory(self):
-        """C37：默认输出 == 文件 D 时必须在开跑前拒绝，且点名是哪一个输入。"""
+    def test_chain_default_output_auto_deconflicts_in_same_directory(self):
+        """A 与 D 同目录时，默认输出自动改为「<模板名>_已填充」，不再撞模板。
+
+        用户裁决（2026-12-11）：派生值撞上输入文件时自动改名，而不是报错让用户
+        手改。手填的输出撞上输入仍照 C37 拦截（见下方用例）。
+        """
         self._open_chain_page()
         paths = self._fill_chain_paths_same_directory()
-        # 先确认默认值本身确实与 D 撞名——这是本用例的前提，不是实现细节。
+        # 派生值不再等于 D：自动加了 _已填充 后缀，且仍落在 A 目录。
+        final = Path(self.window.chain_final_output_var.get())
+        self.assertNotEqual(final.resolve(), paths["template"].resolve())
+        self.assertEqual(final.name, "B模板01_已填充.xlsx")
+        self.assertEqual(final.parent, paths["template"].parent)
+
+    def test_chain_rejects_manual_output_equal_to_template(self):
+        """手填的输出 == 文件 D 时仍须在开跑前拒绝，并点名是哪一个输入（C37）。"""
+        self._open_chain_page()
+        paths = self._fill_chain_paths_same_directory()
+        # 用户手填：把输出改回模板本身（绕过自动去冲突）。
+        self.window.chain_final_output_var.set(str(paths["template"]))
+        self.window.update()
         self.assertEqual(
             Path(self.window.chain_final_output_var.get()).resolve(),
             paths["template"].resolve(),

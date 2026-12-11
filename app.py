@@ -3394,6 +3394,21 @@ class ShelfAssistant(tk.Tk):
         """链页「输出文件」的程序性写入。"""
         self.chain_final_output_var.set(value)
 
+    def _deconflicted_default_output(self, source, target):
+        """由「文件 A 目录 + 模板文件名」派生默认输出；撞上输入文件时自动改名。
+
+        文件 A 与模板同目录且同名时，朴素派生值正好等于模板（或 A）本身，开跑
+        会被「输出不能覆盖输入」拦下。用户裁决（2026-12-11）：派生值撞上输入
+        文件时自动改为「<模板名>_已填充<扩展名>」，而不是报错让用户手改。用户
+        手选/手填的输出撞上输入仍照 C37 拦截，不受这里影响。
+        """
+        name = Path(target).name
+        candidate = Path(source).parent / name
+        if self._same_path(candidate, source) or self._same_path(candidate, target):
+            stem = Path(target).stem
+            candidate = Path(source).parent / (stem + "_已填充" + Path(target).suffix)
+        return str(candidate)
+
     def _default_output_for(self, profile_label):
         """按当前的文件 A / 文件 B 算出该方案的默认输出路径；缺任一项返回空串。"""
         path_vars = self._profile_path_vars[profile_label]
@@ -3402,7 +3417,7 @@ class ShelfAssistant(tk.Tk):
         if not source or not target:
             return ""
         # 输出默认命名 = 模板（文件 B）主文件名 + 扩展名，完全同名；目录跟随文件 A。
-        return str(Path(source).parent / Path(target).name)
+        return self._deconflicted_default_output(source, target)
 
     def _chain_default_output(self):
         """链页最终输出的默认路径：文件 D 的文件名 + 文件 A 的目录。"""
@@ -3410,7 +3425,7 @@ class ShelfAssistant(tk.Tk):
         template = self._profile_path_vars["商品基础数据"]["target"].get().strip()
         if not source or not template:
             return ""
-        return str(Path(source).with_name(Path(template).name))
+        return self._deconflicted_default_output(source, template)
 
     def _remember_default_outputs(self):
         """记下当前 A/B 组合派生出的默认值，供「当前输出是否仍是派生值」判断。"""
@@ -3426,8 +3441,7 @@ class ShelfAssistant(tk.Tk):
            完全覆盖（C42）。
         3. 用户手选的名字 + `force` + `dir_only=True`（合并页/一键生成把共用 A
            连带同步到另一方案）→ **只跟随目录**，名字保留。连带写入不是用户改
-           那个方案的 A，冲掉他为该方案单独起的名字没有依据；同目录布局下还会
-           派生出与模板同名的非法输出，开跑直接被「输出不能覆盖输入」拦住。
+           那个方案的 A，冲掉他为该方案单独起的名字没有依据。
         4. 用户手选的名字 + 非 `force`（换文件 B）→ 不动（C37）。
         """
         if self._same_path(default_now, current):

@@ -47,8 +47,9 @@ class TriplePageTests(unittest.TestCase):
     def _fill_all(self):
         a = self._touch("选品.xls")
         ean = self._touch("WAL_EAN.xlsx")
-        # 模板与 A 分目录（与真实布局一致）。C42 起输出一律 = 「A 目录 + 模板名」，
-        # 若模板与 A 同目录，输出就会等于模板本身，被「不能覆盖文件 B」拦住。
+        # 模板与 A 分目录（与真实布局一致）。C42 起输出一律 = 「A 目录 + 模板名」；
+        # 若模板与 A 同目录同名，默认输出自动加「_已填充」后缀避免撞模板
+        # （2026-12-11 用户裁决）。
         tpl_dir = Path(self.temp.name) / "模板"
         tpl_dir.mkdir(parents=True, exist_ok=True)
         sku_target = tpl_dir / "自定义SKU模板.xlsx"
@@ -174,11 +175,10 @@ class TriplePageTests(unittest.TestCase):
         errors = self.window._triple_cross_checks(jobs)
         self.assertTrue(any("指向同一个文件" in e for e in errors))
 
-    def test_triple_chain_rejects_output_equal_to_template_in_same_directory(self):
-        """真实布局 `文件\\01\\`：A 与 D 同目录时默认输出等于 D，必须拦住（C37）。
+    def test_triple_chain_default_output_auto_deconflicts_in_same_directory(self):
+        """A 与 D 同目录时，一键生成的默认输出自动改为「<模板名>_已填充」。
 
-        原 `_fill_all` 把模板放进独立 `模板/` 子目录，正好绕开了这条路径；只在
-        链页做校验的话，一键生成页仍会跑到第③步才失败。
+        用户裁决（2026-12-11）：派生值撞上输入文件时自动改名；手填撞输入仍被拦。
         """
         self._fill_all()
         folder = Path(self.temp.name) / "01"
@@ -191,6 +191,28 @@ class TriplePageTests(unittest.TestCase):
         self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(template))
         self.window.chain_final_output_var.set("")
         self.window._update_chain_final_output()
+        self.window.update()
+        final = Path(self.window.chain_final_output_var.get())
+        self.assertNotEqual(final.resolve(), template.resolve())
+        self.assertEqual(final.name, "B模板01_已填充.xlsx")
+        self.assertEqual(final.parent, template.parent)
+        # 自动去冲突后，job 能正常打包，不再报「文件 D」冲突。
+        job, errors = self.window._collect_triple_chain_job()
+        self.assertIsNotNone(job)
+        self.assertEqual(errors, [])
+
+    def test_triple_chain_rejects_manual_output_equal_to_template(self):
+        """手填的输出 == 文件 D 时仍须拦截（C37），即使 A 与 D 同目录。"""
+        self._fill_all()
+        folder = Path(self.temp.name) / "01"
+        folder.mkdir(parents=True, exist_ok=True)
+        a = folder / "A模板01.xls"
+        a.touch()
+        template = folder / "B模板01.xlsx"
+        template.touch()
+        self.window._profile_path_vars[MAINLINE_LABEL]["source"].set(str(a))
+        self.window._profile_path_vars[MAINLINE_LABEL]["target"].set(str(template))
+        self.window.chain_final_output_var.set(str(template))
         self.window.update()
         self.assertEqual(
             Path(self.window.chain_final_output_var.get()).resolve(),

@@ -76,17 +76,20 @@ $range.NumberFormatLocal = $req04NumberFormatLocal     # 套到全部七列
 2. **触发时机**：文件 B / 文件 D 变量变化（`_target_changed` → `_set_default_output`；链页经 `_mark_paths_dirty` → `_update_chain_final_output`）、**文件 A 变量变化**（`_source_changed` → `_set_default_output`，只换目录时输出目录要跟着走，否则新批次的选品会被写进旧批次目录）、进入链页 / 一键生成页（`_show_profile_page`）、选完 A 或 B/D（`_choose_target` / `_choose_chain_path` 等）、以及 `_regenerate_default_outputs()`。
 3. **开跑前必须拦「输出 == 输入」**：`_chain_input_files()` 列出 A / B（价格模板）/ C / D，`_chain_output_conflict()` 用 `resolve()` 做同一性判断（兼容相对路径、大小写、短路径）。冲突时的报错要**点名是哪一个输入**，不能只说「不能覆盖 A、B、C、D」。
 4. **中间产物同样要拦**：中间产物名固定取「文件 B（价格模板）」的文件名、落在文件 A 目录。A 与价格模板同目录时它会与模板 B 本身重合，第②步会把用户的价格模板写坏。链页与一键生成页的 ① 都要在开跑前拒绝。
-5. **为什么必须前置**：不拦的话，第③步才在 `Assert-WriteRegion` 失败，前两步白跑几分钟，且报错不指向真正原因。用户真实布局 `文件\01\`（A 与 D 同目录）下默认值必然触发。
+5. **为什么必须前置**：不拦的话，第③步才在 `Assert-WriteRegion` 失败，前两步白跑几分钟，且报错不指向真正原因。
+6. **派生值撞输入时自动改名（C42，2026-12-11 用户裁决）**：默认输出由「A 目录 + 模板文件名」派生时，若结果与文件 A 或模板本身重合（A 与模板同目录即触发），自动改为「<模板名>_已填充<扩展名>」，落在 A 目录。用户手选/手填的输出撞上输入仍照第 3 条拦截，不受此自动改名影响。`_default_output_for` / `_chain_default_output` 统一经 `_deconflicted_default_output()` 派生。
 
 ## 验收标准
 
-- `test_chain_rejects_output_equal_to_template_in_same_directory`：A 与 D 同目录 → 默认输出 == D → `_run_chain_mapping` 起线程前就拒绝，提示里含「文件 D（上架模板）」。
+- `test_chain_default_output_auto_deconflicts_in_same_directory`：A 与 D 同目录 → 默认输出自动改为「B模板01_已填充.xlsx」、落在 A 目录，不再等于 D。
+- `test_chain_rejects_manual_output_equal_to_template`：手填输出 == 文件 D 时 `_run_chain_mapping` 起线程前仍拒绝，提示里含「文件 D（上架模板）」（C37 手填拦截保留）。
 - `test_auto_output_follows_new_template_name_and_extension`：换文件 B（同扩展名、不同扩展名各一次）后自动生成的输出名/扩展名跟随新模板，目录仍是文件 A 目录。
 - `test_manual_output_survives_template_change`：手填输出名在换模板后不变。
 - `test_auto_output_follows_source_directory`：只换文件 A（同名文件换到新批次目录）时，自动输出的**目录**跟随新 A；手填值不随目录漂移。
 - `test_restored_default_output_still_follows_after_restart`：旧式配置重启后读回的「默认值输出」仍被认作自动值，换模板时跟随。
 - `test_chain_final_output_follows_new_template` / `test_chain_final_output_survives_template_change_when_manual`：链页最终输出同样区分自动与手填。
-- `test_triple_chain_rejects_output_equal_to_template_in_same_directory`：一键生成页同一布局下 `_collect_triple_chain_job` 返回错误、不返回 job。
+- `test_triple_chain_default_output_auto_deconflicts_in_same_directory`：一键生成页同一布局下默认输出自动去冲突，`_collect_triple_chain_job` 正常打包、无错误。
+- `test_triple_chain_rejects_manual_output_equal_to_template`：一键生成页手填输出 == 文件 D 时 `_collect_triple_chain_job` 返回错误、不返回 job。
 - `test_chain_rejects_middle_output_equal_to_price_template`：价格模板与 A 同目录时，中间产物撞模板 B 同样被拒绝。
 
 ---

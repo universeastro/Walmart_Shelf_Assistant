@@ -685,8 +685,10 @@ class UILayoutTests(unittest.TestCase):
         self.assertEqual(self.window.profile_var.get(), "获取价格数据")
         self.assertEqual(self.window.target_var.get(), str(target))
         # 文件 A 未选时不生成输出；选 A 后输出与模板同名、扩展名跟随模板。
+        # A 放到子目录、与 B 分目录，避免派生值撞上 B 本身触发「_已填充」去冲突。
         self.assertEqual(self.window.output_var.get(), "")
-        source = Path(self.temp.name) / "a.xls"
+        source = Path(self.temp.name) / "sub" / "a.xls"
+        source.parent.mkdir()
         source.touch()
         self.window.source_var.set(str(source))
         self.window._set_default_output()
