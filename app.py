@@ -26,6 +26,45 @@ MAPPER = APP_DIR / "excel_mapper.ps1"
 EAN_MAPPER = APP_DIR / "excel_ean.ps1"
 EAN_INSUFFICIENT_CODE = "EAN_INSUFFICIENT"
 EAN_INSUFFICIENT_MESSAGE = "匹配商品上架模板EAN不足，请更新EAN编码文件。"
+# 填充结束后的 Excel 残留清扫（C44）。Excel 自动化实例即使调过 Quit() 也可能
+# 留在后台；实例非正常退出后，Office 还会以 /restore 拉起一个停在「开始屏幕」
+# 的可见 Excel。整批任务结束后按「本批开始时间」定向清理：只碰本批期间新出现
+# 的 /automation 与 /restore 实例，绝不碰用户自己打开的表格。
+# {since} 由 build_excel_sweep_command 填入；脚本里不使用 .format，避免大括号冲突。
+EXCEL_SWEEP_SCRIPT = """$ErrorActionPreference = 'SilentlyContinue'
+$since = [datetime]::ParseExact('{since}', 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+$cutoff = Get-Date
+# 第 1 轮：本批期间产生的自动化实例（可见的 /restore 恢复窗口不在此列）。
+Get-CimInstance Win32_Process -Filter "Name='EXCEL.EXE'" |
+    Where-Object {
+        $_.CommandLine -and $_.CommandLine -match '/automation' -and
+        $_.CreationDate -and $_.CreationDate -ge $since -and $_.CreationDate -lt $cutoff
+    } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Start-Sleep -Milliseconds 900
+# 第 2 轮：清理因上一轮结束而由 Office 重新拉起的恢复窗口。只认 /restore，
+# 这样即使此时用户正好开始新一批填充（它的 Excel 是 /automation），也不会误伤。
+Get-CimInstance Win32_Process -Filter "Name='EXCEL.EXE'" |
+    Where-Object {
+        $_.CommandLine -and $_.CommandLine -match '/restore' -and
+        $_.CreationDate -and $_.CreationDate -ge $since
+    } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+"""
+
+
+def build_excel_sweep_command(since):
+    """构造残留清扫命令。since 之前就已存在的 Excel 一律不动。"""
+    stamp = since.strftime("%Y-%m-%dT%H:%M:%S")
+    return [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        EXCEL_SWEEP_SCRIPT.replace("{since}", stamp),
+    ]
 APP_ICON = APP_DIR / "assets" / "app_icon.ico"
 SETTINGS_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".config") / "WalmartShelfAssistant" / "settings.json"
 PROFILE_LABELS = {"商品基础数据": "Mainline", "自定义SKU": "Req02", "获取价格数据": "Req03", "上传价格数据": "Req04", "物流数据": "Req05"}
@@ -784,6 +823,12 @@ class ShelfAssistant(tk.Tk):
         # 并发写，所以配一把锁。
         self._active_subprocesses = []
         self._subprocess_lock = threading.Lock()
+        # 本批任务的开始时间；非 None 表示有一批 Excel 自动化跑过、结束后需要
+        # 清扫残留进程（C44）。整批结算与关窗各清一次，清理完立即置 None。
+        self._batch_started_at = None
+        # 本批真正拉起过几个 PowerShell（含 Excel）。校验失败、测试里线程被 patch
+        # 掉时计数为 0，清扫直接跳过，不去碰现场。
+        self._excel_runs_started = 0
         self.completion_dialog = None
         self._field_tip = None
         self.last_output = None
@@ -1755,6 +1800,13 @@ class ShelfAssistant(tk.Tk):
                 pass
             self._fit_after_id = None
         self._terminate_active_subprocesses()
+        # 关窗时进程马上退出，后台线程来不及跑完，必须同步清扫；先把窗口收掉，
+        # 别让用户等着一个已经"关了一半"的界面（C44）。
+        try:
+            self.withdraw()
+        except tk.TclError:  # pragma: no cover - 窗口已销毁
+            pass
+        self._sweep_excel_leftovers(blocking=True)
         self._save_paths(silent=True)
         super().destroy()
 
@@ -3574,6 +3626,8 @@ class ShelfAssistant(tk.Tk):
         self.status_label.configure(style="Hint.TLabel")
         self.progress.start(12)
         self.running = True
+        self._batch_started_at = datetime.now()
+        self._excel_runs_started = 0
         self.run_button.configure(state="disabled", text="正在填充...")
         for control in self.all_file_controls:
             control.configure(state="disabled")
@@ -3628,6 +3682,8 @@ class ShelfAssistant(tk.Tk):
         self.profile_combo.configure(state="readonly")
         self._refresh_memory_controls()
         self._update_row_mode_controls()
+        # 整批任务已结束（并行页要等所有任务都结束才走到这里），清掉 Excel 残留。
+        self._sweep_excel_leftovers()
 
     def run_mapping(self):
         if self.running:
@@ -4512,6 +4568,7 @@ class ShelfAssistant(tk.Tk):
         )
         with self._subprocess_lock:
             self._active_subprocesses.append(proc)
+        self._excel_runs_started += 1
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -4556,6 +4613,46 @@ class ShelfAssistant(tk.Tk):
                     pass
             except Exception:  # pragma: no cover
                 pass
+
+    def _sweep_excel_leftovers(self, *, blocking=False):
+        """清扫本批任务留下的 Excel 残留（C44）。
+
+        整批任务结束时（`_restore_idle_ui`）异步跑一次；关窗时（`destroy`）同步跑，
+        因为进程马上要退出，后台线程来不及完成。没跑过任务（`_batch_started_at`
+        为 None）就什么都不做——绝不动用户自己打开的 Excel。
+        """
+        since = getattr(self, "_batch_started_at", None)
+        if since is None:
+            return
+        self._batch_started_at = None
+        # 一次 PowerShell 都没真起过（校验期失败、或测试里线程被 patch），
+        # 现场不会有我们留下的 Excel，清扫必须完全跳过。
+        if getattr(self, "_excel_runs_started", 0) <= 0:
+            return
+        self._excel_runs_started = 0
+        if os.name != "nt":
+            return
+        if blocking:
+            self._sweep_excel_leftovers_worker(since)
+            return
+        try:
+            threading.Thread(target=self._sweep_excel_leftovers_worker, args=(since,),
+                             daemon=True).start()
+        except Exception:  # pragma: no cover - 线程创建失败极罕见
+            # 清扫只是收尾兜底，起不了线程绝不能影响已经完成的填充结果。
+            pass
+
+    def _sweep_excel_leftovers_worker(self, since):
+        try:
+            subprocess.run(
+                build_excel_sweep_command(since),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=20,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception:  # pragma: no cover - 清扫失败保持静默
+            pass
 
     def _run_chain_step(self, step):
         """同步执行一个链步骤（subprocess 调用对应 PowerShell 脚本），返回 (payload, returncode)。"""

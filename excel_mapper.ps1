@@ -1860,9 +1860,15 @@ finally {
     if ($sourceWb) { try { $sourceWb.Close($false) } catch {} }
     if ($req05TemplateWb) { try { $req05TemplateWb.Close($false) } catch {} }
     if ($targetWb) { try { $targetWb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
-    foreach ($object in @($sourceUsed, $sourceWs, $sourceUnitsWs, $sourcePriceWs, $targetWs, $req05TemplateWs, $sourceWb, $req05TemplateWb, $targetWb, $excel)) {
+    # 先释放工作表/区域引用，再 Quit（C44）。只 Quit 不释放时 Excel 会认为仍有
+    # 活引用，进程留在后台；随后 Office 的异常关闭恢复还会以 /restore 拉起一个
+    # 停在「开始屏幕」的可见窗口——用户看到的就是「填充完成后又冒出一个 Excel」。
+    foreach ($object in @($sourceUsed, $sourceWs, $sourceUnitsWs, $sourcePriceWs, $targetWs, $req05TemplateWs, $sourceWb, $req05TemplateWb, $targetWb)) {
         if ($object) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($object) } catch {} }
+    }
+    if ($excel) {
+        try { $excel.Quit() } catch {}
+        try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) } catch {}
     }
     if ($workingTargetPath -and (Test-Path -LiteralPath $workingTargetPath)) {
         Remove-Item -LiteralPath $workingTargetPath -Force -ErrorAction SilentlyContinue

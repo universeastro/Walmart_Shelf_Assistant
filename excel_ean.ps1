@@ -543,9 +543,14 @@ finally {
     }
     if ($outputWb) { try { $outputWb.Close($false) } catch {} }
     if ($eanWb) { try { $eanWb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
-    foreach ($object in @($outputWb, $eanWb, $excel)) {
+    # 先释放工作簿引用再 Quit（C44）：只 Quit 不释放时 Excel 进程会留在后台，
+    # Office 随后还可能以 /restore 拉起一个停在开始屏幕的可见窗口。
+    foreach ($object in @($outputWb, $eanWb)) {
         if ($object) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($object) } catch {} }
+    }
+    if ($excel) {
+        try { $excel.Quit() } catch {}
+        try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) } catch {}
     }
     [GC]::Collect()
     [GC]::WaitForPendingFinalizers()
