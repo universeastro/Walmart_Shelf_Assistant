@@ -71,7 +71,7 @@ class PathMemoryTests(unittest.TestCase):
         w = self.window
         self.fill("first")
         derived = w.output_var.get()
-        self.assertTrue(derived.endswith("-Mainline-target.xlsx"), derived)
+        self.assertTrue(derived.endswith("-Mainline-target_已填充.xlsx"), derived)
 
         # 临时改一个输出名：只影响当前这一次，切记忆后必须按该记忆的 A/B 重算。
         w.output_var.set(str(Path(self.temp.name) / "临时输出.xlsx"))
@@ -92,7 +92,7 @@ class PathMemoryTests(unittest.TestCase):
         self.fill("first")
         auto_output = w.output_var.get()
         self.assertTrue(auto_output, "填完 A/B 应自动生成输出名")
-        self.assertTrue(w.output_var.get().endswith("-Mainline-target.xlsx"), auto_output)
+        self.assertTrue(w.output_var.get().endswith("-Mainline-target_已填充.xlsx"), auto_output)
 
         self.assertTrue(w._add_path_memory("second", blank=True))
         self.assertTrue(w._switch_path_memory("默认路径"))
@@ -101,8 +101,8 @@ class PathMemoryTests(unittest.TestCase):
         renamed = Path(self.temp.name) / "换过的模板.xlsx"
         w._profile_path_vars["商品基础数据"]["target"].set(str(renamed))
         w.update()
-        # 换模板后输出跟随新名字、仍落在 source 目录（source 在 first/ 子目录）。
-        expected = Path(self.temp.name) / "first" / "换过的模板.xlsx"
+        # 换模板后输出跟随新名字（带「_已填充」）、仍落在 source 目录（source 在 first/ 子目录）。
+        expected = Path(self.temp.name) / "first" / "换过的模板_已填充.xlsx"
         self.assertEqual(w.output_var.get(), str(expected), "自动值换模板后应跟随新名字")
 
     def test_four_memories_switch_all_five_profiles_and_restart(self):

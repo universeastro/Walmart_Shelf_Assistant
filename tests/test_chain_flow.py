@@ -41,6 +41,7 @@ from app import (  # noqa: E402
     MAINLINE_CONSTANT_FIELDS,
     REQ04_UNIT_FIELDS,
     ShelfAssistant,
+    filled_output_name,
 )
 
 MAINLINE_LABEL = "商品基础数据"
@@ -404,19 +405,19 @@ class ChainFlowTests(unittest.TestCase):
     def test_chain_default_final_output_name(self):
         self._open_chain_page()
         paths = self._fill_chain_paths()
-        # 最终输出文件名与模板（文件 D）完全同名，落在文件 A（初始数据）目录。
-        final_name = "QiDianSi商品上架模板.xlsx"
+        # 最终输出名 = 模板（文件 D）主名 + 「_已填充」，落在文件 A（初始数据）目录。
+        final_name = "QiDianSi商品上架模板_已填充.xlsx"
         expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
 
     def test_chain_final_output_ignores_store_name(self):
         self._open_chain_page()
         paths = self._fill_chain_paths()
-        # 最终输出文件名与模板同名，与店铺名无关（旧版曾用「日期+店铺名」命名）。
+        # 最终输出名由模板名派生，与店铺名无关（旧版曾用「日期+店铺名」命名）。
         self.window._active_path_memory = "奇点店铺"
         self.window.chain_final_output_var.set("")  # 清空后触发默认重填
         self.window._update_chain_final_output()
-        final_name = "QiDianSi商品上架模板.xlsx"
+        final_name = "QiDianSi商品上架模板_已填充.xlsx"
         expected = str(paths["a"].with_name(final_name))
         self.assertEqual(self.window.chain_final_output_var.get(), expected)
 
@@ -425,7 +426,7 @@ class ChainFlowTests(unittest.TestCase):
         paths = self._fill_chain_paths()
         self.assertEqual(
             Path(self.window.chain_final_output_var.get()).name,
-            "QiDianSi商品上架模板.xlsx",
+            "QiDianSi商品上架模板_已填充.xlsx",
         )
         # 换文件 D（上架模板）：自动生成的最终输出名要跟着改，否则会写到旧名字。
         new_template = paths["template"].with_name("QiDianSi物流模板.xlsx")
@@ -434,7 +435,7 @@ class ChainFlowTests(unittest.TestCase):
         self.window._update_chain_final_output()
         self.assertEqual(
             self.window.chain_final_output_var.get(),
-            str(paths["a"].with_name("QiDianSi物流模板.xlsx")),
+            str(paths["a"].with_name("QiDianSi物流模板_已填充.xlsx")),
         )
 
     def test_chain_final_output_follows_source_even_when_manual(self):
@@ -450,7 +451,7 @@ class ChainFlowTests(unittest.TestCase):
         self.window._update_chain_final_output()
         self.assertEqual(self.window.chain_final_output_var.get(), str(manual), "换 D 不应冲掉手填值")
 
-        # 换 A：强制重算为「新 A 目录 + 文件 D 文件名」。
+        # 换 A：强制重算为「新 A 目录 + 文件 D 主名_已填充」。
         new_a = Path(self.temp.name) / "012" / "选品.xls"
         new_a.parent.mkdir(parents=True, exist_ok=True)
         new_a.touch()
@@ -458,7 +459,7 @@ class ChainFlowTests(unittest.TestCase):
         self.window._update_chain_final_output(force=True)
         self.assertEqual(
             self.window.chain_final_output_var.get(),
-            str(new_a.parent / "另一个上架模板.xlsx"),
+            str(new_a.parent / "另一个上架模板_已填充.xlsx"),
         )
 
     def test_chain_step_command_builds_write_start_and_constants(self):
@@ -594,16 +595,39 @@ class ChainFlowTests(unittest.TestCase):
         self.assertIn("不能覆盖", message)
         self.assertIn("文件 D（上架模板）", message)
 
-    def test_chain_rejects_middle_output_equal_to_price_template(self):
-        """中间产物 = A 目录 + 价格模板名；两者同目录时会把价格模板写坏（C37）。"""
+    def test_chain_middle_output_gets_filled_suffix(self):
+        """C43：中间产物名带「_已填充」，A 与价格模板同目录也不再覆盖模板。
+
+        旧规则下中间产物 = A 目录 + 价格模板名，两者同目录时它正好等于模板本身，
+        第②步会把价格模板写坏，只能在开跑前拦下并要求用户挪文件。改成一律带后缀
+        后这种重合在结构上不存在，这条拦截对正常流程不再触发。
+        """
         self._open_chain_page()
         paths = self._fill_chain_paths_same_directory(
             price_in_same_dir=True, template_in_same_dir=False
         )
-        self.assertNotEqual(
-            Path(self.window.chain_final_output_var.get()).resolve(),
-            paths["template"].resolve(),
+        middle = paths["a"].parent / filled_output_name(paths["price_target"])
+        self.assertNotEqual(middle.resolve(), paths["price_target"].resolve())
+        self.assertEqual(middle.name, "XPY沃尔玛价格计算_已填充.xls")
+        with patch.object(self.window, "_auto_show_log"):
+            with patch("app.threading.Thread") as thread:
+                self.window._run_chain_mapping()
+        thread.assert_called_once()
+
+    def test_chain_rejects_middle_output_collision(self):
+        """兜底：价格模板本身已叫「X_已填充」时，幂等会让中间产物撞上它，必须拦。
+
+        这是「不叠加后缀」这条幂等规则的唯一副作用：模板主名已带后缀 → 中间产物
+        与模板同名。此时仍按 C37 在开跑前拦下并点名是哪个输入。
+        """
+        self._open_chain_page()
+        paths = self._fill_chain_paths_same_directory(
+            price_in_same_dir=True, template_in_same_dir=False
         )
+        collide = paths["price_target"].with_name("XPY沃尔玛价格计算_已填充.xls")
+        collide.touch()
+        self.window._profile_path_vars[REQ03_LABEL]["target"].set(str(collide))
+        self.window.update()
         with patch("app.MessageDialog.showwarning") as warning:
             with patch.object(self.window, "_auto_show_log"):
                 with patch("app.threading.Thread") as thread:

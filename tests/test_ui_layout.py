@@ -684,15 +684,14 @@ class UILayoutTests(unittest.TestCase):
         confirm.assert_called_once()
         self.assertEqual(self.window.profile_var.get(), "获取价格数据")
         self.assertEqual(self.window.target_var.get(), str(target))
-        # 文件 A 未选时不生成输出；选 A 后输出与模板同名、扩展名跟随模板。
-        # A 放到子目录、与 B 分目录，避免派生值撞上 B 本身触发「_已填充」去冲突。
+        # 文件 A 未选时不生成输出；选 A 后默认名 = 模板主名 + 「_已填充」，扩展名跟随模板。
         self.assertEqual(self.window.output_var.get(), "")
         source = Path(self.temp.name) / "sub" / "a.xls"
         source.parent.mkdir()
         source.touch()
         self.window.source_var.set(str(source))
         self.window._set_default_output()
-        self.assertEqual(Path(self.window.output_var.get()).name, "XPY沃尔玛价格计算.xls")
+        self.assertEqual(Path(self.window.output_var.get()).name, "XPY沃尔玛价格计算_已填充.xls")
         self.assertEqual(Path(self.window.output_var.get()).parent, source.parent)
 
     def test_req03_save_dialog_and_worker_use_req03_contract(self):
@@ -756,20 +755,47 @@ class UILayoutTests(unittest.TestCase):
         window.source_var.set(str(source))
         window.target_var.set(str(listing))
         window._set_default_output("获取价格数据")
-        self.assertEqual(Path(window.output_var.get()).name, "上架模板.xlsx")
+        self.assertEqual(Path(window.output_var.get()).name, "上架模板_已填充.xlsx")
 
-        # 同扩展名换模板：必须改成新模板名。
+        # 同扩展名换模板：必须改成新模板名（C43：默认名一律带「_已填充」）。
         window.target_var.set(str(other_same_ext))
         window._set_default_output("获取价格数据")
-        self.assertEqual(Path(window.output_var.get()).name, "另一个模板.xlsx")
+        self.assertEqual(Path(window.output_var.get()).name, "另一个模板_已填充.xlsx")
 
         # 换不同扩展名：名字与扩展名都跟随，目录仍是文件 A 目录。
         window.target_var.set(str(price))
         window._set_default_output("获取价格数据")
         output = Path(window.output_var.get())
-        self.assertEqual(output.name, "价格计算.xls")
+        self.assertEqual(output.name, "价格计算_已填充.xls")
         self.assertEqual(output.suffix, ".xls")
         self.assertEqual(output.parent, folder)
+
+    def test_default_output_suffix_is_idempotent(self):
+        """C43 幂等：模板主名已带「_已填充」时原样沿用，不叠成 X_已填充_已填充。
+
+        拿上一次的产物当模板继续跑是很自然的操作；不幂等的话后缀会无限累积，
+        且「当前输出是否仍是派生值」的判断会随之漂移。
+        """
+        window = self.window
+        window.profile_var.set("商品基础数据")
+        window.update()
+        folder = Path(self.temp.name) / "idem"
+        folder.mkdir()
+        source = folder / "A.xls"
+        source.touch()
+        template = folder / "X_已填充.xlsx"
+        template.touch()
+        window.source_var.set(str(source))
+        window.target_var.set(str(template))
+        window._set_default_output()
+        self.assertEqual(Path(window.output_var.get()).name, "X_已填充.xlsx")
+
+        # 无扩展名的模板也不应产出带多余点的名字。
+        bare = folder / "无扩展名"
+        bare.touch()
+        window.target_var.set(str(bare))
+        window._set_default_output()
+        self.assertEqual(Path(window.output_var.get()).name, "无扩展名_已填充")
 
     def test_manual_output_survives_template_change_but_follows_source(self):
         """换 B 只让派生值改名（手选位置保留，C37）；换 A 时强制跟随（C42）。"""
@@ -796,14 +822,14 @@ class UILayoutTests(unittest.TestCase):
         window._set_default_output()
         self.assertEqual(window.output_var.get(), str(manual))
 
-        # 换文件 A：强制重算为「新 A 目录 + 当前模板名」，覆盖手填值。
+        # 换文件 A：强制重算为「新 A 目录 + 当前模板名_已填充」，覆盖手填值。
         new_folder = Path(self.temp.name) / "task_manual_2"
         new_folder.mkdir()
         new_source = new_folder / "A2.xls"
         new_source.touch()
         window.source_var.set(str(new_source))
         window.update()
-        self.assertEqual(window.output_var.get(), str(new_folder / "模板B.xlsx"))
+        self.assertEqual(window.output_var.get(), str(new_folder / "模板B_已填充.xlsx"))
 
     def test_auto_output_follows_source_directory(self):
         """只换文件 A（同名文件换到新批次目录）时，输出目录也要跟着走（C37）。
@@ -829,11 +855,11 @@ class UILayoutTests(unittest.TestCase):
         window.source_var.set(str(a1))
         window.target_var.set(str(tpl))
         window.update()
-        self.assertEqual(Path(window.output_var.get()), batch1 / "上架模板.xlsx")
+        self.assertEqual(Path(window.output_var.get()), batch1 / "上架模板_已填充.xlsx")
 
         window.source_var.set(str(a2))
         window.update()
-        self.assertEqual(Path(window.output_var.get()), batch2 / "上架模板.xlsx")
+        self.assertEqual(Path(window.output_var.get()), batch2 / "上架模板_已填充.xlsx")
 
         # C42：手填的输出也随 A 目录漂移，一律重算。
         manual = batch1 / "我自己命名.xlsx"
@@ -841,7 +867,7 @@ class UILayoutTests(unittest.TestCase):
         window.update()
         window.source_var.set(str(a1))
         window.update()
-        self.assertEqual(Path(window.output_var.get()), batch1 / "上架模板.xlsx")
+        self.assertEqual(Path(window.output_var.get()), batch1 / "上架模板_已填充.xlsx")
 
     def test_restored_default_output_still_follows_after_restart(self):
         """重启后从配置读回的输出若就是默认值，换模板时仍要跟随。
@@ -878,7 +904,7 @@ class UILayoutTests(unittest.TestCase):
             path_vars = window._profile_path_vars["商品基础数据"]
             path_vars["target"].set(str(new_tpl))
             window.update()
-            self.assertEqual(Path(path_vars["output"].get()), folder / "新模板.xls")
+            self.assertEqual(Path(path_vars["output"].get()), folder / "新模板_已填充.xls")
         finally:
             window.destroy()
 
@@ -927,8 +953,8 @@ class UILayoutTests(unittest.TestCase):
         source.touch()
         self.window.source_var.set(str(source))
         self.window._set_default_output()
-        # 输出与模板同名、扩展名跟随模板 .xlsm、落在文件 A 目录。
-        self.assertEqual(Path(self.window.output_var.get()).name, "B模板.xlsm")
+        # 文件名 = 模板主名 + 「_已填充」、扩展名跟随模板 .xlsm、落在文件 A 目录。
+        self.assertEqual(Path(self.window.output_var.get()).name, "B模板_已填充.xlsm")
         self.assertEqual(Path(self.window.output_var.get()).suffix, ".xlsm")
         self.assertEqual(Path(self.window.output_var.get()).parent, source.parent)
 

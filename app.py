@@ -58,6 +58,36 @@ TRIPLE_MEMBERS = ("自定义SKU", "物流数据", "商品基础数据", "获取�
 # 控件键与所属方案（kind / profile_label），拖入后直接复用单方案那条校验链。
 # 第④步的输入文件：一列 EAN 编码，分配后用红/黄/蓝循环填充颜色标记（不删除）。
 CHAIN_EAN_LABEL = "文件 C（EAN编码）"
+# 派生输出名的后缀（2026-12-11 用户裁决，C43）：程序自动算出的输出文件名一律是
+# 「<模板主名>_已填充<扩展名>」，不再与模板同名。这样产物一眼可辨是填充结果，
+# 也让「A 与模板同目录时派生值正好等于模板」这个长期坑从根上不存在——不再依赖
+# 「撞上输入才改名」的条件判断。用户手选/手填的输出不受影响，撞上输入仍照 C37
+# 拦截。
+FILLED_SUFFIX = "_已填充"
+
+
+def filled_output_name(target):
+    """模板文件名 → 默认输出文件名：主名 + FILLED_SUFFIX + 扩展名（C43）。
+
+    幂等：主名已以「_已填充」结尾时原样返回，避免拿上次产物继续跑时累积成
+    「X_已填充_已填充.xlsx」。扩展名保留原样（.xls / .xlsx / .xlsm 都可）。
+    """
+    name = Path(target).name
+    stem = Path(target).stem
+    if stem.endswith(FILLED_SUFFIX):
+        return name
+    return stem + FILLED_SUFFIX + Path(target).suffix
+
+
+def legacy_output_path(source, target):
+    """旧规则（C43 之前）的派生值：A 目录 + 模板名本身，不含「_已填充」。
+
+    只用于识别**老配置里存下来的输出**——那是程序写的，不是用户手填的。不识别
+    的话，升级后它会被当成手填值，换模板时不再跟随（正是用户以前报过的现象）。
+    """
+    if not source or not target:
+        return ""
+    return str(Path(source).parent / Path(target).name)
 # 「文件 A」在七个方案里统一叫「初始数据」（2026-11-27 用户裁决）。它是待填充的
 # 原始选品表，也是整条流水线的起点；叫「源数据」会和「同步物流数据的源数据」
 # 这类叙述撞词，读起来分不清指的是文件还是文件里的行。单方案页、合并页、链页
@@ -2713,6 +2743,17 @@ class ShelfAssistant(tk.Tk):
         default_now = self._chain_default_output()
         previous_default = self._last_chain_default
         self._last_chain_default = default_now
+        # 老配置里的链页输出同样是旧规则派生值，按派生值对待（C43 兼容）。
+        chain_source = self._profile_path_vars["商品基础数据"]["source"].get().strip()
+        chain_template = self._profile_path_vars["商品基础数据"]["target"].get().strip()
+        legacy_default = legacy_output_path(chain_source, chain_template)
+        if (
+            current
+            and legacy_default
+            and not self._same_path(current, default_now)
+            and self._same_path(current, legacy_default)
+        ):
+            current = ""
         # 文件 A 与文件 D（上架模板）都就绪才生成默认名；否则清空，避免先选 A 时
         # 用兜底名占住输出框，导致之后选 D 时因「输出非空」不再更新成模板真名。
         if not default_now:
@@ -3394,20 +3435,15 @@ class ShelfAssistant(tk.Tk):
         """链页「输出文件」的程序性写入。"""
         self.chain_final_output_var.set(value)
 
-    def _deconflicted_default_output(self, source, target):
-        """由「文件 A 目录 + 模板文件名」派生默认输出；撞上输入文件时自动改名。
+    def _derived_output_path(self, source, target):
+        """派生默认输出：「文件 A 目录 + <模板主名>_已填充<扩展名>」（C43）。
 
-        文件 A 与模板同目录且同名时，朴素派生值正好等于模板（或 A）本身，开跑
-        会被「输出不能覆盖输入」拦下。用户裁决（2026-12-11）：派生值撞上输入
-        文件时自动改为「<模板名>_已填充<扩展名>」，而不是报错让用户手改。用户
-        手选/手填的输出撞上输入仍照 C37 拦截，不受这里影响。
+        以前是与模板完全同名，于是 A 与模板同目录时派生值正好等于模板本身，开跑
+        被「输出不能覆盖输入」拦下；当时的补法（C42）是撞上了才改名，仍要靠一次
+        路径比较来兜。改成一律带后缀后，这种重合在结构上就不存在了，判断随之
+        删除。用户手选/手填的输出撞上输入仍照 C37 拦截，不受这里影响。
         """
-        name = Path(target).name
-        candidate = Path(source).parent / name
-        if self._same_path(candidate, source) or self._same_path(candidate, target):
-            stem = Path(target).stem
-            candidate = Path(source).parent / (stem + "_已填充" + Path(target).suffix)
-        return str(candidate)
+        return str(Path(source).parent / filled_output_name(target))
 
     def _default_output_for(self, profile_label):
         """按当前的文件 A / 文件 B 算出该方案的默认输出路径；缺任一项返回空串。"""
@@ -3416,16 +3452,16 @@ class ShelfAssistant(tk.Tk):
         target = path_vars["target"].get().strip()
         if not source or not target:
             return ""
-        # 输出默认命名 = 模板（文件 B）主文件名 + 扩展名，完全同名；目录跟随文件 A。
-        return self._deconflicted_default_output(source, target)
+        # 输出默认命名 = 模板（文件 B）主文件名 + 「_已填充」+ 扩展名；目录跟随文件 A。
+        return self._derived_output_path(source, target)
 
     def _chain_default_output(self):
-        """链页最终输出的默认路径：文件 D 的文件名 + 文件 A 的目录。"""
+        """链页最终输出的默认路径：文件 D 的主名 + 「_已填充」+ 扩展名，落在 A 目录。"""
         source = self._profile_path_vars["商品基础数据"]["source"].get().strip()
         template = self._profile_path_vars["商品基础数据"]["target"].get().strip()
         if not source or not template:
             return ""
-        return self._deconflicted_default_output(source, template)
+        return self._derived_output_path(source, template)
 
     def _remember_default_outputs(self):
         """记下当前 A/B 组合派生出的默认值，供「当前输出是否仍是派生值」判断。"""
@@ -3470,6 +3506,18 @@ class ShelfAssistant(tk.Tk):
         default_now = self._default_output_for(profile_label)
         previous_default = self._last_default_output.get(profile_label, "")
         self._last_default_output[profile_label] = default_now
+        # 老配置里存的输出可能是旧规则派生值（模板名本身）。它是程序写的，不是用户
+        # 手填的，按派生值对待——否则升级后换模板不再跟随（C43 兼容）。
+        legacy_default = legacy_output_path(
+            path_vars["source"].get().strip(), path_vars["target"].get().strip()
+        )
+        if (
+            current
+            and legacy_default
+            and not self._same_path(current, default_now)
+            and self._same_path(current, legacy_default)
+        ):
+            current = ""
         if not default_now:
             if current and (force or self._same_path(current, previous_default)):
                 self._set_output_path(profile_label, "")
@@ -3659,13 +3707,12 @@ class ShelfAssistant(tk.Tk):
                 MessageDialog.showwarning("输出格式不支持", "物流数据的文件 B 和输出必须使用 .xlsx 格式。", parent=self)
                 return
         if effective_output.resolve() in (target.resolve(), source.resolve()):
-            # 默认输出 = A 目录 + 模板名：A 与模板同目录时它正好等于模板本身。
-            # 用户裁决（2026-12-11）：这种同名情况一律报错，不自动改名——错误必须
-            # 让人看见，而不是悄悄换一个文件名。所以文案要直接给出处置办法。
+            # 默认输出已带「_已填充」后缀，不会与 A/B 重名（C43）；这里拦的是用户手填
+            # 的名字恰好指到某个输入文件。错误必须让人看见，所以文案直接给处置办法。
             MessageDialog.showwarning(
                 "输出路径无效",
                 "输出文件不能覆盖文件 A 或文件 B。\n"
-                "默认输出名与模板同名（文件 A 与模板在同一个文件夹时会这样），"
+                "这个文件名是你填写的（默认名带「_已填充」后缀，不会与输入重名），"
                 "请把「输出文件」改成另一个文件名后重试。",
                 parent=self,
             )
@@ -3773,7 +3820,7 @@ class ShelfAssistant(tk.Tk):
             if effective_resolved in (target.resolve(), source.resolve()):
                 errors.append(
                     f"{label}：输出文件不能覆盖文件 A 或文件 B。\n"
-                    "默认输出名与模板同名（文件 A 与模板在同一个文件夹时会这样），"
+                    "这个文件名是你填写的（默认名带「_已填充」后缀，不会与输入重名），"
                     "请把该方案的「输出文件」改成另一个文件名后重试。"
                 )
         except (OSError, ValueError) as exc:
@@ -3814,7 +3861,7 @@ class ShelfAssistant(tk.Tk):
             variable.set(variable.get().strip())
         # 两个任务必须读同一个 A：开跑前再拉齐一次，避免用户在单方案页改过之后直接进来。
         # 开跑前的同步不改用户手选的输出名——此刻再改写只会让用户看到「点了运行，
-        # 输出名自己变了」，甚至派生出与模板同名的非法输出。
+        # 输出名自己变了」。
         self._sync_combo_shared_source(follow_output=False)
         self._save_paths()
 
@@ -3926,11 +3973,10 @@ class ShelfAssistant(tk.Tk):
     def _chain_output_conflict(self, final_output, inputs):
         """输出路径与某个输入文件是同一个文件时返回该输入的名称，否则返回 None。
 
-        `_update_chain_final_output` 的默认输出 = 文件 A 目录 + 文件 D 文件名。
-        用户在 `文件\\01\\` 这类目录里把 A 与 D 放在一处时，默认输出正好等于 D
-        本身：第①步会读 D 当模板，第③步又拿 D 当追加基底，等于用模板覆盖自己，
-        而要跑完前两步才在第③步报错，日志也不指向真正的原因。所以两处入口
-        （链页与一键生成的 ①）都必须先过这一关（C37）。
+        默认输出已带「_已填充」后缀，结构上不会与 A/D 重合（C43）。这道检查现在
+        拦的是**用户手填**的名字恰好指到某个输入：第①步读 D 当模板、第③步又拿 D
+        当追加基底，等于用模板覆盖自己，而且要跑完前两步才在第③步报错，日志也不
+        指向真正的原因。所以两处入口（链页与一键生成的 ①）都先过这一关（C37）。
         """
         try:
             target = final_output.resolve()
@@ -4006,18 +4052,21 @@ class ShelfAssistant(tk.Tk):
             return None, [
                 f"③ 输出文件不能覆盖{conflict}。\n"
                 f"输出文件与该输入是同一个文件：{final_output}\n"
-                "默认输出名与文件 D 同名（文件 A 与文件 D 在同一个文件夹时会这样），"
-                "请把「输出文件」改成另一个文件名后重试。"
+                "请把「输出文件」改成另一个文件名后重试（默认名带「_已填充」后缀，"
+                "本来不会与输入重名；这里是你手填的名字与输入重合）。"
             ]
-        # 中间产物名固定取「文件 B（价格模板）」的文件名、落在文件 A 目录。A 与
-        # 价格模板同目录时它与模板 B 本身重合，第②步会把价格模板写坏（C37）。
+        # 中间产物名 = 「文件 B（价格模板）」主名 + 「_已填充」、落在文件 A 目录（C43）。
+        # 带后缀后它与价格模板本身结构上不会重合，C37 那条「第②步写坏模板」的隐患
+        # 从根上消失；这里保留同名校验作兜底（如用户把模板命名成 X_已填充 且幂等
+        # 生效时仍可能撞上）。
+        middle_name = filled_output_name(price_target)
         middle_conflict = self._chain_output_conflict(
-            source.parent / price_target.name, (("文件 B（价格模板）", price_target),)
+            source.parent / middle_name, (("文件 B（价格模板）", price_target),)
         )
         if middle_conflict is not None:
             return None, [
                 f"③ 中间产物与{middle_conflict}是同一个文件，第②步会覆盖价格模板。\n"
-                f"请把价格模板移到其他文件夹：{price_target}"
+                f"请把价格模板改名或移到其他文件夹：{price_target}"
             ]
         # 文件 C 会被删行写回：开跑前先确认没被 Excel/WPS 占用，否则跑完三步才失败。
         try:
@@ -4029,7 +4078,7 @@ class ShelfAssistant(tk.Tk):
                 f"请关闭该文件后重试。\n原始错误：{exc}"
             ]
         row_mode = self._profile_row_mode_vars["商品基础数据"].get()
-        middle_output = source.parent / price_target.name
+        middle_output = source.parent / middle_name
         steps = self._build_chain_steps(source, template, price_target, ean_source,
                                         final_output, middle_output, row_mode)
         return {
@@ -4368,8 +4417,9 @@ class ShelfAssistant(tk.Tk):
         elif template is not None and template.suffix and final_output.suffix.lower() != template.suffix.lower():
             # 第③步要求输出扩展名与文件 D 一致；不提前拦，会白跑前两个过程。
             errors.append(f"输出文件：扩展名必须与文件 D（上架模板）一致（{template.suffix}）。")
-        # 默认输出 = 文件 A 目录 + 文件 D 文件名，A 与 D 同目录时正好等于 D 本身。
-        # 必须在开跑前拦住：否则要跑完前两步才在第③步失败（C37）。
+        # 默认输出已带「_已填充」后缀，不会与 A/D 重名（C43）；这里拦的是用户手填
+        # 的名字恰好指到某个输入文件。必须在开跑前拦住：否则要跑完前两步才在第③步
+        # 失败（C37）。
         if final_output is not None and not errors:
             conflict = self._chain_output_conflict(
                 final_output,
@@ -4379,14 +4429,15 @@ class ShelfAssistant(tk.Tk):
                 errors.append(
                     f"输出文件不能覆盖{conflict}。\n"
                     f"输出文件与该输入是同一个文件：{final_output}\n"
-                    "默认输出名与文件 D 同名（文件 A 与文件 D 在同一个文件夹时会这样），"
-                    "请把「输出文件」改成另一个文件名后重试。"
+                    "请把「输出文件」改成另一个文件名后重试（默认名带「_已填充」后缀，"
+                    "本来不会与输入重名；这里是你手填的名字与输入重合）。"
                 )
-        # 中间产物 = 文件 A 目录 + 文件 B（价格模板）文件名。两者同目录时第②步会
-        # 把价格模板写坏，同样必须在开跑前拦住（C37）。
+        # 中间产物 = 文件 A 目录 + 「价格模板主名_已填充」。带后缀后与价格模板本身
+        # 结构上不重合（C43）；保留该检查作兜底。
         if not errors:
             middle_conflict = self._chain_output_conflict(
-                source.parent / price_target.name, (("文件 B（价格模板）", price_target),)
+                source.parent / filled_output_name(price_target),
+                (("文件 B（价格模板）", price_target),),
             )
             if middle_conflict is not None:
                 errors.append(
@@ -4414,7 +4465,7 @@ class ShelfAssistant(tk.Tk):
         # 中间产物自动生成在 A 所在目录并保留；最终输出取用户填写的路径
         # （final_output 已在上面校验段解析，这里不要再次覆盖）。
         source_dir = source.parent
-        middle_output = source_dir / price_target.name
+        middle_output = source_dir / filled_output_name(price_target)
 
         row_mode = self._profile_row_mode_vars["商品基础数据"].get()
         self.last_output = None

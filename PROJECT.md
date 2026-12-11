@@ -62,10 +62,12 @@ $range.NumberFormatLocal = $req04NumberFormatLocal     # 套到全部七列
 
 ---
 
-# 输出默认路径契约（C37）：跟随文件 A 目录、沿用模板文件名，并禁止覆盖输入（2026-11-28 补登记）
+# 输出默认路径契约（C37 / C43）：跟随文件 A 目录、默认名一律带「_已填充」、禁止覆盖输入
 
 **C37 用户裁决**：链页（上架全流程）与一键生成页的「输出文件」默认值 = **文件 A 所在目录 + 文件 D（上架模板）的文件名与扩展名**。理由：用户希望全部产物（中间产物、最终输出）都落在本次任务的文件夹里；输出本身是填充后的模板，与模板同名最直观。
 
+> **C43 修订（2026-12-11 用户裁决）**：默认名不再与模板完全同名，而是 **`<模板主名>_已填充<扩展名>`**，目录仍跟随文件 A。原规则下 A 与模板同目录时派生值正好等于模板本身，开跑必被「输出不能覆盖输入」拦下，等于每次都要手工改名；C42 曾在冲突时自动加后缀，C43 改为**一律带后缀**，这种重合在结构上就不存在了。理由是产物一眼可辨是填充结果，且不再依赖条件判断。
+>
 > 本条与 C35、C38 一样是**补登记**：代码早已按此实现并经用户确认，但 `PROJECT.md` 一直没写条目，只有 `app.py` 的注释在引用 `C35/C37`。补登记后，注释引用才有出处。
 
 ## 规则
@@ -75,22 +77,27 @@ $range.NumberFormatLocal = $req04NumberFormatLocal     # 套到全部七列
    - **T148 补强（重启后的识别）**：`_output_auto` 这类标记只活在本次会话里。从 `settings.json` 读回的输出（无店铺记忆的旧式配置）没有标记，若只看标记就会把它当成手填，换模板时又退回「输出不跟着走」。因此再加一条判据：`_last_default_output` / `_last_chain_default` 记住「上一次按规则算出的默认值」，现值等于它即视为自动值。**两条判据是「或」的关系**，缺一条都会让某一类场景失效。
 2. **触发时机**：文件 B / 文件 D 变量变化（`_target_changed` → `_set_default_output`；链页经 `_mark_paths_dirty` → `_update_chain_final_output`）、**文件 A 变量变化**（`_source_changed` → `_set_default_output`，只换目录时输出目录要跟着走，否则新批次的选品会被写进旧批次目录）、进入链页 / 一键生成页（`_show_profile_page`）、选完 A 或 B/D（`_choose_target` / `_choose_chain_path` 等）、以及 `_regenerate_default_outputs()`。
 3. **开跑前必须拦「输出 == 输入」**：`_chain_input_files()` 列出 A / B（价格模板）/ C / D，`_chain_output_conflict()` 用 `resolve()` 做同一性判断（兼容相对路径、大小写、短路径）。冲突时的报错要**点名是哪一个输入**，不能只说「不能覆盖 A、B、C、D」。
-4. **中间产物同样要拦**：中间产物名固定取「文件 B（价格模板）」的文件名、落在文件 A 目录。A 与价格模板同目录时它会与模板 B 本身重合，第②步会把用户的价格模板写坏。链页与一键生成页的 ① 都要在开跑前拒绝。
+4. **中间产物同样按 C43 命名**：中间产物名 = 「文件 B（价格模板）主名 + `_已填充` + 扩展名」、落在文件 A 目录。带后缀后它与价格模板本身结构上不会重合，C37 那条「第②步写坏价格模板」的隐患从根上消失；同名校验保留作兜底。链页与一键生成页的 ① 都仍要在开跑前拒绝任何重合。
 5. **为什么必须前置**：不拦的话，第③步才在 `Assert-WriteRegion` 失败，前两步白跑几分钟，且报错不指向真正原因。
-6. **派生值撞输入时自动改名（C42，2026-12-11 用户裁决）**：默认输出由「A 目录 + 模板文件名」派生时，若结果与文件 A 或模板本身重合（A 与模板同目录即触发），自动改为「<模板名>_已填充<扩展名>」，落在 A 目录。用户手选/手填的输出撞上输入仍照第 3 条拦截，不受此自动改名影响。`_default_output_for` / `_chain_default_output` 统一经 `_deconflicted_default_output()` 派生。
+6. **派生值命名规则（C43，2026-12-11 用户裁决）**：`_default_output_for` / `_chain_default_output` 统一经 `_derived_output_path()` → `filled_output_name()` 派生，结果恒为「A 目录 + 模板主名 + `_已填充` + 扩展名」。
+   - **幂等**：模板主名已以 `_已填充` 结尾时原样沿用，不叠加（拿上次产物当模板继续跑不会累积成 `X_已填充_已填充`）。
+   - **手填值不受影响**：用户手选/手填的输出撞上输入仍照第 3 条拦截，报错文案明确说明「这个文件名是你填写的」。
+   - **老配置兼容**：升级前存的输出是旧规则派生值（模板名本身、无后缀），加载与重算时经 `legacy_output_path()` 识别为派生值，自动升成新名字；否则它会被当成手填值，换模板不再跟随。
 
 ## 验收标准
 
-- `test_chain_default_output_auto_deconflicts_in_same_directory`：A 与 D 同目录 → 默认输出自动改为「B模板01_已填充.xlsx」、落在 A 目录，不再等于 D。
+- `test_chain_default_output_auto_deconflicts_in_same_directory`：A 与 D 同目录 → 默认输出为「B模板01_已填充.xlsx」、落在 A 目录，不等于 D。
 - `test_chain_rejects_manual_output_equal_to_template`：手填输出 == 文件 D 时 `_run_chain_mapping` 起线程前仍拒绝，提示里含「文件 D（上架模板）」（C37 手填拦截保留）。
-- `test_auto_output_follows_new_template_name_and_extension`：换文件 B（同扩展名、不同扩展名各一次）后自动生成的输出名/扩展名跟随新模板，目录仍是文件 A 目录。
+- `test_auto_output_follows_new_template_name_and_extension`：换文件 B（同扩展名、不同扩展名各一次）后默认名/扩展名跟随新模板（名带 `_已填充`），目录仍是文件 A 目录。
+- `test_default_output_suffix_is_idempotent`：模板主名已带 `_已填充` 时原样沿用，不叠加；无扩展名的模板不产出多余的点。
 - `test_manual_output_survives_template_change`：手填输出名在换模板后不变。
-- `test_auto_output_follows_source_directory`：只换文件 A（同名文件换到新批次目录）时，自动输出的**目录**跟随新 A；手填值不随目录漂移。
-- `test_restored_default_output_still_follows_after_restart`：旧式配置重启后读回的「默认值输出」仍被认作自动值，换模板时跟随。
-- `test_chain_final_output_follows_new_template` / `test_chain_final_output_survives_template_change_when_manual`：链页最终输出同样区分自动与手填。
-- `test_triple_chain_default_output_auto_deconflicts_in_same_directory`：一键生成页同一布局下默认输出自动去冲突，`_collect_triple_chain_job` 正常打包、无错误。
+- `test_auto_output_follows_source_directory`：只换文件 A（同名文件换到新批次目录）时，默认输出的**目录**跟随新 A；手填值不随目录漂移。
+- `test_restored_default_output_still_follows_after_restart`：旧式配置重启后读回的**旧规则派生值**被认作派生值，换模板时跟随并升级为新名字（C43 兼容）。
+- `test_chain_final_output_follows_new_template` / `test_chain_final_output_follows_source_even_when_manual`：链页最终输出同样区分自动与手填。
+- `test_triple_chain_default_output_auto_deconflicts_in_same_directory`：一键生成页同一布局下默认名带后缀，`_collect_triple_chain_job` 正常打包、无错误。
 - `test_triple_chain_rejects_manual_output_equal_to_template`：一键生成页手填输出 == 文件 D 时 `_collect_triple_chain_job` 返回错误、不返回 job。
-- `test_chain_rejects_middle_output_equal_to_price_template`：价格模板与 A 同目录时，中间产物撞模板 B 同样被拒绝。
+- `test_chain_middle_output_gets_filled_suffix`：价格模板与 A 同目录时，中间产物名带 `_已填充`、不撞模板，流程正常启动。
+- `test_chain_rejects_middle_output_collision`：价格模板本身已叫 `X_已填充` 时幂等让中间产物撞上它，仍按 C37 拒绝。
 
 ---
 
