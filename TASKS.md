@@ -1,6 +1,34 @@
 # 任务清单
 
-## 当前工作：T159 输出默认名一律带「_已填充」（C43）+ 打包安装归档（2026-12-11）
+## 当前工作：T160 填充后不再残留 Excel 窗口/进程（C44）（2026-12-11）
+
+**用户指令**：「当填充完成后，还是会弹出如图所示的这个界面，请进行调整，填充完成后，
+不要再出现这个软件。请你描述并确认我的需求，并给我设计方案，由我确认后再进行开发。」
+→ 三项确认：助手窗口**保持现状不动**；清理力度**只清自动化实例**；存量残留**现在就清**。
+
+**需求裁决**：填充结束（单步 / 并行四步 / 一键生成）后不得再出现 Excel 窗口（截图里的
+「下午好 / 新建」开始屏幕），后台也不得留 Excel 进程；助手窗口行为不变。
+
+**现场证据**：`EXCEL.EXE /automation -Embedding` ×3（12:12:45 / 12:13:16 / 12:13:24，
+`Quit()` 后未退出）+ `EXCEL.EXE /restore` ×1（14:03:16，父进程已退出，停在开始屏幕）
+= Office 异常关闭恢复拉起。已按用户确认清理，清理后 `EXCEL.EXE` 计数 0。
+
+**代码**：
+- `excel_mapper.ps1` / `excel_ean.ps1`：`finally` 改为**先释放工作表/区域/工作簿引用、
+  再 `Quit()`、最后释放 `$excel`**（原顺序先 Quit 后释放，引用仍活 → 进程留后台）。
+- `app.py`：新增 `EXCEL_SWEEP_SCRIPT`、`build_excel_sweep_command()`、
+  `_sweep_excel_leftovers()` / `_sweep_excel_leftovers_worker()`；`_set_busy_ui` 记录
+  `_batch_started_at` 并清零 `_excel_runs_started`，`_run_subprocess_with_timeout` 计数，
+  `_restore_idle_ui` 异步清扫，`destroy` 同步清扫（先 `withdraw()` 再清，关窗不卡）。
+- 清扫口径：只处理创建时间 ≥ 本批开始时间的 `/automation`（第 1 轮）与 `/restore`
+  （第 2 轮，间隔 900 ms），早于本批的实例一律不动；没起过 PowerShell 就不扫。
+
+**验证**：unittest **196/196**（166.3 s，新增 4 条清扫用例）；ruff 0；ps_static_check
+0 findings / 0 parseFailures；`verify_excel_cleanup.py` 双向 PASS（早于本批保留、
+本批之后清掉）；`excel_mapper.ps1` 直调 `rowsWritten=1 / mappings=12` 且结束后
+`EXCEL.EXE`=0；`verify_mapping` match=12 mismatch=0；`verify_ean` PASSED。
+
+## 上一工作：T159 输出默认名一律带「_已填充」（C43）+ 打包安装归档（2026-12-11）
 
 **用户指令**：「建议的修法是派生值撞上输入文件时自动改名为 <模板名>_已填充.xlsx…按建议
 修法：输入文件时自动改名为 <模板名>_已填充.xlsx。并进一步拓展，输出文件默认以此命名

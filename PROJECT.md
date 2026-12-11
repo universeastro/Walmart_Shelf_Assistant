@@ -101,6 +101,37 @@ $range.NumberFormatLocal = $req04NumberFormatLocal     # 套到全部七列
 
 ---
 
+# 填充结束后的 Excel 残留契约（C44）：不得留下可见窗口或后台实例
+
+**C44 用户裁决（2026-12-11）**：填充完成后，屏幕上不得再出现 Excel 窗口（尤其是停在「下午好 / 新建」开始屏幕的那一个），后台也不得留下 Excel 进程；**助手窗口本身保持原样**（不自动关闭、不最小化）。
+
+## 现象与根因
+
+- 现象：一次填充跑完，前台浮起一个标题为 `Excel` 的开始屏幕，助手窗口仍在原位。
+- 现场证据（2026-12-11 14:05）：`EXCEL.EXE /automation -Embedding` 三个（12:12:45 / 12:13:16 / 12:13:24）——COM 起的隐藏实例在 `Quit()` 后没有退出；`EXCEL.EXE /restore` 一个（14:03:16，父进程已退出）——Office 的异常关闭恢复把 Excel 重新拉起，没有工作簿可恢复，就停在开始屏幕。
+- 根因两条：① 脚本 `finally` 里先 `Quit()`、后 `ReleaseComObject()`，工作表/区域引用仍活，Excel 判定不能退出，进程留在后台；② 残留实例被强制结束后，Windows 的 Office 恢复机制以 `/restore` 拉起可见窗口。
+
+## 规则
+
+1. **脚本侧先释放、再 Quit**（`excel_mapper.ps1` / `excel_ean.ps1` 的 `finally`）：关闭全部工作簿 → 逐个 `ReleaseComObject` 工作表/区域/工作簿 → `Quit()` → 释放 `$excel` → `GC.Collect`。顺序不能反。
+2. **应用侧任务级清扫**（`_sweep_excel_leftovers`）：`_set_busy_ui` 记录本批开始时间；整批结算（`_restore_idle_ui`）后异步清扫一次，关窗（`destroy`）时同步清扫一次（进程马上退出，后台线程来不及）。
+3. **清扫只认本批窗口**（`build_excel_sweep_command`）：只处理创建时间 ≥ 本批开始时间的 `EXCEL.EXE`。第 1 轮清 `/automation`（且创建时间早于清扫开始，避免误杀用户刚点的下一批）；第 2 轮清 `/restore` 恢复窗口。
+4. **绝不碰用户自己的 Excel**：早于本批创建的实例一律不动；只匹配 `/automation` 与 `/restore` 两个自动化特征，普通启动的 Excel 永不命中。
+5. **没跑过 PowerShell 就不扫**：`_excel_runs_started` 计数为 0（校验失败、测试里线程被 patch）时直接返回。
+6. **清扫失败不影响结果**：`subprocess.run` 超时 20s、异常全吞；清扫只是收尾兜底，不得改动已经完成的填充结论。
+7. **助手窗口行为不变**：不清空界面、不自动关闭、不最小化（用户 2026-12-11 明确选择「保持现状不动」）。
+
+## 验收标准
+
+- `test_sweep_command_only_cleans_this_batch`：清扫命令带本批时间戳，含 `/automation`、`/restore`、`Stop-Process`，无未替换的 `{since}`。
+- `test_validation_failure_does_not_sweep`：本批没起过 PowerShell → 不启动清扫。
+- `test_batch_end_sweeps_once`：整批结束只扫一次，参数为本批开始时间，扫完计数归零。
+- `test_close_window_sweeps_synchronously`：关窗路径同步清扫。
+- 黑箱 `tests/verify_excel_cleanup.py`：`since` 晚于实例 → 该实例保留（PASS）；`since` 早于实例 → 被清掉（PASS）。
+- 真实映射回归：`excel_mapper.ps1` 直接调用 `rowsWritten=1 / mappings=12`、结束后 `EXCEL.EXE` 计数 0；`verify_mapping.ps1` match=12 mismatch=0；`verify_ean.ps1` PASSED。
+
+---
+
 # 可滚动区域滚轮契约（C38）：框内任意位置可滚，按坐标命中（2026-11-28 补登记）
 
 **C38 用户裁决**：「内容溢出、带滚动条」的区域，鼠标停在框内**任意位置**滚轮即可上下滑动（输入框 / 下拉框 / 标签 / 分组边框 / 空白处），右侧滚动条保留不动。
