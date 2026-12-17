@@ -25,6 +25,8 @@
 
 **验证**：unittest **192/192**（204.4 s，删除 4 条清扫用例）；ruff 0；ps_static_check 0 findings / 0 parseFailures；真实 Excel 实测：单次映射（20:23:28–20:23:36）与 3 路并发（20:23:36–20:23:45）全部 rc=0，结束后连续观察 30 秒 `EXCEL.EXE` 计数 0、无窗口/无崩溃重启；当前无残留 Excel 进程。
 
+**打包安装（20:29）**：先 `CloseMainWindow()` 让运行中的 PID 26856 优雅退出；`build.ps1` → exe 2,780,342 B / 20:28:52 / SHA256 `7DC01231BBFD2E5A333CCCF0648C80F88B428997E12091FF4E310A5F269CFF46`；`install.ps1` 覆盖安装，dist 与安装目录一致（34 文件，快捷方式 20:29:04 重建指向 `D:\Users\xmzj\Desktop\沃尔玛上架助手.lnk`）；冒烟：启动 41.2 MB、标题「沃尔玛上架助手」、`CloseMainWindow` 后 exit 0、助手与 `EXCEL.EXE` 残留均 0。安装版已带 C45 修复。
+
 ## 上一工作：T160 填充后不再残留 Excel 窗口/进程（C44）（2026-12-11）
 
 **用户指令**：「当填充完成后，还是会弹出如图所示的这个界面，请进行调整，填充完成后，

@@ -7428,3 +7428,11 @@ T120 按用户要求让合并页 ① 单叫「文件 B（自定义SKU）」、�
 
 若 Office 自身退出时再次崩溃，仍会自动重启无参数 Excel 开始屏幕——属 Office 崩溃恢复，
 应用不再兜底；若复现另行处理。
+
+## 打包安装（20:29）
+
+- 先 `CloseMainWindow()` 让运行中的安装版 PID 26856 优雅退出。
+- `build.ps1` → exe 2,780,342 B / 20:28:52 / SHA256 `7DC01231BBFD2E5A333CCCF0648C80F88B428997E12091FF4E310A5F269CFF46`。
+- `install.ps1` 覆盖安装至 `%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`，dist 与安装目录 exe SHA 一致、34 文件；桌面快捷方式 20:29:04 重建（`D:\Users\xmzj\Desktop\沃尔玛上架助手.lnk`）。
+- 冒烟：启动 PID 33444、41.2 MB、标题「沃尔玛上架助手」；`CloseMainWindow` 后 exit 0；残留助手 0、EXCEL.EXE 0。
+- 提交：`929dcd9`（代码+测试+文档），已推 origin/operations main；随后提交本打包记录。
