@@ -3234,14 +3234,12 @@ class ShelfAssistant(tk.Tk):
             if target and path.suffix.lower() != Path(target).suffix.lower():
                 MessageDialog.showwarning("输出格式不支持", f"{profile_label}的输出扩展名必须跟随文件 B。", parent=self)
                 return "break"
-        if kind == "target":
-            # 合并页第 ② 区块拖入物流模板时不要弹「切换方案」：那会把用户
-            # 从合并页带走，正在配置的两个区块随即被替换掉。
-            if not (
-                self._active_profile_label == COMBO_LABEL
-                and profile_label in {"自定义SKU", "物流数据"}
-            ):
-                profile_label = self._resolve_target_profile(path, profile_label)
+        if kind == "target" and self._active_profile_label in PROFILE_LABELS:
+            # 只有单方案页才按目标文件名建议「切换方案」。合并页 / 链页 / 一键
+            # 生成页是多任务共用配置：拖入的文件必须写回该行绑定的变量，不能把
+            # 用户从当前页带走，更不能改到别的方案的目标路径上（如链页的 D 行
+            # 拖入 \04\B模板.xlsx 时曾切到上传价格数据并覆盖它的 B）。
+            profile_label = self._resolve_target_profile(path, profile_label)
             variable = self._profile_path_vars[profile_label]["target"]
         variable.set(str(path))
         if kind in {"source", "target"}:
@@ -3910,6 +3908,10 @@ class ShelfAssistant(tk.Tk):
         self.last_output = None
         for label in jobs:
             self._profile_last_outputs[label] = None
+        # 组合页自己的「上次输出」也要重置/回写：_show_profile_page 切回本页时
+        # 读的是 _profile_last_outputs[组合页标签]，只写各子任务标签会让已就绪的
+        # 「打开输出位置」在切页后变灰（D2 同类状态缺陷）。
+        self._profile_last_outputs[self._active_profile_label] = None
         self._jobs = {
             label: {
                 "profile": job["profile"],
@@ -4209,6 +4211,7 @@ class ShelfAssistant(tk.Tk):
         self.last_output = None
         for label in jobs:
             self._profile_last_outputs[label] = None
+        self._profile_last_outputs[self._active_profile_label] = None
         self._jobs = {
             label: {
                 "profile": job["profile"],
@@ -4911,6 +4914,10 @@ class ShelfAssistant(tk.Tk):
         # 那一个」的状态，先失败、后被别的任务收尾时错误会被静默掉（T130 缺陷 8）。
         if any(state["status"] == "failed" for state in self._jobs.values()):
             self._auto_show_log()
+        if self._active_profile_label in (COMBO_LABEL, TRIPLE_LABEL):
+            # 合并页 / 一键生成页的「上次输出」就是本批最后可用的那份：切走再
+            # 切回来 _show_profile_page 按本页标签恢复，不能只留给各子任务页。
+            self._profile_last_outputs[self._active_profile_label] = self.last_output
         self._restore_idle_ui()
         self._show_parallel_summary()
 

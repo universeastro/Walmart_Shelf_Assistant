@@ -420,6 +420,29 @@ class ComboFillTests(unittest.TestCase):
             )
         self.assertEqual(self.window._profile_last_outputs[SKU_LABEL], Path(preserved).resolve())
 
+    def test_combo_last_output_survives_page_trip(self):
+        """组合页也要记住本页上次输出：切走再切回，打开输出位置按钮仍可用。"""
+        self._fill_paths()
+        self._open_combo_page()
+        with patch("app.threading.Thread"), patch.object(self.window.progress, "start"), \
+                patch.object(self.window.progress, "stop"), patch("app.CompletionDialog"):
+            self.window.run_mapping()
+            out2 = self.window._jobs[SKU_LABEL]["output"]
+            out5 = self.window._jobs[SHIP_LABEL]["output"]
+            self.window._finish_parallel(
+                SKU_LABEL, {"success": True, "output": str(out2),
+                            "rowsRead": 2, "rowsWritten": 2}, 0)
+            self.window._finish_parallel(
+                SHIP_LABEL, {"success": True, "output": str(out5),
+                             "rowsRead": 3, "rowsWritten": 3}, 0)
+        saved = self.window.last_output
+        self.assertIsNotNone(saved)
+        self.assertEqual(self.window._profile_last_outputs[COMBO_LABEL], saved)
+        self.window._show_profile_page(SKU_LABEL)
+        self.window._show_profile_page(COMBO_LABEL)
+        self.assertEqual(self.window.last_output, saved)
+        self.assertNotIn("disabled", self.window.open_output_button.state())
+
     def test_both_success_reports_combined_summary(self):
         self._fill_paths()
         self._open_combo_page()

@@ -770,6 +770,25 @@ class ChainFlowTests(unittest.TestCase):
         # （让「打开输出位置」按钮可用），而不是被清空。
         self.assertEqual(self.window._profile_last_outputs[CHAIN_LABEL], Path("final.xlsx").resolve())
 
+    def test_drop_on_chain_template_row_stays_on_chain_page(self):
+        """链页 D 行拖入外部模板：写回该行绑定的 D 变量，不切页、不改别的方案。"""
+        self._open_chain_page()
+        other_dir = Path(self.temp.name) / "04"
+        other_dir.mkdir()
+        other = other_dir / "B模板.xlsx"
+        other.touch()
+        upload_target = self.window._profile_path_vars["上传价格数据"]["target"]
+        before_upload = upload_target.get()
+        chain_template = self.window._profile_path_vars[MAINLINE_LABEL]["target"]
+        with patch("app.MessageDialog.showwarning") as warning, \
+                patch("app.messagebox.askyesno", return_value=True) as ask:
+            self.window._handle_drop_paths([str(other)], chain_template, "target", CHAIN_LABEL)
+        ask.assert_not_called()
+        warning.assert_not_called()
+        self.assertEqual(self.window._active_profile_label, CHAIN_LABEL)
+        self.assertEqual(chain_template.get(), str(other))
+        self.assertEqual(upload_target.get(), before_upload)
+
 
 if __name__ == "__main__":
     unittest.main()

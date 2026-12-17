@@ -300,6 +300,32 @@ class TriplePageTests(unittest.TestCase):
         self.assertTrue(self.window.running)
         self.window._restore_idle_ui()
 
+    def test_triple_last_output_survives_page_trip(self):
+        """一键生成也要记住本页上次输出：切走再切回，打开输出位置按钮仍可用。"""
+        self._fill_all()
+        with patch("app.threading.Thread"), patch.object(self.window.progress, "start"), \
+                patch.object(self.window.progress, "stop"), patch("app.CompletionDialog"):
+            self.window._run_triple_mapping()
+            out2 = self.window._jobs["自定义SKU"]["output"]
+            out5 = self.window._jobs["物流数据"]["output"]
+            final = self.window._jobs[CHAIN_LABEL]["output"]
+            self.window._finish_parallel(
+                "自定义SKU", {"success": True, "output": str(out2),
+                             "rowsRead": 1, "rowsWritten": 1}, 0)
+            self.window._finish_parallel(
+                "物流数据", {"success": True, "output": str(out5),
+                             "rowsRead": 1, "rowsWritten": 1}, 0)
+            self.window._finish_parallel(
+                CHAIN_LABEL, {"success": True, "output": str(final),
+                              "rowsRead": 4, "rowsWritten": 1, "eanUsed": 1}, 0)
+        saved = self.window.last_output
+        self.assertIsNotNone(saved)
+        self.assertEqual(self.window._profile_last_outputs[TRIPLE_LABEL], saved)
+        self.window._show_profile_page(MAINLINE_LABEL)
+        self.window._show_profile_page(TRIPLE_LABEL)
+        self.assertEqual(self.window.last_output, saved)
+        self.assertNotIn("disabled", self.window.open_output_button.state())
+
 
 if __name__ == "__main__":
     unittest.main()
