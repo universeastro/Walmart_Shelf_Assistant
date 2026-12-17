@@ -1,6 +1,31 @@
 # 任务清单
 
-## 当前工作：T160 填充后不再残留 Excel 窗口/进程（C44）（2026-12-11）
+## 当前工作：T161 取消应用侧 Excel 清扫（C45）（2026-12-17）
+
+**用户指令**：「填充结束后，会弹出如图所示的页面，请进行调整修复，不再弹窗」→ 补充：
+「目的是不再弹出这两个，影响用户体验」（附 Excel「晚上好/新建」开始屏幕与任务栏 Excel 图标截图）。
+
+**需求确认**：填充结束后不再出现 Excel 窗口/任务栏图标；程序内完成提示保持原样；
+**彻底取消应用侧 Excel 自动清扫**，只依赖映射脚本自身干净退出，不主动终止任何 Excel。
+
+**根因（20:03 现场）**：输出 20:01:12/20:03:32 落盘；20:03:34 `EXCEL.EXE` 崩溃
+（combase.dll，0xc0000005，该实例启动于 20:01:24）；20:03:44 Office 自动拉起**无参数**
+纯 `EXCEL.EXE` 停在开始屏幕。应用侧清扫只认 `/automation`、`/restore` 且在批次结束瞬间
+强杀正在退出的 Excel，识别不了 10 秒后的无参数重启，反而可能诱发崩溃重启。
+
+**改动**：
+- `app.py`：删除 `EXCEL_SWEEP_SCRIPT`、`build_excel_sweep_command()`、
+  `_sweep_excel_leftovers()` / `_sweep_excel_leftovers_worker()`、`_batch_started_at`、
+  `_excel_runs_started` 及全部调用点（`_set_busy_ui`、`_restore_idle_ui`、
+  `_run_subprocess_with_timeout`、`destroy`）；`destroy()` 不再 `withdraw()`，恢复
+  「终止在途子进程 → 保存路径 → 销毁窗口」；保留 `_terminate_active_subprocesses`。
+- `excel_mapper.ps1` / `excel_ean.ps1`：**不动**（保留 C44 第 1 条先释放引用再 `Quit()`）。
+- 删除 `tests/test_excel_cleanup.py` 与 `tests/verify_excel_cleanup.py`。
+- `PROJECT.md`：顶部新增 C45 契约（取代 C44 第 2–6 条）；`README.md` 无需改（无清扫表述）。
+
+**验证**：unittest **192/192**（204.4 s，删除 4 条清扫用例）；ruff 0；ps_static_check 0 findings / 0 parseFailures；真实 Excel 实测：单次映射（20:23:28–20:23:36）与 3 路并发（20:23:36–20:23:45）全部 rc=0，结束后连续观察 30 秒 `EXCEL.EXE` 计数 0、无窗口/无崩溃重启；当前无残留 Excel 进程。
+
+## 上一工作：T160 填充后不再残留 Excel 窗口/进程（C44）（2026-12-11）
 
 **用户指令**：「当填充完成后，还是会弹出如图所示的这个界面，请进行调整，填充完成后，
 不要再出现这个软件。请你描述并确认我的需求，并给我设计方案，由我确认后再进行开发。」

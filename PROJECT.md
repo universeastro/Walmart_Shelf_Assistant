@@ -101,7 +101,28 @@ $range.NumberFormatLocal = $req04NumberFormatLocal     # 套到全部七列
 
 ---
 
-# 填充结束后的 Excel 残留契约（C44）：不得留下可见窗口或后台实例
+# 不再由应用侧清扫 Excel 契约（C45）：彻底移除自动清扫（2026-12-17 用户确认）
+
+**C45 用户裁决（2026-12-17）**：填充结束后不再由助手应用主动清理任何 Excel 进程。理由：应用侧清扫只认本批时间窗内的 `/automation`、`/restore`，识别不了 Office 崩溃约 10 秒后自动拉起的无参数 `EXCEL.EXE` 开始屏幕，且在批次结束瞬间强杀正在退出的 Excel 反而可能打断退出、诱发崩溃重启；用户明确目标是「不再弹出 Excel 开始屏幕窗口与任务栏图标」。
+
+## 规则
+
+1. **只依赖脚本自身干净退出**：保留 C44 第 1 条——`excel_mapper.ps1` / `excel_ean.ps1` 的 `finally` 仍按「关闭工作簿 → ReleaseComObject 工作表/区域/工作簿 → `Quit()` → 释放 Application → `GC.Collect`」顺序退出（实测单次、3 路并发均 0 残留）。
+2. **应用侧清扫整体移除**：删除 `EXCEL_SWEEP_SCRIPT`、`build_excel_sweep_command()`、`_sweep_excel_leftovers()` / `_sweep_excel_leftovers_worker()`、`_batch_started_at`、`_excel_runs_started` 及全部调用点（`_set_busy_ui`、`_restore_idle_ui`、`_run_subprocess_with_timeout`、`destroy`）；`destroy()` 不再 `withdraw()`，恢复「终止在途子进程 → 保存路径 → 销毁窗口」。
+3. **不碰用户 Excel**：应用不主动终止任何 `EXCEL.EXE`（含用户自己打开的、Office 恢复拉起的）。
+4. **保留 `_terminate_active_subprocesses`**：关窗时终止在途 `powershell.exe` 的逻辑不变。
+5. **残留风险**：若 Office 自身在退出时崩溃，仍会自动重启无参数 Excel 开始屏幕——这属于 Office 崩溃恢复，应用不再兜底；若再次复现另行处理。
+6. **取代关系**：C45 取代 C44 第 2–6 条（应用侧清扫）；C44 第 1、7 条（脚本退出顺序、助手窗口行为不变）继续有效。
+
+## 验收标准
+
+- `unittest` 全量通过（删除 `tests/test_excel_cleanup.py` 4 条）；`tests/verify_excel_cleanup.py` 同步删除。
+- 代码中无 `_sweep_excel_leftovers` / `EXCEL_SWEEP_SCRIPT` / `build_excel_sweep_command` / `_batch_started_at` / `_excel_runs_started` 残留。
+- 真实 Excel 实测：单次与并发填充结束后连续观察 ≥30 秒，`EXCEL.EXE` 计数 0、无 Excel 窗口/任务栏图标。
+
+---
+
+# 填充结束后的 Excel 残留契约（C44）：不得留下可见窗口或后台实例（第 2–6 条已由 C45 取代）
 
 **C44 用户裁决（2026-12-11）**：填充完成后，屏幕上不得再出现 Excel 窗口（尤其是停在「下午好 / 新建」开始屏幕的那一个），后台也不得留下 Excel 进程；**助手窗口本身保持原样**（不自动关闭、不最小化）。
 

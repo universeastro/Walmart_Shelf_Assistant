@@ -7392,3 +7392,39 @@ T120 按用户要求让合并页 ① 单叫「文件 B（自定义SKU）」、�
 
 - **图标/二进制资源改了一定要 commit**，否则后续 `git checkout` 会把未提交的改动覆盖掉（T108→T131 图标回退的根因）。
 - 用户报「app 未更新」时，先查**桌面快捷方式指向的安装目录**（`%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`），而不是只看 `dist\`。
+
+---
+
+# T161 取消应用侧 Excel 自动清扫（C45）（2026-12-17）
+
+## 用户指令与确认
+
+填充结束后「不再弹出这两个」（Excel「晚上好/新建」开始屏幕窗口 + 任务栏 Excel 图标），
+影响用户体验。确认方案：**彻底取消应用侧 Excel 自动清扫**，只依赖映射脚本自身干净退出，
+不主动终止任何 Excel（含用户自己打开的）。
+
+## 现场证据
+
+- 输出落盘：20:01:12（中间产物）、20:03:32（最终输出）。
+- 20:03:34 `EXCEL.EXE` 崩溃（combase.dll，0xc0000005，启动于 20:01:24，即第③步的 Excel）。
+- 20:03:44（崩溃 10 秒后）Office 自动拉起**无参数**纯 `EXCEL.EXE` 停在开始屏幕。
+- 正常实测：单次映射、3 路并发映射结束后均 0 残留；脚本 `finally`（先释放引用 → `Quit()` → GC）
+  本身能干净退出。现有清扫只认 `/automation`、`/restore`，识别不了 10 秒后无参数重启；
+  批次结束瞬间强杀还在退出的 Excel 反而可能打断退出、诱发崩溃重启。
+
+## 改动
+
+- `app.py`：删除 `EXCEL_SWEEP_SCRIPT`、`build_excel_sweep_command()`、
+  `_sweep_excel_leftovers()` / `_sweep_excel_leftovers_worker()`、`_batch_started_at`、
+  `_excel_runs_started` 及全部调用点（`_set_busy_ui`、`_restore_idle_ui`、
+  `_run_subprocess_with_timeout`、`destroy`）；`destroy()` 不再 `withdraw()`，恢复
+  「终止在途子进程 → 保存路径 → 销毁窗口」；保留 `_terminate_active_subprocesses`。
+- `excel_mapper.ps1` / `excel_ean.ps1`：不动（保留先释放引用再 `Quit()` 的干净退出顺序）。
+- 删除 `tests/test_excel_cleanup.py`（4 条）与 `tests/verify_excel_cleanup.py`。
+- 文档：`PROJECT.md` 顶部新增 C45 契约（取代 C44 第 2–6 条，保留 C44 第 1、7 条）；
+  `TASKS.md` 记 T161；`README.md` 无清扫表述无需改。
+
+## 残留风险
+
+若 Office 自身退出时再次崩溃，仍会自动重启无参数 Excel 开始屏幕——属 Office 崩溃恢复，
+应用不再兜底；若复现另行处理。
