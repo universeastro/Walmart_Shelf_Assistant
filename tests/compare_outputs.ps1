@@ -8,7 +8,8 @@ param(
 # single COM call so a 3000-row sheet costs seconds, not minutes, and neither
 # side is perturbed by per-cell COM state.
 $ErrorActionPreference = 'Stop'
-$excel = New-Object -ComObject Excel.Application
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
+$excel = New-TestExcel
 $excel.Visible = $false
 $excel.DisplayAlerts = $false
 $wa = $null
@@ -65,8 +66,8 @@ try {
                 }
             }
         } finally {
-            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ra)
-            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rb)
+            Release-TestComObject $ra
+            Release-TestComObject $rb
         }
     }
     Write-Output "checked=$checked cells-with-3-properties; mismatches=$mismatch"
@@ -75,5 +76,5 @@ try {
 } finally {
     if ($wa) { try { $wa.Close($false) } catch {} }
     if ($wb) { try { $wb.Close($false) } catch {} }
-    try { $excel.Quit() } catch {}
+    try { Stop-TestExcel $excel } catch {}
 }

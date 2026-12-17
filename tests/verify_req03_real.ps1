@@ -1,4 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $repo = Split-Path $PSScriptRoot -Parent
 $source = Join-Path $repo '文件\03\A模板02.xls'
@@ -50,7 +51,7 @@ function Get-FormulaHash($Worksheet, [string]$Address = '') {
     if ($Address) { $range = $Worksheet.Range($Address) }
     else { $range = $Worksheet.UsedRange }
     try { return [Req03ArrayHash]::Compute($range.Formula) }
-    finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
+    finally { Release-TestComObject $range }
 }
 
 try {
@@ -76,7 +77,7 @@ try {
         throw '真实 Req03 输出不是二进制 .xls。'
     }
 
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $sourceWb = $excel.Workbooks.Open($source, 0, $true)
@@ -147,6 +148,6 @@ try {
     if ($sourceWb) { $sourceWb.Close($false) }
     if ($templateWb) { $templateWb.Close($false) }
     if ($outputWb) { $outputWb.Close($false) }
-    if ($excel) { $excel.Quit() }
+    if ($excel) { Stop-TestExcel $excel }
     if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Force -ErrorAction SilentlyContinue }
 }

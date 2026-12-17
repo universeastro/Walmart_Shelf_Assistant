@@ -19,6 +19,7 @@ param(
 # fixture that looks fine and contains no formulas at all.
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $TARGET = 'Product Content And Site Exp'
@@ -49,7 +50,7 @@ function Get-FreeAddresses($ws, $n) {
 $excel = $null
 $wb = $null
 try {
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
 
@@ -129,9 +130,9 @@ catch {
 }
 finally {
     if ($wb) { try { $wb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     foreach ($o in @($wb, $excel)) {
-        if ($o) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
+        if ($o) { try { Release-TestComObject $o } catch {} }
     }
     [GC]::Collect()
     [GC]::WaitForPendingFinalizers()

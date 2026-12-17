@@ -107,7 +107,7 @@ $range.NumberFormatLocal = $req04NumberFormatLocal     # 套到全部七列
 
 ## 规则
 
-1. **只依赖脚本自身干净退出**：保留 C44 第 1 条——`excel_mapper.ps1` / `excel_ean.ps1` 的 `finally` 仍按「关闭工作簿 → ReleaseComObject 工作表/区域/工作簿 → `Quit()` → 释放 Application → `GC.Collect`」顺序退出（实测单次、3 路并发均 0 残留）。
+1. **只依赖脚本自身干净退出**：保留 C44 第 1 条并加强为 C46——`excel_mapper.ps1` / `excel_ean.ps1` 的 `finally` 必须先把工作表/区域/工作簿引用全部释放（清空脚本作用域内的 COM 引用），GC 之后才 `Quit()`、释放 Application，再 GC（实测单次、3 路并发均 0 残留、0 崩溃）。
 2. **应用侧清扫整体移除**：删除 `EXCEL_SWEEP_SCRIPT`、`build_excel_sweep_command()`、`_sweep_excel_leftovers()` / `_sweep_excel_leftovers_worker()`、`_batch_started_at`、`_excel_runs_started` 及全部调用点（`_set_busy_ui`、`_restore_idle_ui`、`_run_subprocess_with_timeout`、`destroy`）；`destroy()` 不再 `withdraw()`，恢复「终止在途子进程 → 保存路径 → 销毁窗口」。
 3. **不碰用户 Excel**：应用不主动终止任何 `EXCEL.EXE`（含用户自己打开的、Office 恢复拉起的）。
 4. **保留 `_terminate_active_subprocesses`**：关窗时终止在途 `powershell.exe` 的逻辑不变。
@@ -119,6 +119,31 @@ $range.NumberFormatLocal = $req04NumberFormatLocal     # 套到全部七列
 - `unittest` 全量通过（删除 `tests/test_excel_cleanup.py` 4 条）；`tests/verify_excel_cleanup.py` 同步删除。
 - 代码中无 `_sweep_excel_leftovers` / `EXCEL_SWEEP_SCRIPT` / `build_excel_sweep_command` / `_batch_started_at` / `_excel_runs_started` 残留。
 - 真实 Excel 实测：单次与并发填充结束后连续观察 ≥30 秒，`EXCEL.EXE` 计数 0、无 Excel 窗口/任务栏图标。
+
+---
+
+# 自动化 Excel 退出顺序契约（C46）：Quit 前清空脚本作用域全部 COM 引用（2026-12-17）
+
+**C46 裁决**：任何直接经 COM 驱动 Excel 的 PowerShell 脚本（生产脚本 `excel_ean.ps1`、`excel_mapper.ps1`，以及 `tests/` 下的 verify / probe / fixture 脚本）在 `Quit()` 之前必须**释放全部子对象引用**（Workbook / Worksheet / Range / Cells，含已 `Close()` 的对象与链式临时对象）；否则 EXCEL.EXE 会在 `Quit()` 约 9–11 秒后崩溃（事件日志 `ntdll.dll 0xc0000409` / `combase.dll 0xc0000005` / `VBE7.DLL_unloaded 0xc0000005`），Office 崩溃恢复随即拉起无参数可见「开始屏幕」，这就是填充结束后仍弹 Excel 开始屏幕的根因之一。
+
+## 根因（2026-12-17 实测）
+
+- 复现：`verify_req02.ps1` 每次运行都产生 2–5 次 EXCEL.EXE 崩溃；`excel_ean.ps1` 单独运行每次 1 次崩溃；崩溃均在该 Excel 会话 `Quit()` 后约 9–11 秒发生。
+- 对照实验：同一份簿「显式 Release 子对象 → Quit → Release Application」→ 0 崩溃、0 残留；「只 Close 工作簿、脚本变量仍持有 Worksheet/Workbook 引用就 Quit」→ 必崩。**已 Close 的 worksheet 引用同样致命**，且 Close 之后无法再用 `.Application` 判定归属。
+- `excel_ean.ps1` 旧 `finally` 只释放 `$outputWb`、`$eanWb` 与 `$excel`，`$targetWs` / `$eanWs` / `$lastCell` / `$targetUsed` 等仍活着 → 第④步每次运行都会崩一次后被 Office 拉起开始屏幕。
+
+## 规则
+
+1. **顺序固定**：清空调用者作用域全部 COM 引用 →（不保存地关闭仍打开的工作簿）→ 在 Excel 仍存活时 `[GC]::Collect(); [GC]::WaitForPendingFinalizers()` ×2 → `Quit()` → 释放 Application → 再 GC ×2。
+2. **测试脚本统一经 `tests/_excel_test_session.ps1`**：`New-TestExcel` 创建、`Stop-TestExcel` 结束（清空调用者脚本作用域全部 COM 引用，含数组元素与已 Close 对象）；裸 `[Marshal]::ReleaseComObject(...)` 一律改用 `Release-TestComObject`（`$null` 安全）。
+3. **生产脚本内联同款清理**：`excel_ean.ps1` 的 `Stop-ExcelApplication` 在 `finally` 中调用；`excel_mapper.ps1` 保留既有「先释放再 Quit」并在同一顺序上收尾。不得在 `Quit()` 之后访问任何 Excel 对象。
+4. **不依赖应用侧清扫**（C45 继续有效）：只把脚本自身退出做干净，不主动终止任何 Excel。
+
+## 验收标准
+
+- `tests/verify_req02.ps1`、`verify_ean.ps1`、`excel_ean.ps1` 单独运行后 15 秒窗口内 Excel 应用错误事件数为 0、`EXCEL.EXE` 计数为 0。
+- 13 个黑箱验证脚本全部 exit 0 且全程 Excel 崩溃事件数为 0（T162 实测）。
+- 全量 unittest 192/192；`verify_ui_integration` 8/8；`e2e_t101_floating_windows.py` PASS。
 
 ---
 

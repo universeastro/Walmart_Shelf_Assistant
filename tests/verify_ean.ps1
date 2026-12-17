@@ -6,6 +6,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 # Black-box verification of excel_ean.ps1 (step 4 of the chain):
@@ -42,7 +43,7 @@ function Assert-True([bool]$Condition, [string]$Message) {
 function New-EanWorkbook([string]$Path, [string[]]$Codes) {
     $excel = $null; $wb = $null; $ws = $null; $cell = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Add()
@@ -60,10 +61,10 @@ function New-EanWorkbook([string]$Path, [string[]]$Codes) {
         }
         $wb.SaveAs([System.IO.Path]::GetFullPath($Path), 51)
     } finally {
-        if ($cell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($cell) { Release-TestComObject $cell }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }
@@ -81,7 +82,7 @@ function Invoke-Child([string]$Script, [hashtable]$Arguments) {
 function Read-Column([string]$Path, [string]$SheetName, [string]$Letter, [int]$From, [int]$To) {
     $excel = $null; $wb = $null; $ws = $null; $range = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Path), 0, $true)
@@ -98,10 +99,10 @@ function Read-Column([string]$Path, [string]$SheetName, [string]$Letter, [int]$F
         # plain string and the caller's [0] would return its first character.
         return ,$result
     } finally {
-        if ($range) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($range) { Release-TestComObject $range }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }
@@ -109,7 +110,7 @@ function Read-Column([string]$Path, [string]$SheetName, [string]$Letter, [int]$F
 function Get-LastRow([string]$Path, [string]$SheetName, [string]$Letter) {
     $excel = $null; $wb = $null; $ws = $null; $cell = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Path), 0, $true)
@@ -117,10 +118,10 @@ function Get-LastRow([string]$Path, [string]$SheetName, [string]$Letter) {
         $cell = $ws.Cells.Item($ws.Rows.Count, $Letter).End(-4162)
         return [int]$cell.Row
     } finally {
-        if ($cell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($cell) { Release-TestComObject $cell }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }
@@ -129,7 +130,7 @@ function Read-FillColor([string]$Path, [string]$SheetName, [int]$Row, [int]$Colu
     # 返回该单元格的 Interior.Color；未填充返回 0（用 ColorIndex=-4142 判定）。
     $excel = $null; $wb = $null; $ws = $null; $cell = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Path), 0, $true)
@@ -138,10 +139,10 @@ function Read-FillColor([string]$Path, [string]$SheetName, [int]$Row, [int]$Colu
         if ([long]$cell.Interior.ColorIndex -eq -4142) { return 0 }
         return [long]$cell.Interior.Color
     } finally {
-        if ($cell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($cell) { Release-TestComObject $cell }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }
@@ -150,7 +151,7 @@ function Set-TargetCell([string]$Path, [string]$SheetName, [string]$Address, [st
     # 给输出文件的目标区域制造「公式」或「合并单元格」，用于验证第④步的保护性拒绝。
     $excel = $null; $wb = $null; $ws = $null; $range = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         # 上一步映射器的 Excel 实例可能要过几秒才真正退出，文件短暂被锁；
@@ -159,7 +160,7 @@ function Set-TargetCell([string]$Path, [string]$SheetName, [string]$Address, [st
             $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Path), 0, $false)
             if (-not $wb.ReadOnly) { break }
             $wb.Close($false)
-            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($wb)
+            Release-TestComObject $wb
             $wb = $null
             Start-Sleep -Milliseconds 500
         }
@@ -177,10 +178,10 @@ function Set-TargetCell([string]$Path, [string]$SheetName, [string]$Address, [st
         if ($Merge) { $range.Merge() }
         $wb.Save()
     } finally {
-        if ($range) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($range) { Release-TestComObject $range }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }

@@ -1,4 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 $repo = Split-Path $PSScriptRoot -Parent
 $work = Join-Path $env:TEMP ('wsa_append_' + [guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $work)
@@ -8,7 +9,7 @@ $conflict = Join-Path $work 'conflict.xlsx'
 $excel = $null
 $wb = $null
 try {
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $wb = $excel.Workbooks.Open($template, 0, $true)
@@ -29,7 +30,7 @@ try {
     $wb.SaveAs($conflict, 51)
     $wb.Close($false)
     $wb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
 
     foreach ($mode in @('Visible', 'All')) {
@@ -45,7 +46,7 @@ try {
     $result = $raw | ConvertFrom-Json
     if ($result.existingLastRow -ne 16 -or $result.writeStartRow -ne 17) { throw 'Wrong append location' }
     if ((Get-FileHash $populated).Hash -ne $before) { throw 'Original template changed' }
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.DisplayAlerts = $false
     $wb = $excel.Workbooks.Open($output, 0, $true)
     $ws = $wb.Worksheets.Item('Product Content And Site Exp')
@@ -55,7 +56,7 @@ try {
     if ($ws.Range('D17').Value2 -cne 'CUST-001') { throw 'New row missing' }
     $wb.Close($false)
     $wb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
 
     $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'excel_mapper.ps1') -SourcePath (Join-Path $PSScriptRoot 'fixtures\A_sample.xls') -TargetPath $populated -OutputPath $output -OutputMode AppendExisting
@@ -64,7 +65,7 @@ try {
     if ($continued.outputMode -ne 'AppendExisting' -or $continued.existingLastRow -ne 17 -or $continued.writeStartRow -ne 18) {
         throw 'Mainline AppendExisting did not use the existing output as its base'
     }
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.DisplayAlerts = $false
     $wb = $excel.Workbooks.Open($output, 0, $true)
     $ws = $wb.Worksheets.Item('Product Content And Site Exp')
@@ -72,7 +73,7 @@ try {
     if ($ws.Range('J50').Formula -ne '=1+2') { throw 'Mainline continued output changed a formula' }
     $wb.Close($false)
     $wb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
 
     $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'excel_mapper.ps1') -SourcePath (Join-Path $PSScriptRoot 'fixtures\A_sample.xls') -TargetPath $populated -OutputPath $output -OutputMode Replace
@@ -81,14 +82,14 @@ try {
     if ($replaced.outputMode -ne 'Replace' -or $replaced.existingLastRow -ne 16 -or $replaced.writeStartRow -ne 17) {
         throw 'Mainline Replace did not restart from file B'
     }
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.DisplayAlerts = $false
     $wb = $excel.Workbooks.Open($output, 0, $true)
     $ws = $wb.Worksheets.Item('Product Content And Site Exp')
     if ($null -ne $ws.Range('D18').Value2) { throw 'Mainline Replace retained data from the continued output' }
     $wb.Close($false)
     $wb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
     if ((Get-FileHash $populated).Hash -ne $before) { throw 'Output mode tests changed the original mainline B file' }
 
@@ -102,6 +103,6 @@ try {
     Write-Output 'PASS: append location, both row modes, old data, gap, template hash, formula protection.'
 } finally {
     if ($wb) { $wb.Close($false) }
-    if ($excel) { $excel.Quit() }
+    if ($excel) { Stop-TestExcel $excel }
     Write-Output "Audit artifacts: $work"
 }

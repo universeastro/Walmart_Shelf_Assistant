@@ -11,6 +11,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 # The expectation is keyed by the SOURCE column letter that the mapper itself
@@ -94,7 +95,7 @@ try {
     if ($json.rowsWritten -ne $expectedWritten) { $failures.Add("rowsWritten: expected $expectedWritten, got $($json.rowsWritten)") }
 
     Write-Output '== verify target cells =='
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($json.output), 0, $true)
@@ -140,9 +141,9 @@ try {
 }
 finally {
     if ($wb) { try { $wb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     foreach ($o in @($wb, $excel)) {
-        if ($o) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
+        if ($o) { try { Release-TestComObject $o } catch {} }
     }
     if ($KeepOutput) { Write-Output "   kept: $work" }
     elseif (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }

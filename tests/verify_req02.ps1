@@ -1,4 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $repo = Split-Path $PSScriptRoot -Parent
 $source = Join-Path $PSScriptRoot 'fixtures\A_req02_sample.xlsx'
@@ -15,7 +16,7 @@ try {
     $before = (Get-FileHash -LiteralPath $target).Hash
     $emptySource = Join-Path $work 'empty-source.xlsx'
     $aliasSource = Join-Path $work 'alias-source.xlsx'
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $sourceWb = $excel.Workbooks.Add()
@@ -31,7 +32,7 @@ try {
     $sourceWb.Save()
     $sourceWb.Close($false)
     $sourceWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
 
     $cases = @(
@@ -61,7 +62,7 @@ try {
         }
         if ((Get-FileHash -LiteralPath $target).Hash -ne $before) { throw '原始支线 B 文件被修改。' }
 
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $sourceWb = $excel.Workbooks.Open($caseSource, 0, $true)
@@ -110,7 +111,7 @@ try {
         $targetWb.Close($false)
         $sourceWb = $null
         $targetWb = $null
-        $excel.Quit()
+        Stop-TestExcel $excel
         $excel = $null
         Write-Output "PASS: Req02 rowMode=$mode writeMode=$writeMode start=$($result.writeStartRow); rows=$($result.rowsWritten); hidden=$($result.rowsHiddenSkipped); cells=$checked; formula-preserved=true"
     }
@@ -134,7 +135,7 @@ try {
         $appended.writeStartRow -ne 11 -or $appended.rowsWritten -ne 2) {
         throw '继续写入没有按现有输出末行 + 1 追加。'
     }
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($existingOutput, 0, $true)
@@ -153,12 +154,12 @@ try {
     }
     $targetWb.Close($false)
     $targetWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
 
     $blockedExisting = Join-Path $work 'blocked-existing.xlsx'
     Copy-Item -LiteralPath $existingOutput -Destination $blockedExisting
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($blockedExisting, 0, $false)
@@ -166,7 +167,7 @@ try {
     $targetWb.Save()
     $targetWb.Close($false)
     $targetWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
     $blockedBefore = (Get-FileHash -LiteralPath $blockedExisting).Hash
     $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'excel_mapper.ps1') `
@@ -190,7 +191,7 @@ try {
         $replaced.writeStartRow -ne 9 -or $replaced.rowsWritten -ne 2) {
         throw '替换输出没有重新以文件 B 为基底生成。'
     }
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($existingOutput, 0, $true)
@@ -200,7 +201,7 @@ try {
     }
     $targetWb.Close($false)
     $targetWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
     if ((Get-FileHash -LiteralPath $target).Hash -ne $before) { throw '输出模式验证修改了原始支线 B 文件。' }
     Write-Output 'PASS: existing output AppendExisting and Replace semantics.'
@@ -208,6 +209,6 @@ try {
 } finally {
     if ($sourceWb) { $sourceWb.Close($false) }
     if ($targetWb) { $targetWb.Close($false) }
-    if ($excel) { $excel.Quit() }
+    if ($excel) { Stop-TestExcel $excel }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

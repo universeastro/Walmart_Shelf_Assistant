@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory=$true)][int]$EndRow
 )
 $ErrorActionPreference = 'Stop'
-$excel = New-Object -ComObject Excel.Application
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
+$excel = New-TestExcel
 $excel.Visible = $false
 $excel.DisplayAlerts = $false
 $tpl = $null
@@ -36,8 +37,8 @@ try {
                 }
             }
         } finally {
-            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($tr)
-            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($or)
+            Release-TestComObject $tr
+            Release-TestComObject $or
         }
     }
     Write-Output "checked=$checked format-diffs=$diff"
@@ -46,5 +47,5 @@ try {
 } finally {
     if ($tpl) { try { $tpl.Close($false) } catch {} }
     if ($out) { try { $out.Close($false) } catch {} }
-    try { $excel.Quit() } catch {}
+    try { Stop-TestExcel $excel } catch {}
 }

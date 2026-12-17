@@ -4,6 +4,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $mapper = Join-Path $root 'excel_mapper.ps1'
@@ -62,13 +63,13 @@ function Assert-Number([object]$actual, [object]$expected, [string]$label) {
 function Set-Value($worksheet, [string]$address, [object]$value) {
     $cell = $worksheet.Range($address)
     try { $cell.Value2 = $value }
-    finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+    finally { Release-TestComObject $cell }
 }
 
 function Get-Value($worksheet, [string]$address) {
     $cell = $worksheet.Range($address)
     try { return $cell.Value2 }
-    finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+    finally { Release-TestComObject $cell }
 }
 
 function Get-FormatSignature($worksheet, [string]$address) {
@@ -91,7 +92,7 @@ function Get-FormatSignature($worksheet, [string]$address) {
         ) -join '|')
     } finally {
         foreach ($item in @($font, $interior, $cell)) {
-            if ($item) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
+            if ($item) { Release-TestComObject $item }
         }
     }
 }
@@ -115,7 +116,7 @@ function Get-StyleSignature($worksheet, [string]$address) {
         ) -join '|')
     } finally {
         foreach ($item in @($font, $interior, $cell)) {
-            if ($item) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
+            if ($item) { Release-TestComObject $item }
         }
     }
 }
@@ -123,13 +124,13 @@ function Get-StyleSignature($worksheet, [string]$address) {
 function Clear-Value($worksheet, [string]$address) {
     $cell = $worksheet.Range($address)
     try { $cell.ClearContents() }
-    finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+    finally { Release-TestComObject $cell }
 }
 
 function Set-RowHidden($worksheet, [int]$row, [bool]$hidden) {
     $rowRange = $worksheet.Rows.Item($row)
     try { $rowRange.Hidden = $hidden }
-    finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
+    finally { Release-TestComObject $rowRange }
 }
 
 try {
@@ -160,7 +161,7 @@ try {
     Assert-True ($second.success -eq $true) '追加运行未返回 success=true。'
     Assert-True ($second.existingLastRow -eq 315 -and $second.writeStartRow -eq 316) "追加起点不正确：末行 $($second.existingLastRow)，起点 $($second.writeStartRow)。"
     Assert-True ($second.rowsWritten -eq 306) "追加写入行数不正确：$($second.rowsWritten)。"
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $sourceWb = $excel.Workbooks.Open((Resolve-Path $SourcePath).Path, 0, $true)
     $firstWb = $excel.Workbooks.Open($firstOutput, 0, $true)
@@ -215,9 +216,9 @@ try {
                 try {
                     Assert-True ([string]$cell.NumberFormatLocal -eq [string]$referenceFormatCell.NumberFormatLocal) "首次 ${column}${row} 未使用模板同列数值格式（${column}7）。"
                 }
-                finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($referenceFormatCell) }
+                finally { Release-TestComObject $referenceFormatCell }
             }
-            finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+            finally { Release-TestComObject $cell }
         }
     }
     foreach ($address in @('D10', 'BS10', 'K4')) {
@@ -231,9 +232,9 @@ try {
     $firstWb.Close($false)
     $secondWb.Close($false)
     $templateWb.Close($false)
-    $excel.Quit()
+    Stop-TestExcel $excel
     foreach ($item in @($units, $prices, $firstWs, $secondWs, $templateWs, $sourceWb, $firstWb, $secondWb, $templateWb, $excel)) {
-        if ($item) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
+        if ($item) { Release-TestComObject $item }
     }
     $sourceWb = $null
     $firstWb = $null
@@ -252,7 +253,7 @@ try {
     }
     Copy-Item -LiteralPath $TargetPath -Destination $conflictTarget -Force
 
-    $editor = New-Object -ComObject Excel.Application
+    $editor = New-TestExcel
     $editor.Visible = $false
     $editor.DisplayAlerts = $false
     foreach ($case in @(
@@ -311,20 +312,20 @@ try {
         $book.Save()
         $book.Close($false)
         foreach ($item in @($unitSheet, $priceSheet, $book)) {
-            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item)
+            Release-TestComObject $item
         }
     }
     $book = $editor.Workbooks.Open($conflictTarget, 0, $false)
     $conflictSheet = $book.Worksheets.Item('Product Content And Site Exp')
     $mergeRange = $conflictSheet.Range('K13:K14')
     try { $mergeRange.Merge() }
-    finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($mergeRange) }
+    finally { Release-TestComObject $mergeRange }
     $book.Save()
     $book.Close($false)
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($conflictSheet)
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($book)
-    $editor.Quit()
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($editor)
+    Release-TestComObject $conflictSheet
+    Release-TestComObject $book
+    Stop-TestExcel $editor
+    Release-TestComObject $editor
     $editor = $null
     $book = $null
 
@@ -398,7 +399,7 @@ try {
         Assert-True ($warning -like '*目标 K.*' -or $warning -like '*目标 AR.*') "警告缺少目标字段：$warning"
     }
 
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $edgeWb = $excel.Workbooks.Open($edgeOutput, 0, $true)
     $edgeWs = $edgeWb.Worksheets.Item('Product Content And Site Exp')
@@ -410,9 +411,9 @@ try {
     }
     Assert-True ([string](Get-Value $edgeWs 'AN10') -ne '' -and [string](Get-Value $edgeWs 'AP10') -ne '') '同一 SKU 的其他字段不应受空字段影响。'
     $edgeWb.Close($false)
-    $excel.Quit()
+    Stop-TestExcel $excel
     foreach ($item in @($edgeWs, $edgeWb, $excel)) {
-        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item)
+        Release-TestComObject $item
     }
     $edgeWb = $null
     $excel = $null
@@ -423,7 +424,7 @@ try {
     Assert-True ($LASTEXITCODE -eq 0) "价格表乱序映射失败：$reorderedJson"
     $reordered = $reorderedJson | ConvertFrom-Json
     Assert-True ($reordered.rowsWritten -eq 306) "价格表乱序后的行数不正确：$($reordered.rowsWritten)。"
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $reorderedSourceWb = $excel.Workbooks.Open($reorderedSource, 0, $true)
     $reorderedOutputWb = $excel.Workbooks.Open($reorderedOutput, 0, $true)
@@ -436,9 +437,9 @@ try {
     Assert-Number (Get-Value $reorderedWs 'CR11') (Get-Value $reorderedPrices 'Q2') '价格表乱序 CR11'
     $reorderedSourceWb.Close($false)
     $reorderedOutputWb.Close($false)
-    $excel.Quit()
+    Stop-TestExcel $excel
     foreach ($item in @($reorderedPrices, $reorderedWs, $reorderedSourceWb, $reorderedOutputWb, $excel)) {
-        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item)
+        Release-TestComObject $item
     }
     $reorderedSourceWb = $null
     $reorderedOutputWb = $null
@@ -482,8 +483,8 @@ try {
     foreach ($openBook in @($sourceWb, $firstWb, $secondWb, $templateWb, $book, $edgeWb, $reorderedSourceWb, $reorderedOutputWb, $asymmetricAll, $hiddenMissingVisible)) {
         if ($openBook) { try { $openBook.Close($false) } catch {} }
     }
-    if ($editor) { try { $editor.Quit() } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($editor) { try { Stop-TestExcel $editor } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     Write-Error ("{0}：{1}" -f $testStage, $_.Exception.Message)
     exit 1
 } finally {

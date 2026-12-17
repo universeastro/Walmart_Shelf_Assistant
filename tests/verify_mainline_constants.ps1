@@ -1,6 +1,7 @@
 ﻿param()
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $repo = Split-Path -Parent $PSScriptRoot
 $mapper = Join-Path $repo 'excel_mapper.ps1'
@@ -32,7 +33,7 @@ function Read-Cells([string]$Path, [int]$Row, [string[]]$Columns) {
     $workbook = $null
     $worksheet = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $workbook = $excel.Workbooks.Open($Path, 0, $true)
@@ -47,14 +48,14 @@ function Read-Cells([string]$Path, [int]$Row, [string[]]$Columns) {
                     NumberFormat = [string]$cell.NumberFormat
                     HorizontalAlignment = [int]$cell.HorizontalAlignment
                 }
-            } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+            } finally { Release-TestComObject $cell }
         }
         return $result
     } finally {
         if ($workbook) { $workbook.Close($false) }
-        if ($excel) { $excel.Quit() }
+        if ($excel) { Stop-TestExcel $excel }
         foreach ($item in @($worksheet, $workbook, $excel)) {
-            if ($item) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } catch {} }
+            if ($item) { try { Release-TestComObject $item } catch {} }
         }
         [GC]::Collect()
         [GC]::WaitForPendingFinalizers()
@@ -146,7 +147,7 @@ try {
     $workbook = $null
     $worksheet = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $workbook = $excel.Workbooks.Open($legacyTemplate, 0, $false)
@@ -157,14 +158,14 @@ try {
                 if ([string]$cell.Value2 -eq 'Variant Attribute Names 1(+)') {
                     $cell.Value2 = 'Variant Attribute Names (+)'
                 }
-            } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
+            } finally { Release-TestComObject $cell }
         }
         $workbook.Save()
     } finally {
         if ($workbook) { $workbook.Close($false) }
-        if ($excel) { $excel.Quit() }
+        if ($excel) { Stop-TestExcel $excel }
         foreach ($item in @($worksheet, $workbook, $excel)) {
-            if ($item) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
+            if ($item) { Release-TestComObject $item }
         }
         [GC]::Collect()
         [GC]::WaitForPendingFinalizers()

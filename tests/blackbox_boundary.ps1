@@ -10,6 +10,7 @@
 # 退出码 0 = 全过，1 = 有失败。
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $repo = Split-Path $PSScriptRoot -Parent
 $mapper = Join-Path $repo 'excel_mapper.ps1'
@@ -120,13 +121,13 @@ Assert-True ($r.Code -ne 0) '输出覆盖文件 B 应失败'
 Write-Output "==== 2. 文件身份边界 ===="
 
 # 2.1 空文件（无数据行）
-$excel = New-Object -ComObject Excel.Application
+$excel = New-TestExcel
 $excel.Visible = $false; $excel.DisplayAlerts = $false
 $emptySrc = Join-Path $work 'empty-source.xlsx'
 $wb = $excel.Workbooks.Add()
 $wb.Worksheets.Item(1).Range('A1').Value2 = 'SKU'
 $wb.SaveAs($emptySrc, 51); $wb.Close($false)
-$excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
+Stop-TestExcel $excel; Release-TestComObject $excel
 
 $r = Run-Mapper $emptySrc $t.B (Join-Path $work 'empty-out.xlsx') 'Mainline'
 # 空源是「正向但 0 行」：映射器应成功、rowsWritten=0（既有契约）
@@ -144,7 +145,7 @@ Write-Output "==== 3. 数据边界（重复 SKU / 空 SKU / 特殊字符） ====
 #     的读取路径不做去重。这里用 Req04 A 模板，在「导入 单位转换」表第 2/3 行
 #     写相同 SKU（列 A），触发 fail-closed。用 All 模式，避免隐藏行被跳过。
 $dupSrc = Join-Path $work 'dup-sku.xlsx'
-$excel = New-Object -ComObject Excel.Application
+$excel = New-TestExcel
 $excel.Visible = $false; $excel.DisplayAlerts = $false
 $wb = $excel.Workbooks.Open($templates.Req04.A, 0, $false)
 $s = $wb.Worksheets.Item('导入 单位转换')
@@ -153,7 +154,7 @@ $s.Rows.Item(3).Hidden = $false
 $v2 = $s.Cells(2, 1).Value2
 $s.Cells(3, 1).Value2 = $v2
 $wb.SaveAs($dupSrc, 51); $wb.Close($false)
-$excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
+Stop-TestExcel $excel; Release-TestComObject $excel
 $r = Run-Mapper $dupSrc $templates.Req04.B (Join-Path $work 'dup-out.xlsx') 'Req04' @{ '-RowMode' = 'All'; '-Req04UnitConstantsBase64' = 'e30=' }
 Assert-True ($r.Code -ne 0) '重复 SKU 应 fail-closed 失败'
 Assert-True ($r.Raw -match '重复|SKU') '重复 SKU 错误应可读'

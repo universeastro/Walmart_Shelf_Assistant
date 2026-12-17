@@ -4,7 +4,8 @@
     [ValidateSet('Visible', 'All')][string]$RowMode = 'Visible'
 )
 $ErrorActionPreference = 'Stop'
-$excel = New-Object -ComObject Excel.Application
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
+$excel = New-TestExcel
 $excel.Visible = $false
 $excel.DisplayAlerts = $false
 $src = $null
@@ -40,5 +41,5 @@ try {
 } finally {
     if ($src) { try { $src.Close($false) } catch {} }
     if ($out) { try { $out.Close($false) } catch {} }
-    try { $excel.Quit() } catch {}
+    try { Stop-TestExcel $excel } catch {}
 }

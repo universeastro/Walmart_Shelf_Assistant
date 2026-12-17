@@ -7443,3 +7443,61 @@ T120 按用户要求让合并页 ① 单叫「文件 B（自定义SKU）」、�
 - 13 个黑箱功能脚本全部 exit 0（`verify_mainline_constants`、`verify_multirow -Rows 372`、`verify_req02/03/03_real/04/04_constants/05`、`verify_alignment`、`verify_append`、`verify_autofilter`、`verify_ean`、`blackbox_boundary` 45/45）；`verify_req04` 报告 `firstStart=10 appendStart=316` 与 +1 追加一致。
 - GUI/集成：`verify_ui_integration` 8/8、`e2e_t101_floating_windows` PASS、`verify_path_settings` 9/9、`smoke_completion_dialog` PASS、`probe_ui_tier_a` 38/38；全量 unittest 192/192。
 - Excel 观察：纯映射（20:23）与 GUI 流程（20:53–20:58）结束后 `EXCEL.EXE=0`、无崩溃事件。13 个 verify 脚本自身直连 Excel COM 期间出现多次 Excel 崩溃（ntdll/combase/VBE7），20:38:41 Office 自动拉起 `/restore` 开始屏幕（PID 33264），属测试脚本侧现象，已关闭，最终 EXCEL=0；同时印证 C45 残留风险（Excel 一旦崩溃 Office 会重启可见开始屏幕，应用不再兜底）。
+
+---
+
+# T162 治理测试脚本与 excel_ean 的 COM 释放/退出顺序（C46）（2026-12-17）
+
+## 用户指令
+
+附「仍出现 Excel 开始屏幕 + 任务栏 Excel 图标」截图 →「还是出现这现象，请审查」→
+「需彻底消除测试时的弹窗，需单独治理这些 verify 脚本的 COM 释放/退出顺序。」
+
+## 根因与证据
+
+- 事件日志（20:48–20:49、21:06–21:08、21:09–21:10 等）：verify 运行中每个用过的 EXCEL.EXE
+  都在 `Quit()` 后约 9–11 秒崩溃：`ntdll.dll 0xc0000409`、`combase.dll 0xc0000005`、
+  `VBE7.DLL_unloaded 0xc0000005`；随后 Office 崩溃恢复自动拉起无参数可见「开始屏幕」。
+- 对照实验（同一簿）：显式释放子对象（Worksheet/Workbook）后再 `Quit()` → 0 崩溃、0 残留；
+  只 `Close()` 工作簿但脚本变量仍持有 Worksheet 引用就 `Quit()` → 必崩（Quit 后补
+  `ReleaseComObject(Application)` + GC 也崩）。**已 Close 的 worksheet 引用同样致命**，
+  且 Close 后无法再用 `.Application` 判归属。
+- 生产脚本 `excel_ean.ps1`（第④步）旧 `finally` 只释放 `$outputWb`、`$eanWb`、`$excel`，
+  `$targetWs` / `$eanWs` / `$lastCell` / `$targetUsed` 等仍活着 → 每次 EAN 填充都崩一次；
+  这是用户截图里填充结束后再次冒出开始屏幕的来源。
+- `excel_mapper.ps1` 既有 finally 已覆盖其顶层引用，单跑/并发实测 0 崩溃，未改。
+
+## 改动
+
+- 新增 `tests/_excel_test_session.ps1`：`New-TestExcel` 创建隐藏实例；`Stop-TestExcel`
+  清空调用者脚本作用域所有 COM 引用（含已 Close 对象、数组元素）→ 关闭仍打开的工作簿 →
+  GC ×2 → `Quit()` → 释放 Application → GC ×2；`Release-TestComObject`（`$null` 安全）。
+- 24 个 `tests/*.ps1`（verify / probe / fixture）：dot-source 助手；
+  `New-Object -ComObject Excel.Application` → `New-TestExcel`；`.Quit()` → `Stop-TestExcel <var>`；
+  裸 `[void][Marshal]::ReleaseComObject(...)` → `Release-TestComObject ...`。
+- `excel_ean.ps1`：新增 `Stop-ExcelApplication`（同款清理），`finally` 改为
+  「恢复 EnableEvents/ScreenUpdating → Stop-ExcelApplication → GC」。
+- 文档：`PROJECT.md` 新增 C46 契约（C45 第 1 条加强引用）；`TASKS.md` 记 T162；
+  `docs/functional_test_report_T161.md` 追加 T162 补测。
+
+## 验证（21:00–21:52）
+
+- 13 个黑箱验证脚本全部 exit 0，且**全程 Excel 崩溃事件 0**、结束后 `EXCEL.EXE=0`：
+  `verify_mainline_constants` 36s、`verify_multirow -Rows 372` 38s、`verify_req02` 54s、
+  `verify_req03` 61s、`verify_req03_real` 22s、`verify_req04` 198s（`firstStart=10 appendStart=316`）、
+  `verify_req04_constants` 74s、`verify_req05` 135s、`verify_alignment` 18s、`verify_append` 50s、
+  `verify_autofilter` 13s、`verify_ean` 96s、`blackbox_boundary` 132s（45/45）。
+- `excel_ean.ps1` 隔离探针：修复前每跑一次 1 次崩溃；修复后 0 崩溃、0 残留。
+- `compare_outputs`、`probe_visible_areas` 等辅助探针正常 exit 0、0 崩溃。
+- 全量 unittest 192/192 OK（149.3s）；`verify_ui_integration` 8/8 OK；
+  `e2e_t101_floating_windows.py` PASS；均 0 崩溃、`EXCEL.EXE=0`。
+- `ps_static_check.ps1 excel_mapper.ps1,excel_ean.ps1` 0 findings；全部 ps1 解析通过。
+
+## 打包安装（21:59）
+
+- `build.ps1` → exe 2,780,342 B / 21:59:40 / SHA256 `CD8848376F3F4A47015749DF870F9E5BA6D7DB9CFBDC866EEAF3DDC328242DA6`；
+  dist `_internal\excel_ean.ps1` 与源码 SHA256 一致。
+- `install.ps1` 覆盖安装至 `%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`；安装目录
+  `_internal\excel_ean.ps1` 与源码 SHA256 一致（VERIFY_SAME=True）。
+- 冒烟：PID 17216、41.8 MB、标题「沃尔玛上架助手」；`CloseMainWindow` 后 exit 0；
+  助手与 `EXCEL.EXE` 残留均 0。

@@ -1,4 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 $fixtureDir = Join-Path $PSScriptRoot 'fixtures'
 $sourcePath = Join-Path $fixtureDir 'A_req02_sample.xlsx'
 $targetPath = Join-Path $fixtureDir 'B_req02_sample.xlsx'
@@ -6,7 +7,7 @@ $excel = $null
 $workbook = $null
 try {
     [void](New-Item -ItemType Directory -Path $fixtureDir -Force)
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
 
@@ -45,5 +46,5 @@ try {
     Write-Output "Created: $targetPath"
 } finally {
     if ($workbook) { $workbook.Close($false) }
-    if ($excel) { $excel.Quit() }
+    if ($excel) { Stop-TestExcel $excel }
 }

@@ -4,6 +4,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $mapper = Join-Path $PSScriptRoot '..\excel_mapper.ps1'
 $ooxmlComparer = Join-Path $PSScriptRoot 'compare_ooxml.py'
@@ -36,7 +37,7 @@ function Get-Signature($Worksheet, [int]$Row, [int]$Column) {
     try {
         return @([string]$cell.Value2, [string]$cell.NumberFormat, [string]$cell.HorizontalAlignment) -join '|'
     } finally {
-        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell)
+        Release-TestComObject $cell
     }
 }
 
@@ -61,7 +62,7 @@ try {
     Assert-True (@($constantMappings | Where-Object { $_.targetMethod -ne 'header' }).Count -eq 0) 'Unit targets did not resolve by header path.'
     Assert-True ($full.warnings.Count -eq 0) "Unexpected warnings: $($full.warnings -join '; ')"
 
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $outputWb = $excel.Workbooks.Open((Resolve-Path $fullOutput).Path, 0, $true)
     $templateWb = $excel.Workbooks.Open((Resolve-Path $TargetPath).Path, 0, $true)
@@ -76,7 +77,7 @@ try {
                 Assert-True ($cell.Value2 -is [string]) "Cell $($cell.Address()) is not text."
                 Assert-True ([string]$cell.Value2 -ceq $expectedColumns[$column]) "Cell $($cell.Address()) has the wrong constant."
             } finally {
-                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($cell)
+                Release-TestComObject $cell
             }
         }
         foreach ($column in @(29, 30, 31)) {
@@ -90,9 +91,9 @@ try {
     }
     $outputWb.Close($false)
     $templateWb.Close($false)
-    $excel.Quit()
+    Stop-TestExcel $excel
     foreach ($object in @($outputWs, $templateWs, $outputWb, $templateWb, $excel)) {
-        if ($object) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) }
+        if ($object) { Release-TestComObject $object }
     }
     $outputWs = $null; $templateWs = $null; $outputWb = $null; $templateWb = $null; $excel = $null
 
@@ -104,7 +105,7 @@ try {
         AssembledProductWeightUnit = 'lb'
     }
     Assert-True ($partial.mappings.Count -eq 9) "Partial run should have 9 mappings, got $($partial.mappings.Count)."
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $outputWb = $excel.Workbooks.Open((Resolve-Path $partialOutput).Path, 0, $true)
     $outputWs = $outputWb.Worksheets.Item('Product Content And Site Exp')
@@ -115,9 +116,9 @@ try {
         Assert-True ([string]$outputWs.Cells.Item($row, 47).Value2 -ceq '') "Unfilled AU$row was written."
     }
     $outputWb.Close($false)
-    $excel.Quit()
+    Stop-TestExcel $excel
     foreach ($object in @($outputWs, $outputWb, $excel)) {
-        if ($object) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) }
+        if ($object) { Release-TestComObject $object }
     }
     $outputWs = $null; $outputWb = $null; $excel = $null
 
@@ -126,9 +127,9 @@ try {
     Write-Output 'PASS: Req04 Unit constants rows=306 columns=AO,AQ,AS,AU text=true protected=AC,AD,AE append-start=true partial=true original-hash=true'
 } finally {
     foreach ($book in @($outputWb, $templateWb)) { if ($book) { try { $book.Close($false) } catch {} } }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     foreach ($object in @($outputWs, $templateWs, $outputWb, $templateWb, $excel)) {
-        if ($object) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($object) } catch {} }
+        if ($object) { try { Release-TestComObject $object } catch {} }
     }
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
     [GC]::Collect()

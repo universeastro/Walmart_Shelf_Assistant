@@ -1,4 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $repo = Split-Path $PSScriptRoot -Parent
 $mapper = Join-Path $repo 'excel_mapper.ps1'
@@ -29,7 +30,7 @@ function Assert-Workbook(
     [int[]]$SourceColumns = @(4, 27, 31, 51, 52, 53),
     [int[]]$TargetColumns = @(1, 2, 3, 8, 9, 10)
 ) {
-    $script:excel = New-Object -ComObject Excel.Application
+    $script:excel = New-TestExcel
     $script:excel.Visible = $false
     $script:excel.DisplayAlerts = $false
     $script:sourceWb = $script:excel.Workbooks.Open($SourcePath, 0, $true)
@@ -101,7 +102,7 @@ function Assert-Workbook(
         $script:sourceWb = $null
         $script:templateWb = $null
         $script:targetWb = $null
-        $script:excel.Quit()
+        Stop-TestExcel $script:excel
         $script:excel = $null
     }
 }
@@ -144,7 +145,7 @@ try {
         throw 'Req03 继续写入未按末行 + 1 追加。'
     }
     Assert-Workbook $existing Visible 2 4
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($existing, 0, $true)
@@ -160,7 +161,7 @@ try {
     }
     $targetWb.Close($false)
     $targetWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
     Write-Output 'PASS: Req03 AppendExisting start=4 紧贴末行写入，无间隔。'
 
@@ -168,7 +169,7 @@ try {
     $fallbackTarget = Join-Path $work 'fallback-target.xls'
     Copy-Item -LiteralPath $source -Destination $fallbackSource
     Copy-Item -LiteralPath $target -Destination $fallbackTarget
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $sourceWb = $excel.Workbooks.Open($fallbackSource, 0, $false)
@@ -181,7 +182,7 @@ try {
     $targetWb.Save()
     $targetWb.Close($false)
     $targetWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
     $fallbackOutput = Join-Path $work 'fallback-output.xls'
     $fallback = Invoke-Mapper $fallbackSource $fallbackTarget $fallbackOutput Visible
@@ -193,7 +194,7 @@ try {
 
     $numericSource = Join-Path $work 'numeric-source.xls'
     Copy-Item -LiteralPath $source -Destination $numericSource
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $sourceWb = $excel.Workbooks.Open($numericSource, 0, $false)
@@ -206,15 +207,15 @@ try {
     $sourceWb.Save()
     $sourceWb.Close($false)
     $sourceWb = $null
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sourceSheet)
+    Release-TestComObject $sourceSheet
     $sourceSheet = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
 
     $numericOutput = Join-Path $work 'numeric-output.xls'
     $numeric = Invoke-Mapper $numericSource $target $numericOutput Visible
     if ($numeric.rowsWritten -ne 3) { throw "Req03 特殊数值夹具行数错误: $($numeric.rowsWritten)" }
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($numericOutput, 0, $true)
@@ -231,9 +232,9 @@ try {
     } finally {
         $targetWb.Close($false)
         $targetWb = $null
-        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($numericSheet)
+        Release-TestComObject $numericSheet
         $numericSheet = $null
-        $excel.Quit()
+        Stop-TestExcel $excel
         $excel = $null
     }
     Write-Output 'PASS: Req03 numeric conversion rejects NaN/Infinity/hex text and preserves valid exponent values.'
@@ -247,7 +248,7 @@ try {
     $movedSourceColumns = @(5, 28, 32, 54, 55, 56)
     $movedTargetColumns = @(21, 22, 23, 24, 25, 26)
     $targetHeaders = @('SKU(直接从sheet 1导入）', 'SKU价(￥)', '重量(g)', '长', '宽', '高')
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $sourceWb = $excel.Workbooks.Open($movedSource, 0, $false)
@@ -261,8 +262,8 @@ try {
             }
         }
         finally {
-            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($fromRange)
-            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($toRange)
+            Release-TestComObject $fromRange
+            Release-TestComObject $toRange
         }
         $sourceSheet.Range("$($originalSourceLetters[$index])1:$($originalSourceLetters[$index])5").ClearContents()
     }
@@ -278,7 +279,7 @@ try {
     $targetWb.Save()
     $targetWb.Close($false)
     $targetWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
     $movedOutput = Join-Path $work 'moved-output.xls'
     $moved = Invoke-Mapper $movedSource $movedTarget $movedOutput Visible
@@ -290,7 +291,7 @@ try {
 
     $ambiguousTarget = Join-Path $work 'ambiguous-target.xls'
     Copy-Item -LiteralPath $target -Destination $ambiguousTarget
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($ambiguousTarget, 0, $false)
@@ -298,7 +299,7 @@ try {
     $targetWb.Save()
     $targetWb.Close($false)
     $targetWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
     $ambiguousHash = (Get-FileHash -Algorithm MD5 -LiteralPath $ambiguousTarget).Hash
     $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper `
@@ -315,7 +316,7 @@ try {
 
     $protectedTarget = Join-Path $work 'protected-target.xls'
     Copy-Item -LiteralPath $target -Destination $protectedTarget
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $targetWb = $excel.Workbooks.Open($protectedTarget, 0, $false)
@@ -323,7 +324,7 @@ try {
     $targetWb.Save()
     $targetWb.Close($false)
     $targetWb = $null
-    $excel.Quit()
+    Stop-TestExcel $excel
     $excel = $null
     $protectedHash = (Get-FileHash -Algorithm MD5 -LiteralPath $protectedTarget).Hash
     $raw = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $mapper `
@@ -360,6 +361,6 @@ try {
     if ($sourceWb) { $sourceWb.Close($false) }
     if ($targetWb) { $targetWb.Close($false) }
     if ($templateWb) { $templateWb.Close($false) }
-    if ($excel) { $excel.Quit() }
+    if ($excel) { Stop-TestExcel $excel }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

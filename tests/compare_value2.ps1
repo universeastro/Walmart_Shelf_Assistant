@@ -8,11 +8,12 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $excel = $null; $wbL = $null; $wbR = $null
 try {
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $wbL = $excel.Workbooks.Open([IO.Path]::GetFullPath($Left), 0, $true)
@@ -68,14 +69,14 @@ try {
             }
         }
     }
-    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rangeL)
-    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rangeR)
+    Release-TestComObject $rangeL
+    Release-TestComObject $rangeR
 }
 finally {
     foreach ($wb in @($wbL, $wbR)) { if ($null -ne $wb) { $wb.Close($false) } }
-    if ($null -ne $excel) { $excel.Quit() }
+    if ($null -ne $excel) { Stop-TestExcel $excel }
     foreach ($o in @($wbL, $wbR, $excel)) {
-        if ($null -ne $o) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o) }
+        if ($null -ne $o) { Release-TestComObject $o }
     }
     [GC]::Collect()
 }

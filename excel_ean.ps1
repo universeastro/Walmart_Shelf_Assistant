@@ -97,6 +97,59 @@ function Release-Com($Object) {
     }
 }
 
+function Stop-ExcelApplication($Excel) {
+    # 结束自动化 Excel（T162/C46）：Quit 之前必须放掉脚本作用域里所有 Excel COM
+    # 引用（Workbook / Worksheet / Range / Cells）。只释放 workbook 不够——已 Close
+    # 的 worksheet 引用也会在 Quit 之后被 GC 释放，把 EXCEL.EXE 搞崩
+    # （combase 0xc0000005 / ntdll 0xc0000409 / VBE7.DLL_unloaded），Office 随之
+    # 自动拉起一个停在开始屏幕的可见 EXCEL.EXE。清空引用 → GC → Quit → 释放
+    # Application → GC，才退出干净、无崩溃。
+    if ($null -eq $Excel) { return }
+    # 1) 清空调用者（脚本）作用域里所有 COM 引用
+    foreach ($var in @(Get-Variable -Scope 1)) {
+        try {
+            $value = $var.Value
+            if ($null -eq $value) { continue }
+            if ([System.Runtime.InteropServices.Marshal]::IsComObject($value)) {
+                $var.Value = $null
+                continue
+            }
+            if (($value -is [System.Array]) -and $value.Length -gt 0 -and $value.Length -le 4096) {
+                for ($index = 0; $index -lt $value.Length; $index++) {
+                    $element = $value[$index]
+                    if ($null -ne $element -and [System.Runtime.InteropServices.Marshal]::IsComObject($element)) {
+                        $value[$index] = $null
+                    }
+                }
+            }
+        } catch {}
+    }
+    $value = $null
+    $element = $null
+    # 2) 关闭尚未关闭的工作簿（不保存）
+    try { $Excel.DisplayAlerts = $false } catch {}
+    try {
+        for ($i = [int]$Excel.Workbooks.Count; $i -ge 1; $i--) {
+            $book = $null
+            try {
+                $book = $Excel.Workbooks.Item($i)
+                $book.Close($false)
+            } catch {}
+            finally { if ($book) { Release-Com $book } }
+        }
+    } catch {}
+    $book = $null
+    # 3) Excel 还活着时把 RCW（含链式临时对象）GC 释放
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    # 4) 最后 Quit + 释放 Application
+    try { $Excel.Quit() } catch {}
+    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($Excel) } catch {}
+    $Excel = $null
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+}
+
 # Read a rectangle in one COM round trip. Header scans used to cost one round
 # trip per cell; a single Value2 read keeps the precondition phase fast even
 # when the template carries formatting far to the right.
@@ -540,17 +593,9 @@ finally {
     if ($excel) {
         try { $excel.EnableEvents = $true } catch {}
         try { $excel.ScreenUpdating = $true } catch {}
-    }
-    if ($outputWb) { try { $outputWb.Close($false) } catch {} }
-    if ($eanWb) { try { $eanWb.Close($false) } catch {} }
-    # 先释放工作簿引用再 Quit（C44）：只 Quit 不释放时 Excel 进程会留在后台，
-    # Office 随后还可能以 /restore 拉起一个停在开始屏幕的可见窗口。
-    foreach ($object in @($outputWb, $eanWb)) {
-        if ($object) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($object) } catch {} }
-    }
-    if ($excel) {
-        try { $excel.Quit() } catch {}
-        try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) } catch {}
+        # T162/C46：清空脚本作用域全部 Excel COM 引用后再 Quit，否则已 Close 的
+        # worksheet/range 引用会在退出过程中被 GC 释放，令 EXCEL.EXE 崩溃。
+        try { Stop-ExcelApplication $excel } catch {}
     }
     [GC]::Collect()
     [GC]::WaitForPendingFinalizers()

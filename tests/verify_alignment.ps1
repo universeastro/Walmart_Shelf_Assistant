@@ -6,6 +6,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 # 需求第 15 条要求不破坏模板自带格式。2026-09-10 起 excel_mapper.ps1 的
@@ -41,7 +42,7 @@ function Get-Alignment($Worksheet, [int]$Row, [int]$Column) {
         # Merged cells return $null here; that is a value to compare, not an error.
         return $cell.HorizontalAlignment
     } finally {
-        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell)
+        Release-TestComObject $cell
     }
 }
 
@@ -71,7 +72,7 @@ Write-Output "   mapped target columns: $(($json.mappings | ForEach-Object { $_.
 
 $excel = $null; $tplWb = $null; $outWb = $null
 try {
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $tplWb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Target), 0, $true)
@@ -153,9 +154,9 @@ try {
 finally {
     if ($tplWb) { try { $tplWb.Close($false) } catch {} }
     if ($outWb) { try { $outWb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     foreach ($o in @($tplWb, $outWb, $excel)) {
-        if ($o) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
+        if ($o) { try { Release-TestComObject $o } catch {} }
     }
     if ($KeepOutput) { Write-Output "   kept: $work" }
     elseif (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }

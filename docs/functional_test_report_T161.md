@@ -50,3 +50,22 @@
 
 - 黑箱验证脚本（`tests/verify_*.ps1`）直接创建 Excel COM 对象且多脚本并行实例较多，是上述崩溃的唯一来源；不影响本次「应用内填充」功能结论。若后续要彻底消除测试时的开始屏幕，可单独治理这些脚本的 COM 释放/退出顺序（每次 `Quit()` 前先释放 RCW，并避免脚本内 Excel 与映射器 Excel 同时操作同一模板）。
 - 本次未重新构建（自打包后无代码改动）；安装版与当前源码一致。
+
+## 五、T162 补测：治理后重跑（2026-12-17 21:00–21:52）
+
+根因已定位并修复（见 `PROJECT.md` C46 / `TASKS.md` T162）：
+
+- 崩溃来源：`excel_ean.ps1` 的 `finally` 只释放 `$outputWb/$eanWb/$excel`，仍持有 `$targetWs/$eanWs/$lastCell` 等已 Close 的引用；verify 脚本同样在 `Quit()` 前保留 Worksheet/Workbook 引用。实测「只 Close 不释放 → 必崩；释放子对象后再 Quit → 0 崩」。
+- 修复：`tests/_excel_test_session.ps1`（`New-TestExcel` / `Stop-TestExcel` / `Release-TestComObject`）统一接入 24 个测试脚本；`excel_ean.ps1` 新增 `Stop-ExcelApplication`。
+
+重跑结果：
+
+| 项 | 结果 |
+|---|---|
+| 13 个黑箱脚本（真实 Excel COM） | 全部 exit 0；**全程 Excel 崩溃事件 0**；结束后 `EXCEL.EXE=0` |
+| `verify_req02` / `verify_ean` / `verify_req04` / `verify_req05` / `blackbox_boundary` | 0 崩溃；`verify_req04` `firstStart=10 appendStart=316`；`blackbox_boundary` 45/45 |
+| `excel_ean.ps1` 单跑（隔离探针） | 修复前 1 次崩溃/次；修复后 0 崩溃、0 残留 |
+| 全量 `unittest` | 192/192 OK（149.3s） |
+| `verify_ui_integration` / `e2e_t101_floating_windows.py` | 8/8 OK / PASS；0 崩溃、`EXCEL.EXE=0` |
+| `ps_static_check.ps1 excel_mapper.ps1,excel_ean.ps1` | 0 findings；全部 ps1 解析通过 |
+| 其他探针（`compare_outputs` / `probe_visible_areas`） | 正常 exit 0、0 崩溃、0 残留 |

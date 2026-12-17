@@ -11,6 +11,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 if (-not $SourceFixture) { $SourceFixture = Join-Path $PSScriptRoot 'fixtures\A_sample.xls' }
@@ -71,7 +72,7 @@ try {
     $out = [System.IO.Path]::GetFullPath($OutputPath)
     if (-not [System.IO.Path]::GetExtension($out)) { $out += '.xlsx' }
 
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
 
@@ -138,7 +139,7 @@ try {
         if (-not [int]::TryParse($token.Trim(), [ref]$n)) { continue }
         if ($n -lt 1 -or $n -gt $Rows) { throw "HideAt index $n out of range 1..$Rows" }
         $rowRange = $ws.Rows.Item($headerRow + $n)
-        try { $rowRange.Hidden = $true } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
+        try { $rowRange.Hidden = $true } finally { Release-TestComObject $rowRange }
         $hidden.Add($n)
     }
 
@@ -146,7 +147,7 @@ try {
     # so assert visibility separately from value content.
     foreach ($n in $hidden) {
         $rowRange = $ws.Rows.Item($headerRow + $n)
-        try { $isHidden = [bool]$rowRange.Hidden } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rowRange) }
+        try { $isHidden = [bool]$rowRange.Hidden } finally { Release-TestComObject $rowRange }
         if (-not $isHidden) { throw "Row $($headerRow + $n) was not actually hidden." }
     }
 
@@ -192,9 +193,9 @@ try {
 }
 finally {
     if ($wb) { try { $wb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     foreach ($o in @($ws, $wb, $excel)) {
-        if ($o) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
+        if ($o) { try { Release-TestComObject $o } catch {} }
     }
     if ($tempPath -and (Test-Path -LiteralPath $tempPath)) { Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue }
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()

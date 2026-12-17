@@ -1,6 +1,24 @@
 # 任务清单
 
-## 当前工作：T161 取消应用侧 Excel 清扫（C45）（2026-12-17）
+## 当前工作：T162 治理测试脚本与 excel_ean 的 COM 释放/退出顺序（C46）（2026-12-17）
+
+**用户指令**：附「仍出现 Excel 开始屏幕 + 任务栏 Excel 图标」截图 →「还是出现这现象，请审查」→「需彻底消除测试时的弹窗，需单独治理这些 verify 脚本的 COM 释放/退出顺序。」
+
+**根因**：`excel_ean.ps1`（第④步）及多数 verify 脚本在 `Quit()` 前仍持有已 `Close()` 的 Worksheet/Workbook 引用 → EXCEL.EXE 在 Quit 后约 9–11 秒崩溃（ntdll 0xc0000409 / combase 0xc0000005 / VBE7 0xc0000005）→ Office 崩溃恢复自动拉起无参数开始屏幕。对照实测：显式释放子对象后再 Quit = 0 崩溃；只 Close 不释放 = 必崩。
+
+**改动**：
+- 新增 `tests/_excel_test_session.ps1`：`New-TestExcel` / `Stop-TestExcel`（清空调用者脚本作用域全部 COM 引用 → 关簿 → GC ×2 → Quit → 释放 Application → GC ×2）/ `Release-TestComObject`（null 安全）。
+- 24 个 `tests/*.ps1`（verify / probe / fixture）：统一改为 dot-source 助手；`New-Object -ComObject Excel.Application` → `New-TestExcel`；所有 `.Quit()` → `Stop-TestExcel <var>`；`[void][Marshal]::ReleaseComObject(...)` → `Release-TestComObject ...`。
+- `excel_ean.ps1`：新增 `Stop-ExcelApplication`，`finally` 改用它（原先只释放 `$outputWb/$eanWb/$excel`，`$targetWs/$eanWs/$lastCell` 等泄漏）。`excel_mapper.ps1` 未改（实测 0 崩溃）。
+- 文档：`PROJECT.md` 新增 C46 契约并加强 C45 第 1 条；`TASKS.md` 记 T162；`HANDOFF.md` 追加记录；`docs/functional_test_report_T161.md` 补 T162 结论。
+
+**验证**：
+- 13 个黑箱脚本全部 exit 0 且 **全程 Excel 崩溃事件 0**（`verify_req02`/`verify_ean`/`verify_req04`/`verify_req05`/`blackbox_boundary` 45/45 等）；
+- 全量 unittest 192/192；`verify_ui_integration` 8/8；`e2e_t101_floating_windows.py` PASS；`ps_static_check` 0 findings；所有 ps1 解析 OK；
+- 所有脚本结束后 `EXCEL.EXE=0`，不再产生开始屏幕。
+- 打包安装：exe 2,780,342 B / 21:59:40 / SHA256 `CD8848376F3F4A47015749DF870F9E5BA6D7DB9CFBDC866EEAF3DDC328242DA6`；`install.ps1` 覆盖安装，安装目录 `excel_ean.ps1` 与源码 SHA256 一致；冒烟 41.8 MB、标题正常、`CloseMainWindow` exit 0、助手与 `EXCEL.EXE` 残留均 0。
+
+## 上一工作：T161 取消应用侧 Excel 清扫（C45）（2026-12-17）
 
 **用户指令**：「填充结束后，会弹出如图所示的页面，请进行调整修复，不再弹窗」→ 补充：
 「目的是不再弹出这两个，影响用户体验」（附 Excel「晚上好/新建」开始屏幕与任务栏 Excel 图标截图）。

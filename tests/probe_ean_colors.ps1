@@ -4,6 +4,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 # 独立探针：只验证「文件 C 的着色语义」（PROJECT.md C36），不重复 verify_ean.ps1
@@ -55,7 +56,7 @@ function Invoke-Child([string]$Script, [hashtable]$Arguments) {
 function New-EanWorkbook([string]$Path, [string[]]$Codes) {
     $excel = $null; $wb = $null; $ws = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Add()
@@ -79,10 +80,10 @@ function New-EanWorkbook([string]$Path, [string[]]$Codes) {
         }
         $wb.SaveAs([System.IO.Path]::GetFullPath($Path), 51)
     } finally {
-        if ($cell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($cell) { Release-TestComObject $cell }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }
@@ -93,7 +94,7 @@ function New-EanWorkbook([string]$Path, [string[]]$Codes) {
 function Read-EanSheet([string]$Path, [int]$MaxRow) {
     $excel = $null; $wb = $null; $ws = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Path), 0, $true)
@@ -110,15 +111,15 @@ function Read-EanSheet([string]$Path, [int]$MaxRow) {
                 $sheet.IndexB += [long]$b.Interior.ColorIndex
                 $sheet.ColorB += [long]$b.Interior.Color
             } finally {
-                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($a)
-                [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($b)
+                Release-TestComObject $a
+                Release-TestComObject $b
             }
         }
         return $sheet
     } finally {
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }
@@ -126,7 +127,7 @@ function Read-EanSheet([string]$Path, [int]$MaxRow) {
 function Read-Column([string]$Path, [string]$SheetName, [string]$Letter, [int]$From, [int]$To) {
     $excel = $null; $wb = $null; $ws = $null; $range = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Path), 0, $true)
@@ -141,10 +142,10 @@ function Read-Column([string]$Path, [string]$SheetName, [string]$Letter, [int]$F
         }
         return ,$result
     } finally {
-        if ($range) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($range) }
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($range) { Release-TestComObject $range }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }
@@ -153,7 +154,7 @@ function Read-Column([string]$Path, [string]$SheetName, [string]$Letter, [int]$F
 function Set-EanCell([string]$Path, [int]$Row, [int]$Column, [string]$Value, [long]$Color) {
     $excel = $null; $wb = $null; $ws = $null; $cell = $null
     try {
-        $excel = New-Object -ComObject Excel.Application
+        $excel = New-TestExcel
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
         $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($Path))
@@ -166,10 +167,10 @@ function Set-EanCell([string]$Path, [int]$Row, [int]$Column, [string]$Value, [lo
         if ($Color -ge 0) { $cell.Interior.Color = $Color }
         $wb.Save()
     } finally {
-        if ($cell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($cell) }
-        if ($ws) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) }
+        if ($cell) { Release-TestComObject $cell }
+        if ($ws) { Release-TestComObject $ws }
         if ($wb) { try { $wb.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        if ($excel) { try { Stop-TestExcel $excel } catch {} }
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
 }
@@ -338,7 +339,7 @@ try {
     Write-Output '== 断言 8：表头名按名称定位，不认列字母 =='
     # 把 EAN 编码整体挪到 B 列、A 列留空，脚本应仍能按表头找到它。
     $eanShift = Join-Path $work 'WAL_EAN_shift.xlsx'
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     try {
@@ -355,7 +356,7 @@ try {
         $wb.SaveAs([System.IO.Path]::GetFullPath($eanShift), 51)
     } finally {
         if ($wb) { try { $wb.Close($false) } catch {} }
-        try { $excel.Quit() } catch {}
+        try { Stop-TestExcel $excel } catch {}
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
     $shiftOut = Join-Path $work 'out_shift.xlsx'

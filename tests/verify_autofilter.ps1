@@ -8,6 +8,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 # README tells the user to "save the filter or hidden state in Excel first,
@@ -43,7 +44,7 @@ try {
     if (-not (Test-Path -LiteralPath $fixture)) { throw 'Fixture generation failed.' }
 
     Write-Output '== apply AutoFilter =='
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($fixture), 0, $false)
@@ -69,7 +70,7 @@ try {
     $hiddenCount = 0
     for ($r = $used.Row + 1; $r -le $lastRow; $r++) {
         $rr = $ws.Rows.Item($r)
-        try { $h = [bool]$rr.Hidden } finally { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rr) }
+        try { $h = [bool]$rr.Hidden } finally { Release-TestComObject $rr }
         if ($h) { $hiddenCount++ }
     }
     Write-Output "   filter hid $hiddenCount row(s) of $($lastRow - $used.Row) data-range rows"
@@ -79,9 +80,9 @@ try {
 }
 finally {
     if ($wb) { try { $wb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     foreach ($o in @($wb, $excel)) {
-        if ($o) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
+        if ($o) { try { Release-TestComObject $o } catch {} }
     }
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
 }
@@ -113,7 +114,7 @@ if ($null -eq $mapping) { throw 'Mapper reported no mapping for source column N 
 
 $excel = $null; $wb = $null
 try {
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $wb = $excel.Workbooks.Open([System.IO.Path]::GetFullPath($json.output), 0, $true)
@@ -131,9 +132,9 @@ try {
 }
 finally {
     if ($wb) { try { $wb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     foreach ($o in @($wb, $excel)) {
-        if ($o) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
+        if ($o) { try { Release-TestComObject $o } catch {} }
     }
     if ($KeepOutput) { Write-Output "   kept: $work" }
     elseif (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }

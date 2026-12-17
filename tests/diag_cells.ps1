@@ -6,11 +6,12 @@ param(
     [string]$Cells = 'CA1,CA3,CB1,CB3,CC1,CC3'
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_excel_test_session.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $excel = $null; $wb = $null
 try {
-    $excel = New-Object -ComObject Excel.Application
+    $excel = New-TestExcel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     Write-Output ('Application.ReferenceStyle = ' + $excel.ReferenceStyle + '  (1 = xlA1, -1 = xlR1C1)')
@@ -40,9 +41,9 @@ try {
 }
 finally {
     if ($wb) { try { $wb.Close($false) } catch {} }
-    if ($excel) { try { $excel.Quit() } catch {} }
+    if ($excel) { try { Stop-TestExcel $excel } catch {} }
     foreach ($o in @($wb, $excel)) {
-        if ($o) { try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {} }
+        if ($o) { try { Release-TestComObject $o } catch {} }
     }
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
 }
