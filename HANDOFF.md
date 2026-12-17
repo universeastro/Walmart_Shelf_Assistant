@@ -7436,3 +7436,10 @@ T120 按用户要求让合并页 ① 单叫「文件 B（自定义SKU）」、�
 - `install.ps1` 覆盖安装至 `%LOCALAPPDATA%\Programs\WalmartShelfAssistant\`，dist 与安装目录 exe SHA 一致、34 文件；桌面快捷方式 20:29:04 重建（`D:\Users\xmzj\Desktop\沃尔玛上架助手.lnk`）。
 - 冒烟：启动 PID 33444、41.2 MB、标题「沃尔玛上架助手」；`CloseMainWindow` 后 exit 0；残留助手 0、EXCEL.EXE 0。
 - 提交：`929dcd9`（代码+测试+文档），已推 origin/operations main；随后提交本打包记录。
+
+## 功能测试（20:35–20:58）
+
+- 报告：`docs/functional_test_report_T161.md`。
+- 13 个黑箱功能脚本全部 exit 0（`verify_mainline_constants`、`verify_multirow -Rows 372`、`verify_req02/03/03_real/04/04_constants/05`、`verify_alignment`、`verify_append`、`verify_autofilter`、`verify_ean`、`blackbox_boundary` 45/45）；`verify_req04` 报告 `firstStart=10 appendStart=316` 与 +1 追加一致。
+- GUI/集成：`verify_ui_integration` 8/8、`e2e_t101_floating_windows` PASS、`verify_path_settings` 9/9、`smoke_completion_dialog` PASS、`probe_ui_tier_a` 38/38；全量 unittest 192/192。
+- Excel 观察：纯映射（20:23）与 GUI 流程（20:53–20:58）结束后 `EXCEL.EXE=0`、无崩溃事件。13 个 verify 脚本自身直连 Excel COM 期间出现多次 Excel 崩溃（ntdll/combase/VBE7），20:38:41 Office 自动拉起 `/restore` 开始屏幕（PID 33264），属测试脚本侧现象，已关闭，最终 EXCEL=0；同时印证 C45 残留风险（Excel 一旦崩溃 Office 会重启可见开始屏幕，应用不再兜底）。
