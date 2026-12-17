@@ -7501,3 +7501,53 @@ T120 按用户要求让合并页 ① 单叫「文件 B（自定义SKU）」、�
   `_internal\excel_ean.ps1` 与源码 SHA256 一致（VERIFY_SAME=True）。
 - 冒烟：PID 17216、41.8 MB、标题「沃尔玛上架助手」；`CloseMainWindow` 后 exit 0；
   助手与 `EXCEL.EXE` 残留均 0。
+
+---
+
+# T163 全面质量审查与两处缺陷修复（2026-12-17）
+
+## 用户指令
+
+对项目进行全面深入代码质量检查，缺陷审查，逻辑链梳理，黑箱测试，功能测试，视觉核验。
+
+## 缺陷与修复
+
+- **D1 组合页成功后「上次输出」切页丢失**：`_run_parallel_mapping` / `_run_triple_mapping`
+  开跑时清空 `_profile_last_outputs[self._active_profile_label]`；`_finish_parallel` 结算后若
+  当前页为 `COMBO_LABEL` / `TRIPLE_LABEL` 则写回 `self.last_output`。否则切到别的页面再切回，
+  `_show_profile_page` 用 `_profile_last_outputs[本页]` 覆盖 `last_output` 为 `None`，
+  「打开输出位置」变灰（与 R2 D2 同类状态缺陷）。探针修复前实测 `None != …out5.xlsx`。
+  回归：`tests/test_parallel_fill.py::test_combo_last_output_survives_page_trip`、
+  `tests/test_triple_page.py::test_triple_last_output_survives_page_trip`。
+- **D2 链页 / 一键生成页拖入模板被误切方案并覆盖他方案路径**：`_handle_drop_paths` 仅对
+  `kind == "target" and self._active_profile_label in PROFILE_LABELS`（单方案页）调用
+  `_resolve_target_profile`；多任务页只写回该行绑定变量。修复前链页 D 行拖入
+  `\04\B模板.xlsx` 会弹「切换方案：…上传价格数据」、切页并覆盖上传价格数据的 B（实测
+  `active='上传价格数据'`）。回归：`tests/test_chain_flow.py::test_drop_on_chain_template_row_stays_on_chain_page`。
+- **文档同步**：`README.md` 3 处旧命名规则（与模板同名）改为 C43 `<模板主名>_已填充<扩展名>`，
+  补幂等与手填名冲突校验说明；新增 `docs/QUALITY_REVIEW_2026-12-17.md`。
+
+## 验证（22:18–22:36）
+
+- `ruff check .` All checks passed；`ps_static_check.ps1 excel_mapper.ps1,excel_ean.ps1`
+  0 findings / 0 parseFailures；`portability_check.py` 17/17。
+- 全量 unittest **195/195 OK**（164.0 s）；新增 3 条回归 3/3。
+- 13 个黑箱脚本串行全部 exit 0（816.3 s）：`verify_mainline_constants` 30.4s、
+  `verify_multirow -Rows 372` 30.2s、`verify_req02` 49.8s、`verify_req03` 59.8s、
+  `verify_req03_real` 17.5s、`verify_req04` 159.5s（`firstStart=10 appendStart=316`）、
+  `verify_req04_constants` 56.6s、`verify_req05` 115.8s、`verify_alignment` 12.1s、
+  `verify_append` 40.8s、`verify_autofilter` 8.2s、`verify_ean` 85.2s、
+  `blackbox_boundary` 124.7s（45/45）。全程 Excel 崩溃事件 0、退出后 `EXCEL.EXE=0`。
+- GUI：`verify_ui_integration` 8/8（38.4s）、`e2e_t101_floating_windows` PASS（6.8s）、
+  `verify_path_settings` 9/9（4.9s）、`smoke_completion_dialog` PASS、`probe_ui_tier_a` 38/38；
+  期间 0 崩溃、0 残留。
+- 视觉核验：1180×840 逐页截图 8 个页面（顶/底）+ 完成弹窗，无截断、重叠、乱码；滚动与页脚
+  按钮正常；完成弹窗 240×172 文本完整。
+
+## 打包安装（22:34–22:36）
+
+- `build.ps1` → exe **2,780,412 B** / 22:34:25 / SHA256
+  `7D91E1E73530DBF9C0A04DF921C0F9CB856BE4CCB44875058712FC42C5129EA8`；`install.ps1`
+  覆盖安装；dist/安装目录 exe、`excel_mapper.ps1`、`excel_ean.ps1` SHA256 均与源码一致。
+- `verify_app_icons.py` 2 轮 PASS（198/200 采样）；安装版冒烟 PID 21888、41.6 MB、
+  标题「沃尔玛上架助手」、`CloseMainWindow` 0.3s 退出 exit 0、助手与 `EXCEL.EXE` 残留 0。

@@ -1,6 +1,26 @@
 # 任务清单
 
-## 当前工作：T162 治理测试脚本与 excel_ean 的 COM 释放/退出顺序（C46）（2026-12-17）
+## 当前工作：T163 全面质量审查、缺陷修复与全链路回归（2026-12-17）
+
+**用户指令**：对项目进行全面深入代码质量检查，缺陷审查，逻辑链梳理，黑箱测试，功能测试，视觉核验。
+
+**发现并修复 2 处缺陷**：
+- D1 组合页（合并页 / 一键生成页）成功后的「上次输出」切页即丢：`_run_parallel_mapping` / `_run_triple_mapping` 开跑清空本页 `_profile_last_outputs`，`_finish_parallel` 结算时把 `last_output` 写回当前组合页标签；否则切走再切回 `last_output=None`、「打开输出位置」变灰（与 R2 D2 同类）。回归：`test_combo_last_output_survives_page_trip`、`test_triple_last_output_survives_page_trip`。
+- D2 链页 / 一键生成页拖入模板文件被错误建议「切换方案」并切页、覆盖别的方案 target：`_handle_drop_paths` 的 `_resolve_target_profile` 仅限单方案页（`_active_profile_label in PROFILE_LABELS`），组合页 / 链页 / 一键生成页只写回该行绑定变量（派生输出仍由变量 trace 更新）。回归：`test_drop_on_chain_template_row_stays_on_chain_page`。
+- 文档：`README.md` 3 处同步 C43/C37 命名规则（`<模板主名>_已填充<扩展名>` + 幂等）；新增 `docs/QUALITY_REVIEW_2026-12-17.md`。
+
+**验证**：
+- 静态：ruff All checks passed；`ps_static_check.ps1` 0 findings / 0 parseFailures；`portability_check` 17/17。
+- 全量 unittest **195/195 OK**（164.0 s，新增 3 条回归）。
+- 13 个黑箱脚本全部 exit 0（816.3 s，`verify_req04` `firstStart=10 appendStart=316`、`blackbox_boundary` 45/45），全程 Excel 崩溃事件 0、结束 `EXCEL.EXE=0`。
+- GUI：`verify_ui_integration` 8/8、`e2e_t101_floating_windows` PASS、`verify_path_settings` 9/9、`smoke_completion_dialog` PASS、`probe_ui_tier_a` 38/38；均无 Excel 残留/崩溃。
+- 视觉核验：8 个页面顶部+底部与完成弹窗截图逐张检查，布局一致、无截断/重叠/乱码、滚动与页脚按钮正常。
+
+**打包安装**：
+- `build.ps1` → exe 2,780,412 B / 22:34:25 / SHA256 `7D91E1E73530DBF9C0A04DF921C0F9CB856BE4CCB44875058712FC42C5129EA8`；`install.ps1` 覆盖安装，dist/安装目录 exe 与 `excel_mapper.ps1`/`excel_ean.ps1` SHA256 均与源码一致。
+- `verify_app_icons.py` 2 轮 PASS（198/200 采样）；安装版冒烟 PID 21888、41.6 MB、标题正常、`CloseMainWindow` 0.3 s 退出 exit 0、`EXCEL.EXE=0`、隔离 `LOCALAPPDATA` 无设置文件生成。
+
+## 上一工作：T162 治理测试脚本与 excel_ean 的 COM 释放/退出顺序（C46）（2026-12-17）
 
 **用户指令**：附「仍出现 Excel 开始屏幕 + 任务栏 Excel 图标」截图 →「还是出现这现象，请审查」→「需彻底消除测试时的弹窗，需单独治理这些 verify 脚本的 COM 释放/退出顺序。」
 
